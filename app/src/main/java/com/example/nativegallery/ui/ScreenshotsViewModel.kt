@@ -5,11 +5,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.nativegallery.data.ScreenshotEntry
 import com.example.nativegallery.data.ScreenshotRepository
+import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -41,7 +46,32 @@ class ScreenshotsViewModel private constructor(application: Application, private
                 val entries = repository.cached(items)
                 if (current != generation) return@launch
                 mutable.value = ScreenshotsUiState(entries = mergeEdits(entries), checked = entries.count { it.indexed }, total = entries.size, baseline = entries.count { it.indexed })
-                if (scanRequested) scan(current, items)
+                if (scanRequested) {
+                    scan(current, items)
+                } else if (UnifiedMediaIndexCoordinator.isActivelyScanning()) {
+                    combine(
+                        UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged(),
+                        UnifiedMediaIndexCoordinator.indexRevision
+                    ) { scanning, revision -> scanning to revision }
+                        .distinctUntilChanged()
+                        .takeWhile { (scanning, _) -> scanning && current == generation }
+                        .collect {
+                            val updated = repository.cached(items)
+                            if (current == generation) {
+                                val done = updated.count { it.indexed }
+                                mutable.update {
+                                    it.copy(entries = mergeEdits(updated), checked = done, total = updated.size, scanning = done < updated.size)
+                                }
+                            }
+                        }
+                    val finalEntries = repository.cached(items)
+                    if (current == generation) {
+                        val done = finalEntries.count { it.indexed }
+                        mutable.update {
+                            it.copy(entries = mergeEdits(finalEntries), checked = done, total = finalEntries.size, scanning = false)
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (current == generation) mutable.update { it.copy(error = "Screenshots could not be loaded. Try opening this shelf again.") } }
         }
@@ -62,6 +92,26 @@ class ScreenshotsViewModel private constructor(application: Application, private
         if (current != generation) return
         mutable.update { it.copy(scanning = true, error = null) }
         try {
+            if (UnifiedMediaIndexCoordinator.isActivelyScanning()) {
+                combine(
+                    UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged(),
+                    UnifiedMediaIndexCoordinator.indexRevision
+                ) { scanning, revision -> scanning to revision }
+                    .distinctUntilChanged()
+                    .takeWhile { (scanning, _) -> scanning && current == generation }
+                    .collect {
+                        val updated = repository.cached(snapshot)
+                        if (current == generation) {
+                            mutable.update {
+                                it.copy(
+                                    entries = mergeEdits(updated),
+                                    checked = updated.count { entry -> entry.indexed },
+                                    total = updated.size
+                                )
+                            }
+                        }
+                    }
+            }
             var initial = true
             var previousEntries: List<ScreenshotEntry>? = null
             var previousEdits: Map<String, ScreenshotEntry>? = null

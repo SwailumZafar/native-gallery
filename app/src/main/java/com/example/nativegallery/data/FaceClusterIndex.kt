@@ -4,71 +4,170 @@ package com.example.nativegallery.data
 internal class FaceClusterIndex {
     internal class Cluster(val key: String, photoId: String, embedding: FloatArray) {
         val photoIds = linkedSetOf(photoId)
+        val coverKeys = linkedSetOf(key)
         private var sum = embedding.copyOf()
         var centroid = embedding
             private set
-        private val samples = mutableListOf(embedding)
+        private val samples = ArrayList<FloatArray>(6).apply { add(embedding) }
 
         fun score(embedding: FloatArray): Float {
-            val exemplar = samples.maxOf { normalizedFaceSimilarity(it, embedding) }
-            val center = normalizedFaceSimilarity(centroid, embedding)
-            return maxOf(exemplar, center)
+            var best = normalizedFaceSimilarity(centroid, embedding)
+            for (i in 0 until samples.size) {
+                val s = normalizedFaceSimilarity(samples[i], embedding)
+                if (s > best) best = s
+            }
+            return best
         }
 
-        fun add(photoId: String, embedding: FloatArray) {
+        fun add(photoId: String, embedding: FloatArray, faceKey: String? = null) {
             photoIds += photoId
             for (i in sum.indices) sum[i] += embedding[i]
             centroid = normalizeFaceVector(sum)
             addSample(embedding)
+            faceKey?.let(::addCover)
+        }
+
+        private fun addCover(faceKey: String) {
+            coverKeys += faceKey
+            // Keep a bounded selection spanning the original and recent appearances.
+            if (coverKeys.size > 8) coverKeys.remove(coverKeys.elementAt(1))
         }
 
         fun merge(other: Cluster) {
             photoIds += other.photoIds
             for (i in sum.indices) sum[i] += other.sum[i]
             centroid = normalizeFaceVector(sum)
-            other.samples.forEach(::addSample)
+            for (i in 0 until other.samples.size) {
+                addSample(other.samples[i])
+            }
+            other.coverKeys.forEach(::addCover)
         }
 
         private fun addSample(embedding: FloatArray) {
-            if (samples.any { normalizedFaceSimilarity(it, embedding) > 0.98f }) return
+            for (i in 0 until samples.size) {
+                if (normalizedFaceSimilarity(samples[i], embedding) > 0.98f) return
+            }
             if (samples.size < 6) {
-                samples += embedding
+                samples.add(embedding)
                 return
             }
             // Keep the original cover and replace a redundant appearance with a more distinct one.
-            val redundant = (1 until samples.size).maxBy { index ->
-                samples.indices.filter { it != index }.maxOf { normalizedFaceSimilarity(samples[index], samples[it]) }
+            var redundantIdx = 1
+            var maxSelfSimilarity = Float.NEGATIVE_INFINITY
+            for (i in 1 until samples.size) {
+                var peerMax = Float.NEGATIVE_INFINITY
+                for (j in 0 until samples.size) {
+                    if (j == i) continue
+                    val sim = normalizedFaceSimilarity(samples[i], samples[j])
+                    if (sim > peerMax) peerMax = sim
+                }
+                if (peerMax > maxSelfSimilarity) {
+                    maxSelfSimilarity = peerMax
+                    redundantIdx = i
+                }
             }
-            val redundancy = samples.indices.filter { it != redundant }
-                .maxOf { normalizedFaceSimilarity(samples[redundant], samples[it]) }
-            if (samples.maxOf { normalizedFaceSimilarity(it, embedding) } < redundancy) samples[redundant] = embedding
+            var newMax = Float.NEGATIVE_INFINITY
+            for (i in 0 until samples.size) {
+                val sim = normalizedFaceSimilarity(samples[i], embedding)
+                if (sim > newMax) newMax = sim
+            }
+            if (newMax < maxSelfSimilarity) {
+                samples[redundantIdx] = embedding
+            }
         }
     }
 
     private val mutableClusters = mutableListOf<Cluster>()
     val clusters: List<Cluster> get() = mutableClusters
 
+    fun clear() {
+        mutableClusters.clear()
+    }
+
     fun add(photoId: String, faceKey: String, vector: FloatArray) {
-        if (vector.isEmpty() || vector.any { !it.isFinite() }) return
+        if (vector.isEmpty()) return
+        for (v in vector) {
+            if (!v.isFinite()) return
+        }
         val embedding = normalizeFaceVector(vector)
-        if (embedding.none { it != 0f }) return
-        val matches = mutableClusters.mapNotNull { cluster ->
-            if (photoId in cluster.photoIds) null else {
-                val score = cluster.score(embedding)
-                if (score >= 0.5f) cluster to score else null
+        var hasNonZero = false
+        for (v in embedding) {
+            if (v != 0f) {
+                hasNonZero = true
+                break
             }
-        }.sortedByDescending { it.second }.map { it.first }
-        val best = matches.firstOrNull()
-        if (best == null) {
+        }
+        if (!hasNonZero) return
+
+        var bestCluster: Cluster? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        var matchClusters: MutableList<Cluster>? = null
+        var matchScores: MutableList<Float>? = null
+
+        for (i in 0 until mutableClusters.size) {
+            val cluster = mutableClusters[i]
+            if (photoId in cluster.photoIds) continue
+            val score = cluster.score(embedding)
+            if (score >= 0.5f) {
+                if (bestCluster == null) {
+                    bestCluster = cluster
+                    bestScore = score
+                } else {
+                    if (matchClusters == null) {
+                        matchClusters = ArrayList(4)
+                        matchScores = ArrayList(4)
+                        matchClusters.add(bestCluster)
+                        matchScores.add(bestScore)
+                    }
+                    matchClusters.add(cluster)
+                    matchScores!!.add(score)
+                    if (score > bestScore) {
+                        bestCluster = cluster
+                        bestScore = score
+                    }
+                }
+            }
+        }
+
+        if (bestCluster == null) {
             mutableClusters += Cluster(faceKey, photoId, embedding)
             return
         }
-        best.add(photoId, embedding)
+
+        if (matchClusters == null) {
+            bestCluster.add(photoId, embedding, faceKey)
+            return
+        }
+
+        // Multiple clusters matched: sort indices descending by score to merge highest-scoring first.
+        val order = IntArray(matchClusters.size) { it }
+        val scores = matchScores!!
+        for (i in 1 until order.size) {
+            val idx = order[i]
+            val sc = scores[idx]
+            var j = i - 1
+            while (j >= 0 && scores[order[j]] < sc) {
+                order[j + 1] = order[j]
+                j--
+            }
+            order[j + 1] = idx
+        }
+
+        val winner = matchClusters[order[0]]
+        winner.add(photoId, embedding, faceKey)
         // A new pose can connect two previously separate groups. People appearing together
         // cannot be merged, even if one embedding is unusually similar.
-        for (candidate in matches.drop(1)) {
-            if (candidate.photoIds.none { it in best.photoIds }) {
-                best.merge(candidate)
+        for (k in 1 until order.size) {
+            val candidate = matchClusters[order[k]]
+            var sharesPhoto = false
+            for (pid in candidate.photoIds) {
+                if (pid in winner.photoIds) {
+                    sharesPhoto = true
+                    break
+                }
+            }
+            if (!sharesPhoto) {
+                winner.merge(candidate)
                 mutableClusters.remove(candidate)
             }
         }

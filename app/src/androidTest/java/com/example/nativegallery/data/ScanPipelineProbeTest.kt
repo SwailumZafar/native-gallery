@@ -37,6 +37,7 @@ import java.util.concurrent.Executor
 class ScanPipelineProbeTest {
     @get:Rule val host = ActivityScenarioRule(ComponentActivity::class.java)
     @Before fun awake() = TestScreenAwake.enable()
+
     @Test fun fullResolutionBatchKeepsSmallPrintAndEachPhotosText(): Unit = runBlocking {
         fun fixtureText(index: Int) = listOf("INVOICE RECEIPT SOURCE ${index + 1}", "Order number 20301112", "Office supplies quantity 12", "Subtotal 1250.50",
             "Tax 150.00", "Total paid 1400.50", "Payment received November 12", "Thank you for your order")

@@ -5,6 +5,7 @@ package com.example.nativegallery.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -55,12 +55,16 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.data.PhotoAnalysisWork
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
+import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
+import com.example.nativegallery.ui.components.PremiumOverflowButton
 
 @Composable
 internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBack: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, model: MomentsViewModel = viewModel(), viewerOpen: Boolean = false) {
     val state by model.uiState.collectAsStateWithLifecycle()
     var storyVisible by rememberSaveable { mutableStateOf(false) }
+    var storyId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(media, favorites) { model.updateLibrary(media, favorites) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     LaunchedEffect(lifecycle, viewerOpen, storyVisible) { model.setActive(!viewerOpen && !storyVisible && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -85,7 +89,10 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                 trailingContent = { TextButton(onClick = { editing = card; editorVisible = true }) { Text(if (card == null) "Create" else "Edit") } })
             state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             AnimatedContent(card, Modifier.weight(1f), contentKey = { it?.id }, label = "moment-navigation",
-                transitionSpec = { (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 24 }) togetherWith fadeOut(tween(110)) }) { shown ->
+                transitionSpec = {
+                    if (storyVisible) EnterTransition.None togetherWith ExitTransition.None
+                    else (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 24 }) togetherWith fadeOut(tween(110))
+                }) { shown ->
             positions.SaveableStateProvider(shown?.id ?: "moment-list") {
             Column(Modifier.fillMaxSize()) {
             if (shown != null) {
@@ -97,7 +104,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                     FilterChip(!highlights, { highlights = false }, { Text("All photos") })
                     Spacer(Modifier.weight(1f))
                     FilledTonalButton(
-                        onClick = { storyVisible = true },
+                        onClick = { storyId = shown.id; storyVisible = true },
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
@@ -109,8 +116,9 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                 LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.weight(1f).testTag("moment-photos"), state = gridState, contentPadding = PaddingValues(6.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     if (shown.note.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) { Text(shown.note, Modifier.padding(16.dp)) }
-                    items(photos, key = { it.id }) { photo -> MediaThumbnail(photo, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 8.dp,
-                        onClickWithBounds = { bounds -> onOpenMedia(photo, photos, bounds) }) }
+                    items(photos, key = { it.id }) { photo -> MediaThumbnail(photo, Modifier.fillMaxWidth().aspectRatio(1f)
+                        .animateItem(fadeInSpec = spring(dampingRatio = 0.9f, stiffness = 380f), placementSpec = spring(dampingRatio = 0.9f, stiffness = 380f)), cornerRadius = 8.dp,
+                        animateImageOnLoad = true, onClickWithBounds = { bounds -> onOpenMedia(photo, photos, bounds) }) }
                 }
             } else {
                 val cards = state.cards.filter { filter == "All" || (filter == "Saved") == it.saved }
@@ -128,15 +136,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = model::toggleAnalysis,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Icon(if (state.scanning) Icons.Filled.Pause else Icons.Filled.AutoFixHigh, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (state.scanning) "Pause" else "Find memories")
-                    }
+
                 }
                 if (cards.isEmpty() || filter == "Suggested") {
                     Surface(
@@ -159,12 +159,9 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                         }
                     }
                 }
-                if (state.scanning || state.total > 0) ScanProgressCard(if (state.scanning) "Finding memories" else "Memory scan complete",
-                    state.scanning, state.scanned, state.total, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), state.baseline)
                 val listState = rememberLazyListState()
                 LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                 LazyColumn(Modifier.weight(1f).testTag("moment-list"), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     if (state.flashbacks.isNotEmpty() && filter != "Saved") {
                         item(key = "on-this-day-header") {
                             Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
@@ -199,8 +196,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                         FlashbackCard(
                                             flashback = flashback,
                                             onClick = {
-                                                selectedId = flashback.card.id
-                                                highlights = true
+                                                storyId = flashback.card.id
                                                 storyVisible = true
                                             }
                                         )
@@ -266,7 +262,8 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null),
+                                    .testTag("moment-card-${moment.id}")
+                                    .animateItem(fadeInSpec = spring(dampingRatio = 0.9f, stiffness = 380f), placementSpec = spring(dampingRatio = 0.9f, stiffness = 380f), fadeOutSpec = tween(120)),
                                 shape = RoundedCornerShape(26.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 tonalElevation = 3.dp,
@@ -277,12 +274,13 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1.35f)
-                                        .clickable { selectedId = moment.id; highlights = true; storyVisible = true }
+                                        .clickable { storyId = moment.id; storyVisible = true }
                                 ) {
                                     MediaThumbnail(
                                         moment.cover,
                                         Modifier.fillMaxSize(),
-                                        cornerRadius = 0.dp
+                                        cornerRadius = 0.dp,
+                                        animateImageOnLoad = true
                                     )
                                     Box(
                                         Modifier
@@ -301,7 +299,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(14.dp),
+                                            .padding(start = 14.dp, top = 4.dp, end = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -330,43 +328,11 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                             }
                                         }
 
-                                        var menuExpanded by remember { mutableStateOf(false) }
-                                        Box {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = Color.Black.copy(alpha = 0.5f),
-                                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
-                                                modifier = Modifier.size(32.dp),
-                                                onClick = { menuExpanded = true }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Filled.MoreVert,
-                                                        contentDescription = "Options",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                            DropdownMenu(
-                                                expanded = menuExpanded,
-                                                onDismissRequest = { menuExpanded = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text(if (moment.saved) "Edit moment" else "Save moment") },
-                                                    onClick = { menuExpanded = false; editing = moment; editorVisible = true },
-                                                    leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(if (moment.saved) "Remove from moments" else "Hide suggestion") },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        if (moment.saved) removal = moment else model.remove(moment)
-                                                    },
-                                                    leadingIcon = { Icon(if (moment.saved) Icons.Filled.Delete else Icons.Filled.VisibilityOff, null, Modifier.size(18.dp)) }
-                                                )
-                                            }
-                                        }
+                                        MomentOptionsMenu(
+                                            saved = moment.saved,
+                                            onEdit = { editing = moment; editorVisible = true },
+                                            onRemove = { if (moment.saved) removal = moment else model.remove(moment) }
+                                        )
                                     }
 
                                     Row(
@@ -405,7 +371,8 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                                             modifier = Modifier
                                                                 .size(32.dp)
                                                                 .clip(RoundedCornerShape(8.dp)),
-                                                            cornerRadius = 8.dp
+                                                            cornerRadius = 8.dp,
+                                                            animateImageOnLoad = true
                                                         )
                                                     }
                                                 }
@@ -417,7 +384,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                             color = MaterialTheme.colorScheme.primary,
                                             shadowElevation = 6.dp,
                                             modifier = Modifier.size(46.dp),
-                                            onClick = { selectedId = moment.id; highlights = true; storyVisible = true }
+                                            onClick = { storyId = moment.id; storyVisible = true }
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -435,7 +402,8 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null),
+                                    .testTag("moment-card-${moment.id}")
+                                    .animateItem(fadeInSpec = spring(dampingRatio = 0.9f, stiffness = 380f), placementSpec = spring(dampingRatio = 0.9f, stiffness = 380f), fadeOutSpec = tween(120)),
                                 shape = RoundedCornerShape(22.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 tonalElevation = 2.dp,
@@ -446,12 +414,13 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1.75f)
-                                        .clickable { selectedId = moment.id; highlights = true; storyVisible = true }
+                                        .clickable { storyId = moment.id; storyVisible = true }
                                 ) {
                                     MediaThumbnail(
                                         moment.cover,
                                         Modifier.fillMaxSize(),
-                                        cornerRadius = 0.dp
+                                        cornerRadius = 0.dp,
+                                        animateImageOnLoad = true
                                     )
                                     Box(
                                         Modifier
@@ -469,7 +438,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
+                                            .padding(start = 12.dp, top = 4.dp, end = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -497,43 +466,11 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                             }
                                         }
 
-                                        var menuExpanded by remember { mutableStateOf(false) }
-                                        Box {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = Color.Black.copy(alpha = 0.5f),
-                                                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f)),
-                                                modifier = Modifier.size(28.dp),
-                                                onClick = { menuExpanded = true }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Filled.MoreVert,
-                                                        contentDescription = "Options",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                            DropdownMenu(
-                                                expanded = menuExpanded,
-                                                onDismissRequest = { menuExpanded = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text(if (moment.saved) "Edit moment" else "Save moment") },
-                                                    onClick = { menuExpanded = false; editing = moment; editorVisible = true },
-                                                    leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text(if (moment.saved) "Remove from moments" else "Hide suggestion") },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        if (moment.saved) removal = moment else model.remove(moment)
-                                                    },
-                                                    leadingIcon = { Icon(if (moment.saved) Icons.Filled.Delete else Icons.Filled.VisibilityOff, null, Modifier.size(18.dp)) }
-                                                )
-                                            }
-                                        }
+                                        MomentOptionsMenu(
+                                            saved = moment.saved,
+                                            onEdit = { editing = moment; editorVisible = true },
+                                            onRemove = { if (moment.saved) removal = moment else model.remove(moment) }
+                                        )
                                     }
 
                                     Row(
@@ -567,7 +504,7 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                                             color = Color.White.copy(alpha = 0.22f),
                                             border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.4f)),
                                             modifier = Modifier.size(36.dp),
-                                            onClick = { selectedId = moment.id; highlights = true; storyVisible = true }
+                                            onClick = { storyId = moment.id; storyVisible = true }
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -584,6 +521,30 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                         }
                     }
                     item { TextButton(model::restoreSuggestions) { Text("Restore hidden suggestions") } }
+                    item(key = "memory-scan-controls") {
+                    val preparing = state.loading && !state.scanning && state.total <= 0
+                    val cardActive = state.scanning || state.loading
+                    ScanProgressCard(
+                        title = when {
+                            preparing -> "Loading memories"
+                            state.scanning -> "Finding memories"
+                            else -> "Memory scan complete"
+                        },
+                        active = cardActive,
+                        count = state.scanned,
+                        total = state.total,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        baseline = state.baseline,
+                        actionLabel = if (state.scanning) "Pause" else "Find memories",
+                        onAction = model::toggleAnalysis,
+                        subtitle = when {
+                            preparing -> "Preparing timeline…"
+                            state.scanning && state.total <= 0 -> "Discovering memory candidates…"
+                            state.scanning -> "Curating outings & celebrations"
+                            else -> "Memories up to date"
+                        }
+                    )
+                }
                 }
             }
             }
@@ -594,16 +555,45 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
     if (editorVisible) MomentEditorDialog(editing, media, { editorVisible = false }, { name, ids, cover, note ->
         model.saveMoment(editing?.id, name, ids, cover, note)
     })
-    if (storyVisible && card != null && !viewerOpen) {
+    val storyCard = state.cards.firstOrNull { it.id == storyId }
+        ?: state.flashbacks.firstOrNull { it.card.id == storyId }?.card
+    if (storyVisible && storyCard != null && !viewerOpen) {
         val allowed = remember(media) { media.associateBy { it.id } }
-        MomentStory(card.copy(media = card.media.mapNotNull { allowed[it.id] }, highlights = card.highlights.mapNotNull { allowed[it.id] })) {
-            storyVisible = false; highlights = false
+        MomentStory(storyCard.copy(media = storyCard.media.mapNotNull { allowed[it.id] }, highlights = storyCard.highlights.mapNotNull { allowed[it.id] }),
+            onShowAllPhotos = { selectedId = storyId; highlights = false }) {
+            storyVisible = false; storyId = null
         }
     }
     removal?.let { moment -> AlertDialog(onDismissRequest = { removal = null }, title = { Text("Remove this moment?") },
         text = { Text("Your original photos and videos will stay in the gallery.") },
         confirmButton = { TextButton({ model.remove(moment); removal = null; selectedId = null }) { Text("Remove moment") } },
         dismissButton = { TextButton({ removal = null }) { Text("Cancel") } }) }
+}
+
+@Composable
+private fun MomentOptionsMenu(saved: Boolean, onEdit: () -> Unit, onRemove: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        PremiumOverflowButton(
+            expanded = expanded,
+            contentDescription = "Options",
+            overMedia = true,
+            buttonSize = 36.dp,
+            onClick = { expanded = !expanded }
+        )
+        PremiumDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            PremiumDropdownMenuItem(
+                text = { Text(if (saved) "Edit moment" else "Save moment") },
+                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                onClick = { expanded = false; onEdit() }
+            )
+            PremiumDropdownMenuItem(
+                text = { Text(if (saved) "Remove from moments" else "Hide suggestion") },
+                leadingIcon = { Icon(if (saved) Icons.Filled.Delete else Icons.Filled.VisibilityOff, null) },
+                onClick = { expanded = false; onRemove() }
+            )
+        }
+    }
 }
 
 @Composable
@@ -625,7 +615,8 @@ private fun FlashbackCard(
             MediaThumbnail(
                 flashback.cover,
                 Modifier.fillMaxSize(),
-                cornerRadius = 0.dp
+                cornerRadius = 0.dp,
+                animateImageOnLoad = true
             )
             Box(
                 Modifier

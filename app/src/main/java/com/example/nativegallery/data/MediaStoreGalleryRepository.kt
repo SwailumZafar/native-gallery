@@ -23,11 +23,15 @@ class MediaStoreGalleryRepository(
     context: Context
 ) : GalleryMediaSource {
     private val appContext = context.applicationContext
-    private val diskCache = GallerySnapshotDiskCache(java.io.File(appContext.cacheDir, "gallery_catalogue_v1"))
+    private val diskCache = GallerySnapshotDiskCache(java.io.File(appContext.filesDir, "gallery_catalogue_v1"))
+    private val legacyDiskCache = GallerySnapshotDiskCache(java.io.File(appContext.cacheDir, "gallery_catalogue_v1"))
     private var savedSnapshot: GallerySnapshot? = null
     private var savedProviderRevision: String? = null
 
-    override fun loadSavedGallery(access: MediaAccessState): GallerySnapshot? = diskCache.loadCatalogue(access)?.let { saved ->
+    override fun loadSavedGallery(access: MediaAccessState): GallerySnapshot? =
+        (diskCache.loadCatalogue(access) ?: legacyDiskCache.loadCatalogue(access)?.also {
+            diskCache.save(access, it.snapshot, it.providerRevision)
+        })?.let { saved ->
         savedSnapshot = saved.snapshot
         savedProviderRevision = saved.providerRevision
         synchronized(SnapshotLock) {
@@ -80,19 +84,24 @@ class MediaStoreGalleryRepository(
         }.getOrNull()
     }
 
-    override fun loadGallery(mediaKinds: Set<MediaKind>): GallerySnapshot {
+    override fun loadGallery(mediaKinds: Set<MediaKind>): GallerySnapshot = loadGallery(mediaKinds, updateCache = true)
+
+    override fun loadGalleryUncached(mediaKinds: Set<MediaKind>): GallerySnapshot = loadGallery(mediaKinds, updateCache = false)
+
+    private fun loadGallery(mediaKinds: Set<MediaKind>, updateCache: Boolean): GallerySnapshot {
         return GalleryPerformanceMonitor.trace("MediaStore full gallery load") {
             if (mediaKinds.isEmpty()) {
                 return@trace GallerySnapshot(emptyList(), emptyList())
             }
 
-            val revisionBefore = providerRevision()
+            val revisionBefore = if (updateCache) providerRevision() else null
             val rawRows = queryMedia(mediaKinds)
             val rows = groupBurstRows(normalizeBurstAlbumRows(rawRows))
             val snapshot = GallerySnapshot(
                 mediaItems = rows.map { it.mediaItem },
                 albums = buildAlbums(rows)
             )
+            if (!updateCache) return@trace snapshot
             val revisionAfter = providerRevision()
             synchronized(SnapshotLock) {
                 val key = mediaKinds.toSet()

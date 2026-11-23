@@ -1,6 +1,7 @@
 package com.example.nativegallery.data
 
 import android.content.Context
+import com.example.nativegallery.model.AlbumLayoutMode
 
 data class GallerySettings(
     val themeMode: GalleryThemeMode = GalleryThemeMode.System,
@@ -11,7 +12,9 @@ data class GallerySettings(
     val autoplayVideos: Boolean = true,
     val startVideosMuted: Boolean = false,
     val performanceMode: Boolean = true,
-    val useClassicAlbumAnimation: Boolean = false
+    val useClassicAlbumAnimation: Boolean = false,
+    val backgroundUnifiedScan: Boolean = true,
+    val albumLayoutMode: AlbumLayoutMode = AlbumLayoutMode.BigTiles
 )
 
 enum class GalleryThemeMode {
@@ -71,7 +74,9 @@ class GallerySettingsRepository(context: Context) {
             autoplayVideos = preferences.getBoolean(AUTOPLAY_VIDEOS_KEY, true),
             startVideosMuted = preferences.getBoolean(START_VIDEOS_MUTED_KEY, false),
             performanceMode = preferences.getBoolean(PERFORMANCE_MODE_KEY, true),
-            useClassicAlbumAnimation = preferences.getBoolean(CLASSIC_ALBUM_ANIMATION_KEY, false)
+            useClassicAlbumAnimation = preferences.getBoolean(CLASSIC_ALBUM_ANIMATION_KEY, false),
+            backgroundUnifiedScan = preferences.getBoolean(BACKGROUND_UNIFIED_SCAN_KEY, true),
+            albumLayoutMode = enumPreference(ALBUM_LAYOUT_MODE_KEY, AlbumLayoutMode.BigTiles)
         )
     }
 
@@ -86,6 +91,8 @@ class GallerySettingsRepository(context: Context) {
             .putBoolean(START_VIDEOS_MUTED_KEY, settings.startVideosMuted)
             .putBoolean(PERFORMANCE_MODE_KEY, settings.performanceMode)
             .putBoolean(CLASSIC_ALBUM_ANIMATION_KEY, settings.useClassicAlbumAnimation)
+            .putBoolean(BACKGROUND_UNIFIED_SCAN_KEY, settings.backgroundUnifiedScan)
+            .putString(ALBUM_LAYOUT_MODE_KEY, settings.albumLayoutMode.name)
             .apply()
         return settings
     }
@@ -105,5 +112,7 @@ class GallerySettingsRepository(context: Context) {
         const val START_VIDEOS_MUTED_KEY = "start_videos_muted"
         const val PERFORMANCE_MODE_KEY = "performance_mode"
         const val CLASSIC_ALBUM_ANIMATION_KEY = "classic_album_animation"
+        const val BACKGROUND_UNIFIED_SCAN_KEY = "background_unified_scan"
+        const val ALBUM_LAYOUT_MODE_KEY = "album_layout_mode"
     }
 }

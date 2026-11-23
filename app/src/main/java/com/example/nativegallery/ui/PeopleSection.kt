@@ -21,10 +21,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.PeopleRepository
 import com.example.nativegallery.data.PersonGroup
+import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
+import com.example.nativegallery.data.PhotoAnalysisWork
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal class PeopleState(val repository: PeopleRepository) {
@@ -51,6 +58,25 @@ internal class PeopleState(val repository: PeopleRepository) {
 @Composable
 internal fun rememberPeopleState(repository: PeopleRepository, media: List<MediaItem>, libraryReady: Boolean): PeopleState {
     val state = remember(repository) { PeopleState(repository) }
+    LaunchedEffect(media, libraryReady, state.enabled) {
+        if (!state.enabled || !libraryReady) return@LaunchedEffect
+        combine(
+            UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged(),
+            UnifiedMediaIndexCoordinator.indexRevision
+        ) { scanning, _ -> scanning }
+            .drop(1) // The library effect below supplies the initial cached groups.
+            .collect { scanning ->
+                if (state.scanning) return@collect
+                if (scanning) delay(1_000L)
+                val unifiedProgress = UnifiedMediaIndexCoordinator.progress.value
+                state.groups = repository.cachedGroups(media)
+                state.loaded = true
+                if (unifiedProgress.includePeople && unifiedProgress.scanning && unifiedProgress.totalCount > 0) {
+                    state.total = unifiedProgress.totalCount
+                    state.scanned = unifiedProgress.indexedCount
+                }
+            }
+    }
     LaunchedEffect(media, libraryReady, state.enabled, state.revision) {
         // Immediately remove revoked, hidden and locked photos from the presented groups.
         val allowed = media.associateBy { it.id }
@@ -62,14 +88,20 @@ internal fun rememberPeopleState(repository: PeopleRepository, media: List<Media
         if (!libraryReady) return@LaunchedEffect
         state.groups = repository.cachedGroups(media)
         state.loaded = true
-        if (state.revision <= state.completedRevision) return@LaunchedEffect
         state.total = media.count { !it.isVideo && it.contentUri != null }
-        state.scanned = state.scanned.coerceAtMost(state.total)
+        state.scanned = repository.indexedIds(media).size.coerceAtMost(state.total)
         state.baseline = state.scanned
+        if (state.revision <= state.completedRevision) return@LaunchedEffect
+        if (state.scanned == state.total) {
+            state.groups = repository.refreshCoverPhotos(media)
+            state.completedRevision = state.revision
+            state.scanning = false; state.error = null
+            return@LaunchedEffect
+        }
         state.scanning = true; state.error = null
         var initial = true
         try {
-            repository.scan(media) { groups, scanned, total ->
+            repository.scan(media, awaitPermit = { PhotoAnalysisWork.awaitUiIdle() }) { groups, scanned, total ->
                 androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                     if (initial) { state.baseline = scanned; initial = false }
                     state.publish(groups, scanned, total)

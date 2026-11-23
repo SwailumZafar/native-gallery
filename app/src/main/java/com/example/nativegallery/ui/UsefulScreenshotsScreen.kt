@@ -11,9 +11,7 @@ import android.provider.CalendarContract
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -30,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,9 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.SearchPill
+import com.example.nativegallery.ui.components.PremiumOverflowButton
+import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -54,92 +58,126 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun UsefulScreenshotsScreen(media: List<MediaItem>, onBack: () -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, model: ScreenshotsViewModel = viewModel()) {
+    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, model: ScreenshotsViewModel = viewModel(),
+    viewerOpen: Boolean = false) {
     val state by model.uiState.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(media, lifecycle) {
-        if (lifecycle.isAtLeast(Lifecycle.State.RESUMED)) model.updateLibrary(media) else model.suspendWork()
+    LaunchedEffect(media, lifecycle, viewerOpen) {
+        if (!viewerOpen && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) model.updateLibrary(media) else model.suspendWork()
     }
     DisposableEffect(Unit) { onDispose { model.suspendWork(); PhotoAnalysisWork.setDocumentsScrolling(false) } }
-    val list = rememberLazyListState()
-    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
+    val positions = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf("All") }
+    var filter by rememberSaveable { mutableStateOf("Browse") }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var optionsExpanded by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<ScreenshotEntry>>(emptyList()) }
     LaunchedEffect(state.entries, query, filter) {
-        delay(100)
-        val snapshot = state.entries
-        val term = query
-        val category = filter
-        entries = withContext(Dispatchers.Default) {
-            snapshot.filter { entry ->
-                (if (category == "Done") entry.done else !entry.done) &&
-                    (category != "Pinned" || entry.pinned) &&
-                    (category != "All" || (entry.indexed || entry.manualCategory != null) && entry.displayCategory != ScreenshotCategory.Other || entry.pinned || entry.followUp != null) &&
-                    (category in listOf("All", "Pinned", "Done") || entry.displayCategory.label == category) &&
-                    (term.isBlank() || entry.text.contains(term, true) || entry.media.title.contains(term, true) || entry.displayCategory.label.contains(term, true))
-            }.sortedWith(compareByDescending<ScreenshotEntry> { it.pinned }.thenBy { it.followUp ?: LocalDate.MAX }.thenByDescending { it.media.sortTimestampMillis })
-        }
+        if (query.isNotBlank()) delay(100)
+        entries = withContext(Dispatchers.Default) { screenshotShelfEntries(state.entries, filter, query) }
+    }
+    val viewerItems = remember(entries) { entries.map { it.media } }
+    val sections = remember(entries, filter) {
+        entries.groupBy { if (filter == "Browse") it.media.dateLabel.ifBlank { "Saved screenshots" }
+            else if (it.pinned && filter != "Done") "Pinned" else it.displayCategory.label }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            GalleryScreenHeader("Useful screenshots", onBack, subtitle = "Tickets, receipts and plans you saved")
-            Text("Find what you’ll need again. Scan to sort your screen captures, pin the important ones, and mark them done when finished.",
-                Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ScanProgressCard(if (state.scanning) "Sorting screenshots" else "Find useful screenshots", state.scanning,
-                state.checked, state.total, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), state.baseline,
-                if (state.scanning) "Pause" else "Scan screenshots", if (state.scanning) model::stopScan else model::startScan)
-            SearchPill(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), "Search screenshots and scanned text", query, onQueryChange = { query = it })
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in listOf("All", "Pinned") + ScreenshotCategory.entries.map { it.label } + "Done") {
-                    FilterChip(filter == option, { filter = option }, { Text(if (option == "All") "Useful" else option) })
+            GalleryScreenHeader("Useful screenshots", onBack,
+                subtitle = "${state.total} screenshots · ${state.checked} searchable",
+                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(if (state.scanning) model::stopScan else model::startScan,
+                        Modifier.semantics { contentDescription = if (state.scanning) "Pause screenshot scan" else "Scan screenshots" }) {
+                        Text(if (state.scanning) "Pause" else "Scan")
+                    }
+                    Box {
+                        PremiumOverflowButton(optionsExpanded, { optionsExpanded = !optionsExpanded }, "Screenshot options", buttonSize = 36.dp)
+                        PremiumDropdownMenu(optionsExpanded, { optionsExpanded = false }) {
+                            PremiumDropdownMenuItem({ Text("Clear scanned text") }, { optionsExpanded = false; model.clearText() },
+                                enabled = state.entries.any { it.indexed })
+                        }
+                    }
+                } })
+            SearchPill(Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                "Search screenshots and scanned text", query, onQueryChange = { query = it })
+            if (state.scanning) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LinearProgressIndicator(progress = { if (state.total > 0) state.checked.toFloat() / state.total else 0f },
+                        modifier = Modifier.weight(1f))
+                    Text("${state.checked} / ${state.total}", style = MaterialTheme.typography.labelSmall)
                 }
             }
-            state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (entries.isEmpty()) item { FeatureEmptyState(if (state.scanning) "Putting useful things in order…" else "Keep the useful ones close",
-                    if (state.entries.none { it.indexed }) "Start with Scan screenshots. Tickets, receipts, orders and events will get their own sections. Everything else stays in Other."
-                    else "No items in this section. Look in Other for unclassified captures, or pin a screenshot from its details.") }
-                val sections = entries.groupBy { if (it.pinned && filter != "Done") "Pinned" else it.displayCategory.label }
-                for ((name, members) in sections) {
-                    item(key = "heading-$name") { Text("$name · ${members.size}", Modifier.padding(top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-                    items(members, key = { it.media.id }) { entry ->
-                        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Box {
-                                    MediaThumbnail(entry.media, Modifier.width(102.dp).height(126.dp), cornerRadius = 12.dp,
-                                        onClickWithBounds = { bounds -> onOpenMedia(entry.media, entries.map { it.media }, bounds) })
-                                    if (entry.pinned && filter != "Done") {
-                                        Surface(Modifier.padding(6.dp).align(Alignment.TopStart), shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)) {
-                                            Icon(Icons.Filled.PushPin, "Pinned", Modifier.padding(4.dp).size(12.dp),
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in listOf("Browse", "All", "Pinned", "Upcoming") + ScreenshotCategory.entries.map { it.label } + "Done") {
+                    FilterChip(filter == option, { filter = option }, {
+                        Text(when (option) { "Browse" -> "All screenshots"; "All" -> "Useful"; else -> option })
+                    })
+                }
+            }
+            state.error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
+            positions.SaveableStateProvider(filter) {
+                val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
+                    Modifier.weight(1f).testTag("screenshot-grid"), state = grid,
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (entries.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        FeatureEmptyState(if (query.isNotBlank()) "No matching screenshots" else "Nothing here yet",
+                            if (query.isNotBlank()) "Try a name, a phrase from the image, or a category."
+                            else if (filter == "Upcoming") "Set a follow-up date in Details to keep tickets and plans here."
+                            else if (filter == "All") "Scan to find tickets, receipts and plans, or pin a screenshot from its details."
+                            else "Your screenshots stay in All screenshots. Scan them to make their text searchable.")
+                    }
+                    for ((name, members) in sections) {
+                        item(key = "heading-$name", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Text("$name · ${members.size}", Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        items(members, key = { it.media.id }) { entry ->
+                            Surface(Modifier.testTag("screenshot-card-${entry.media.id}").animateItem(fadeInSpec = androidx.compose.animation.core.tween(160),
+                                placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f)),
+                                shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                                Column {
+                                    Box {
+                                        MediaThumbnail(entry.media, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 12.dp,
+                                            onClickWithBounds = { bounds -> onOpenMedia(entry.media, viewerItems, bounds) })
+                                        if (entry.pinned) Surface(Modifier.padding(6.dp).align(Alignment.TopEnd),
+                                            shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                            Icon(Icons.Filled.PushPin, "Pinned", Modifier.padding(5.dp).size(14.dp),
                                                 tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
                                     }
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(entry.text.lineSequence().firstOrNull { it.isNotBlank() } ?: "Saved screenshot",
-                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)) {
-                                        Text(if (entry.indexed || entry.manualCategory != null) entry.displayCategory.label else "Ready to scan",
-                                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                                    Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(entry.text.lineSequence().firstOrNull { it.isNotBlank() } ?: entry.media.title,
+                                            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(entry.followUp?.let { date ->
+                                            if (date.isBefore(LocalDate.now())) "Overdue · ${date.format(DateTimeFormatter.ofPattern("d MMM"))}"
+                                            else "Follow-up ${date.format(DateTimeFormatter.ofPattern("d MMM"))}"
+                                        } ?: if (entry.indexed || entry.manualCategory != null) entry.displayCategory.label else "Ready to scan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (entry.followUp != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        TextButton({ detailId = entry.media.id }, Modifier.heightIn(min = 36.dp),
+                                            contentPadding = PaddingValues(0.dp)) { Text("Details") }
                                     }
-                                    if (entry.media.dateLabel.isNotBlank()) Text(entry.media.dateLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    entry.followUp?.let { Text("Follow-up ${it.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
-                                    TextButton({ detailId = entry.media.id }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) { Text("Details") }
                                 }
                             }
                         }
                     }
                 }
-                if (state.entries.any { it.indexed }) item { TextButton(model::clearText) { Text("Clear scanned text") } }
             }
         }
     }
-    state.entries.firstOrNull { it.media.id == detailId }?.let { entry -> ScreenshotDetails(entry, { detailId = null }, { transform -> model.change(entry.media.id, transform) },
-        { item, bounds -> detailId = null; onOpenMedia(item, listOf(item), bounds) }) }
+    state.entries.firstOrNull { it.media.id == detailId }?.let { entry ->
+        ScreenshotDetails(entry, { detailId = null }, { transform -> model.change(entry.media.id, transform) },
+            { item, bounds -> detailId = null; onOpenMedia(item, viewerItems, bounds) })
+    }
 }
 
 @Composable
@@ -153,9 +191,9 @@ private fun ScreenshotDetails(entry: ScreenshotEntry, onDismiss: () -> Unit, onC
         DatePickerDialog(context, { _, year, month, day -> onChange { it.copy(followUp = LocalDate.of(year, month + 1, day)) } },
             initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
     }
-    UsefulFeatureDialog(onDismiss) {
+    AnimatedFeatureDialog(onDismiss) { close ->
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            GalleryScreenHeader(entry.displayCategory.label, onDismiss, subtitle = entry.media.title,
+            GalleryScreenHeader(entry.displayCategory.label, close, subtitle = entry.media.title,
                 trailingContent = { TextButton({ onChange { it.copy(pinned = !it.pinned) } }) { Text(if (entry.pinned) "Unpin" else "Pin") } })
             MediaThumbnail(entry.media, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 300.dp).padding(horizontal = 16.dp), cornerRadius = 18.dp,
                 onClickWithBounds = { onOpen(entry.media, it) })
@@ -195,7 +233,7 @@ private fun ScreenshotDetails(entry: ScreenshotEntry, onDismiss: () -> Unit, onC
                     Spacer(Modifier.width(6.dp))
                     Text("Copy text")
                 }
-                Button({ onChange { it.copy(done = !it.done) }; onDismiss() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                Button({ onChange { it.copy(done = !it.done) }; close() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
                     Icon(if (entry.done) Icons.Filled.Refresh else Icons.Filled.Check, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (entry.done) "Restore to shelf" else "Mark done")

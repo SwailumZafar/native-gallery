@@ -1,0 +1,10 @@
+Offline nearby-city labels use the GeoNames cities15000 dataset.
+Source: https://download.geonames.org/export/dump/cities15000.zip
+Publisher: GeoNames, https://www.geonames.org/
+Downloaded: 2026-11-23
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Modified for Photo Lane: extracted ASCII city name, country code, latitude and
+longitude into a compressed tab-separated catalogue. Alternative names and other
+columns were omitted. A nearby-city label describes proximity, not an address.

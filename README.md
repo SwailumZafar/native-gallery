@@ -4,7 +4,7 @@ Photo Lane is a privacy-focused Android photo and video gallery built with
 Kotlin and Jetpack Compose. It reads the device library through MediaStore and
 keeps its core organization, search, editing, and vault flows on the device.
 
-> Status: version 0.9.56 pre-release. A candidate Play identity and reproducible
+> Status: version 0.9.57 pre-release. A candidate Play identity and reproducible
 > release configuration are in place. Confirm ownership of the final application
 > ID, then complete physical-device, accessibility, and large-library testing
 > before public launch.
@@ -20,12 +20,18 @@ keeps its core organization, search, editing, and vault flows on the device.
 - Vault PIN/password/pattern access, escalating lockouts, recovery, and a curated decoy view
 - On-device document photo discovery with grouped sections, category shortcuts, live scan progress, and text search
 - Private copies in the Share flow, with multi-photo review, metadata removal, face pixelation, and text/manual covers
-- Useful screenshots with optional on-device OCR, categories, pinned/done states, and calendar follow-ups
-- Moments with dismissible photo stories, editable collections, covers, notes, and content-based memory suggestions
+- Useful screenshots with a photo grid, on-device text search, categories, pinned/done states, and upcoming follow-ups
+- Moments with preloaded photo crossfades, return to the same scroll position, editable collections, covers, notes, and content-based memory suggestions
+- Places with readable names, offline nearby-city labels, and photo GPS coverage counts
+- Collage Studio with 10 animated layouts, 4 aspect ratios, up to 9 photos, fit/fill, frame swapping, replacement, colours, and export sizes
 - Duplicate-candidate and large-file cleanup views
 - Light, dark, and system themes plus playback and motion preferences
 - Responsive phone, landscape, tablet, and separating-hinge foldable layouts
 - Optional Android media-management access for fewer system confirmations on supported devices
+
+Offline nearby-city labels use [GeoNames](https://www.geonames.org/) city data under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the bundled
+`app/src/main/assets/places/NOTICE.txt` for the source and transformation details.
 
 Hidden albums are an organization feature, not an encrypted security boundary.
 Use Locked media for sensitive files.

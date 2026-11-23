@@ -2,56 +2,82 @@
 package com.example.nativegallery.ui
 
 import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nativegallery.data.PlaceCluster
+import com.example.nativegallery.data.PhotoAnalysisWork
 import com.example.nativegallery.data.PlacesRepository
 import com.example.nativegallery.data.PlacesScanProgress
+import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
+import com.example.nativegallery.data.hasMediaLocationAccess
+import com.example.nativegallery.data.wrapLongitude
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.math.cos
 import kotlin.math.hypot
 
 @Composable
@@ -63,37 +89,72 @@ internal fun PlacesScreen(
 ) {
     val context = LocalContext.current
     val repository = remember(context) { PlacesRepository(context.applicationContext) }
-    var hasMediaLocationPermission by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+    var hasMediaLocationPermission by remember(context) { mutableStateOf(hasMediaLocationAccess(context)) }
     var requestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasMediaLocationPermission = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        hasMediaLocationPermission = granted || hasMediaLocationAccess(context)
     }
-    var progress by remember {
-        mutableStateOf(PlacesScanProgress(emptyList(), 0, mediaItems.count { !it.isVideo }, 0))
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) hasMediaLocationPermission = hasMediaLocationAccess(context)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
-    var scanning by remember { mutableStateOf(true) }
+    val unifiedScanning by remember {
+        UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = UnifiedMediaIndexCoordinator.isActivelyScanning())
+    var progress by remember(hasMediaLocationPermission) { mutableStateOf(PlacesScanProgress(emptyList(), 0, 0, 0)) }
+    var scanning by remember { mutableStateOf(!unifiedScanning && hasMediaLocationPermission) }
+    var scanError by remember { mutableStateOf(false) }
+    var scanRequest by remember { mutableIntStateOf(0) }
     var selectedClusterId by rememberSaveable { mutableStateOf<String?>(null) }
+    val placesListState = rememberLazyListState()
+    val positions = rememberSaveableStateHolder()
+    var coverageVisible by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) { onDispose { PhotoAnalysisWork.setDocumentsScrolling(false) } }
 
-    LaunchedEffect(hasMediaLocationPermission) {
-        if (!hasMediaLocationPermission && !requestedLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            requestedLocationPermission = true
-            locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+    LaunchedEffect(mediaItems, hasMediaLocationPermission, unifiedScanning, scanRequest, viewerOpen) {
+        if (viewerOpen) return@LaunchedEffect
+        scanning = !unifiedScanning && hasMediaLocationPermission
+        scanError = false
+        suspend fun refreshPlaces(readUncached: Boolean = !unifiedScanning, names: Boolean = true) {
+            repository.scanPlaces(
+                mediaItems,
+                allowCacheNegatives = hasMediaLocationPermission,
+                readUncachedPhotos = readUncached,
+                resolveNames = names
+            ) { update ->
+                withContext(Dispatchers.Main.immediate) {
+                    progress = update
+                    if (update.scanned >= update.total) scanning = false
+                }
+            }
         }
-    }
-
-    LaunchedEffect(mediaItems, hasMediaLocationPermission) {
-        scanning = true
-        repository.scanPlaces(mediaItems, allowCacheNegatives = hasMediaLocationPermission) { p ->
-            progress = p
+        try {
+            if (!unifiedScanning) {
+                refreshPlaces(readUncached = false, names = false)
+                scanning = hasMediaLocationPermission
+            }
+            refreshPlaces()
+            if (unifiedScanning && hasMediaLocationPermission) {
+                UnifiedMediaIndexCoordinator.indexRevision.collect {
+                    delay(4_000L)
+                    refreshPlaces()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            scanError = true
+        } finally {
+            if (currentCoroutineContext().isActive) scanning = false
         }
-        scanning = false
     }
 
     val selectedCluster = remember(progress.clusters, selectedClusterId) {
@@ -119,31 +180,55 @@ internal fun PlacesScreen(
                 .testTag("places-screen")
         ) {
             GalleryScreenHeader(
-                title = selectedCluster?.name ?: "Places",
+                title = selectedCluster?.displayName ?: "Places",
+                animateText = true,
                 onBack = {
                     if (selectedCluster != null) selectedClusterId = null else onBack()
                 },
                 subtitle = if (selectedCluster != null) {
-                    "${selectedCluster.media.size} photos · ${selectedCluster.coordinateLabel}"
+                    val count = selectedCluster.media.size
+                    val photos = if (count == 1) "1 photo" else "$count photos"
+                    "$photos · ${selectedCluster.media.firstOrNull()?.dateLabel.orEmpty()}"
                 } else {
-                    if (scanning && progress.total > 0) {
-                        "Scanning EXIF locations ${progress.scanned}/${progress.total}…"
-                    } else {
-                        "${progress.clusters.size} places · ${progress.geotaggedCount} geotagged photos"
+                    val count = progress.clusters.size
+                    val places = if (count == 1) "1 place" else "$count places"
+                    val geotagged = if (progress.geotaggedCount == 1) "1 geotagged photo"
+                        else "${progress.geotaggedCount} geotagged photos"
+                    "$places · $geotagged"
+                },
+                trailingContent = selectedCluster?.let { cluster ->
+                    {
+                        TextButton(onClick = {
+                            val point = Uri.parse("geo:${cluster.latitude},${cluster.longitude}?z=13")
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, point))
+                            } catch (_: ActivityNotFoundException) {
+                                scope.launch { snackbar.showSnackbar("No map app is installed") }
+                            }
+                        }) { Text("Open in Maps") }
                     }
-                }
+                } ?: { TextButton({ coverageVisible = true }) { Text("Photo coverage") } }
             )
 
             AnimatedContent(
                 targetState = selectedCluster,
                 modifier = Modifier.weight(1f),
                 contentKey = { it?.id ?: "map-hub" },
+                transitionSpec = {
+                    (fadeIn(tween(180)) + slideInHorizontally(spring(dampingRatio = 0.95f, stiffness = 480f)) {
+                        if (targetState == null) -it / 24 else it / 24
+                    }) togetherWith fadeOut(tween(150))
+                },
                 label = "places-navigation"
             ) { cluster ->
+                positions.SaveableStateProvider(cluster?.id ?: "places-overview") {
                 if (cluster != null) {
+                    val grid = rememberLazyGridState()
+                    LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(112.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().testTag("place-photos"),
+                        state = grid,
                         contentPadding = PaddingValues(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -151,7 +236,8 @@ internal fun PlacesScreen(
                         items(cluster.media, key = { it.id }) { item ->
                             MediaThumbnail(
                                 mediaItem = item,
-                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                    .animateItem(fadeInSpec = tween(160), placementSpec = spring(dampingRatio = 0.9f, stiffness = 400f)),
                                 cornerRadius = 8.dp,
                                 onClickWithBounds = { bounds ->
                                     onOpenMedia(item, cluster.media, bounds)
@@ -160,32 +246,69 @@ internal fun PlacesScreen(
                         }
                     }
                 } else {
+                    LaunchedEffect(placesListState) { snapshotFlow { placesListState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().testTag("places-list"),
+                        state = placesListState,
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        if (!hasMediaLocationPermission) {
+                            item(key = "places-permission") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Allow photo locations", style = MaterialTheme.typography.titleMedium)
+                                    Text("Photo Lane uses the GPS tags already saved in your photos.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    FilledTonalButton(onClick = {
+                                        requestedLocationPermission = true
+                                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                                    }) { Text("Allow access") }
+                                    if (requestedLocationPermission) {
+                                        TextButton(onClick = {
+                                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null)))
+                                        }) { Text("App settings") }
+                                    }
+                                }
+                            }
+                        } else if (scanError) {
+                            item(key = "places-error") {
+                                Column {
+                                    Text("Photo locations could not be loaded.")
+                                    TextButton(onClick = { scanRequest++ }) { Text("Try again") }
+                                }
+                            }
+                        } else if (unifiedScanning) {
+                            item(key = "places-unified-scan") {
+                                Text("The library scan is updating Places.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         if (scanning) {
                             item(key = "places-progress") {
-                                LinearProgressIndicator(
-                                    progress = {
-                                        if (progress.total > 0) progress.scanned.toFloat() / progress.total else 0f
-                                    },
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+                                ScanProgressCard(
+                                    title = if (progress.total <= 0) "Preparing location scan" else "Scanning photo locations",
+                                    active = true,
+                                    count = progress.scanned,
+                                    total = progress.total,
+                                    subtitle = if (progress.geotaggedCount > 0) {
+                                        "${progress.clusters.size} places · ${progress.geotaggedCount} geotagged"
+                                    } else {
+                                        "Reading GPS tags from your photos"
+                                    }
                                 )
                             }
                         }
 
                         if (progress.clusters.isNotEmpty()) {
                             item(key = "places-radar-map") {
-                                InteractivePlacesRadarMap(
+                                PlaceMapOverview(
                                     clusters = progress.clusters,
                                     onClusterSelected = { selectedClusterId = it.id }
                                 )
                             }
                         }
 
-                        if (!scanning && progress.clusters.isEmpty()) {
+                        if (hasMediaLocationPermission && !scanning && !unifiedScanning && !scanError && progress.clusters.isEmpty()) {
                             item(key = "places-empty") {
                                 Column(
                                     modifier = Modifier
@@ -214,22 +337,10 @@ internal fun PlacesScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        if (!hasMediaLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            "Allow media location access so NativeGallery can read GPS coordinates stored inside your photos."
-                                        } else {
-                                            "Enable location tags in your camera settings to see memories plotted by city and region on your interactive map."
-                                        },
+                                        "Photos with GPS tags will appear here. You can enable location tags in your camera settings for future photos.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (!hasMediaLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                        FilledTonalButton(
-                                            onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) {
-                                            Text("Allow media location")
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -237,167 +348,146 @@ internal fun PlacesScreen(
                         items(progress.clusters, key = { it.id }) { place ->
                             PlaceClusterCard(
                                 cluster = place,
+                                modifier = Modifier.animateItem(fadeInSpec = tween(160), placementSpec = spring(dampingRatio = 0.9f, stiffness = 400f)),
                                 onClick = { selectedClusterId = place.id }
                             )
                         }
                     }
                 }
+                }
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
+    if (coverageVisible) AlertDialog(onDismissRequest = { coverageVisible = false },
+        title = { Text("Photo locations") },
+        text = { Text(buildString {
+            append("${progress.geotaggedCount} of ${progress.total} photos have saved GPS tags.")
+            if (progress.pendingCount > 0) append("\n\n${progress.pendingCount} photos are still being checked.")
+            if (progress.unavailableCount > 0) append("\n\nThe original metadata of ${progress.unavailableCount} photos could not be read.")
+            val withoutGps = (progress.total - progress.geotaggedCount - progress.pendingCount - progress.unavailableCount).coerceAtLeast(0)
+            if (withoutGps > 0) append("\n\n$withoutGps photos have no saved GPS tag. Shared images and screenshots often have no location metadata.")
+            append("\n\nEnable location tags in your camera for future photos. Photo Lane uses the location saved in each original photo.")
+            append("\n\nNearby-city labels are approximate. Offline names: GeoNames.org (CC BY 4.0).")
+        }) }, confirmButton = { TextButton({ coverageVisible = false }) { Text("Done") } })
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun InteractivePlacesRadarMap(
+private fun PlaceMapOverview(
     clusters: List<PlaceCluster>,
     onClusterSelected: (PlaceCluster) -> Unit
 ) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val pulseTransition = rememberInfiniteTransition(label = "pin-pulse")
-    val pulseRadius by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 2.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseR"
-    )
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseA"
-    )
+    val colors = MaterialTheme.colorScheme
+    val latestSelection by rememberUpdatedState(onClusterSelected)
+    val points = remember(clusters) {
+        val origin = clusters.first().longitude
+        val longitudeScale = cos(Math.toRadians(clusters.map { it.latitude }.average())).coerceAtLeast(0.15)
+        clusters.map {
+            Offset((wrapLongitude(it.longitude - origin) * longitudeScale).toFloat(), -it.latitude.toFloat())
+        }
+    }
+    val minX = points.minOf { it.x }
+    val maxX = points.maxOf { it.x }
+    val minY = points.minOf { it.y }
+    val maxY = points.maxOf { it.y }
+    val center = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
+    val spanX = (maxX - minX).coerceAtLeast(0.05f)
+    val spanY = (maxY - minY).coerceAtLeast(0.05f)
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var panX by rememberSaveable { mutableFloatStateOf(0f) }
+    var panY by rememberSaveable { mutableFloatStateOf(0f) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // Compute bounding box around user's clusters (with generous margin)
-    val lats = clusters.map { it.latitude }
-    val lons = clusters.map { it.longitude }
-    val minLat = (lats.minOrNull() ?: 0.0)
-    val maxLat = (lats.maxOrNull() ?: 0.0)
-    val minLon = (lons.minOrNull() ?: 0.0)
-    val maxLon = (lons.maxOrNull() ?: 0.0)
-    val latSpan = (maxLat - minLat).coerceAtLeast(1.0)
-    val lonSpan = (maxLon - minLon).coerceAtLeast(1.0)
+    fun updateViewport(factor: Float, pan: Offset = Offset.Zero) {
+        zoom = (zoom * factor).coerceIn(1f, 8f)
+        val limit = (zoom - 1f) / 2f
+        panX = (panX + pan.x / canvasSize.width.coerceAtLeast(1)).coerceIn(-limit, limit)
+        panY = (panY + pan.y / canvasSize.height.coerceAtLeast(1)).coerceIn(-limit, limit)
+    }
 
-    val paddedMinLat = minLat - latSpan * 0.25
-    val paddedMaxLat = maxLat + latSpan * 0.25
-    val paddedMinLon = minLon - lonSpan * 0.25
-    val paddedMaxLon = maxLon + lonSpan * 0.25
+    fun pinPosition(point: Offset, width: Float, height: Float): Offset {
+        val pixelsPerDegree = minOf(width * 0.78f / spanX, height * 0.74f / spanY) * zoom
+        return Offset(
+            width * (0.5f + panX) + (point.x - center.x) * pixelsPerDegree,
+            height * (0.5f + panY) + (point.y - center.y) * pixelsPerDegree
+        )
+    }
+
+    val transform = rememberTransformableState { zoomChange, panChange, _ ->
+        updateViewport(zoomChange, panChange)
+    }
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF0F131A),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        shadowElevation = 6.dp
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = colors.surfaceContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant)
     ) {
-        Box(Modifier.fillMaxSize()) {
-            var canvasSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Map, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                Text(
+                    "Photo locations",
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                IconButton(onClick = { updateViewport(0.67f) }, enabled = zoom > 1f) {
+                    Icon(Icons.Filled.Remove, "Zoom out")
+                }
+                IconButton(onClick = { updateViewport(1.5f) }, enabled = zoom < 8f) {
+                    Icon(Icons.Filled.Add, "Zoom in")
+                }
+                IconButton(onClick = { zoom = 1f; panX = 0f; panY = 0f }, enabled = zoom > 1f) {
+                    Icon(Icons.Filled.CenterFocusStrong, "Fit all places")
+                }
+            }
             Canvas(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(clusters) {
-                        detectTapGestures { tapOffset ->
-                            val w = size.width.toFloat()
-                            val h = size.height.toFloat()
-                            val nearest = clusters.minByOrNull { c ->
-                                val x = ((c.longitude - paddedMinLon) / (paddedMaxLon - paddedMinLon)).toFloat() * w
-                                val y = (1f - ((c.latitude - paddedMinLat) / (paddedMaxLat - paddedMinLat)).toFloat()) * h
-                                hypot(x - tapOffset.x, y - tapOffset.y)
-                            }
-                            if (nearest != null) {
-                                val x = ((nearest.longitude - paddedMinLon) / (paddedMaxLon - paddedMinLon)).toFloat() * w
-                                val y = (1f - ((nearest.latitude - paddedMinLat) / (paddedMaxLat - paddedMinLat)).toFloat()) * h
-                                if (hypot(x - tapOffset.x, y - tapOffset.y) <= 90f) {
-                                    onClusterSelected(nearest)
-                                }
+                    .fillMaxWidth()
+                    .height(188.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainerLow)
+                    .testTag("places-map")
+                    .onSizeChanged { canvasSize = it }
+                    .transformable(transform, canPan = { zoom > 1f }, lockRotationOnZoomPan = true)
+                    .pointerInput(points, clusters) {
+                        detectTapGestures { tap ->
+                            val width = size.width.toFloat()
+                            val height = size.height.toFloat()
+                            val nearest = points.indices.minByOrNull { index ->
+                                val point = pinPosition(points[index], width, height)
+                                hypot(point.x - tap.x, point.y - tap.y)
+                            } ?: return@detectTapGestures
+                            val point = pinPosition(points[nearest], width, height)
+                            if (hypot(point.x - tap.x, point.y - tap.y) <= 24.dp.toPx()) {
+                                latestSelection(clusters[nearest])
                             }
                         }
                     }
             ) {
-                val w = size.width
-                val h = size.height
-                val gridColor = Color.White.copy(alpha = 0.07f)
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-
-                // Latitude / Longitude radar grid lines
-                for (i in 1..4) {
-                    val y = h * i / 5f
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx(), pathEffect = dashEffect)
-                    val x = w * i / 5f
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx(), pathEffect = dashEffect)
+                val grid = colors.outlineVariant.copy(alpha = 0.55f)
+                for (line in 1..4) {
+                    val x = size.width * line / 5f
+                    val y = size.height * line / 5f
+                    drawLine(grid, Offset(x, 0f), Offset(x, size.height))
+                    drawLine(grid, Offset(0f, y), Offset(size.width, y))
                 }
-
-                // Draw connecting travel lines between clusters
-                val coords = clusters.map { c ->
-                    val x = ((c.longitude - paddedMinLon) / (paddedMaxLon - paddedMinLon)).toFloat() * w
-                    val y = (1f - ((c.latitude - paddedMinLat) / (paddedMaxLat - paddedMinLat)).toFloat()) * h
-                    Offset(x, y)
-                }
-                for (i in 0 until coords.size - 1) {
-                    drawLine(
-                        color = primaryColor.copy(alpha = 0.25f),
-                        start = coords[i],
-                        end = coords[i + 1],
-                        strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = dashEffect
-                    )
-                }
-
-                // Draw pins
-                for ((idx, point) in coords.withIndex()) {
-                    if (idx == 0) {
-                        drawCircle(
-                            color = primaryColor.copy(alpha = pulseAlpha),
-                            radius = 12.dp.toPx() * pulseRadius,
-                            center = point,
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-                    }
-                    drawCircle(
-                        color = primaryColor.copy(alpha = 0.35f),
-                        radius = 12.dp.toPx(),
-                        center = point
-                    )
-                    drawCircle(
-                        color = primaryColor,
-                        radius = 6.dp.toPx(),
-                        center = point
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 2.5.dp.toPx(),
-                        center = point
-                    )
+                for (point in points.asReversed()) {
+                    val position = pinPosition(point, size.width, size.height)
+                    drawCircle(colors.primaryContainer, 11.dp.toPx(), position)
+                    drawCircle(colors.primary, 6.dp.toPx(), position)
                 }
             }
-
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(12.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.65f)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Filled.Map, null, tint = primaryColor, modifier = Modifier.size(14.dp))
-                    Text(
-                        "Tap any glowing pin to jump to that location",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                }
-            }
+            Text(
+                "Tap a pin or choose a place below",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant
+            )
         }
     }
 }
@@ -405,11 +495,13 @@ private fun InteractivePlacesRadarMap(
 @Composable
 private fun PlaceClusterCard(
     cluster: PlaceCluster,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .testTag("place-card-${cluster.id}")
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -448,7 +540,7 @@ private fun PlaceClusterCard(
 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = cluster.name,
+                    text = cluster.displayName,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -464,7 +556,7 @@ private fun PlaceClusterCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = cluster.coordinateLabel,
+                        text = cluster.media.firstOrNull()?.dateLabel.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

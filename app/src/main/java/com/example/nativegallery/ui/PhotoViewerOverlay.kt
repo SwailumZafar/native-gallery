@@ -25,6 +25,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.VectorConverter
@@ -33,6 +34,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -101,7 +104,6 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -208,6 +210,7 @@ import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.MotionSpecs
 import com.example.nativegallery.ui.components.PremiumDropdownMenu
 import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
+import com.example.nativegallery.ui.components.PremiumOverflowButton
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.example.nativegallery.ui.components.bouncyClickable
 import com.example.nativegallery.ui.components.solarScale
@@ -413,7 +416,6 @@ fun PhotoViewerOverlay(
         detailsVisible = false
         controlsVisible = true
     }
-    BackHandler(enabled = isBurstReviewOpen) { isBurstReviewOpen = false }
     var burstShots by remember(currentItem.id) {
         mutableStateOf(currentItem.burstItems.ifEmpty { listOf(currentItem) })
     }
@@ -626,6 +628,7 @@ fun PhotoViewerOverlay(
     val currentControlsVisible by rememberUpdatedState(controlsVisible)
     val currentDetailsVisible by rememberUpdatedState(detailsVisible)
     val currentCloseRequested by rememberUpdatedState(closeRequested)
+    val currentBurstReviewOpen by rememberUpdatedState(isBurstReviewOpen)
     val currentActivePhotoZoomed by rememberUpdatedState(activePhotoZoomed)
     val currentItemHasVideoPlayerState by rememberUpdatedState(currentItemHasVideoPlayer)
 
@@ -641,7 +644,7 @@ fun PhotoViewerOverlay(
                     // Tap/double-tap detectors consume DOWN even at fit scale. That does not
                     // claim a drag. Respect consumed movement instead, after child controls
                     // (timeline, zoom/pan, details scrolling, pager) have had their turn.
-                    if (currentCloseRequested) return@awaitEachGesture
+                    if (currentCloseRequested || currentBurstReviewOpen) return@awaitEachGesture
                     if (currentActivePhotoZoomed) {
                         while (awaitPointerEvent().changes.any { it.pressed }) {
                             // The zoomable photo owns this gesture until every pointer is up.
@@ -1065,6 +1068,7 @@ fun PhotoViewerOverlay(
             BurstReviewOverlay(
                 burstItems = burstShots,
                 currentMainItem = currentItem,
+                decodeSize = activePhotoDecodeSize,
                 onClose = { isBurstReviewOpen = false },
                 onSetAsMain = { selectedShot ->
                     val reordered = listOf(selectedShot) + burstShots.filterNot { it.id == selectedShot.id }
@@ -1198,25 +1202,16 @@ private fun ViewerTopBar(
         }
 
         Box {
-            Surface(
-                modifier = Modifier
-                    .size(38.dp)
-                    .solarTactile(scaleDown = 0.88f, onClick = {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        menuExpanded = true
-                    }),
-                color = Color(0xFF1B1B1B),
-                shape = CircleShape
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "More media options",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+            PremiumOverflowButton(
+                expanded = menuExpanded,
+                contentDescription = "More media options",
+                overMedia = true,
+                buttonSize = 38.dp,
+                onClick = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    menuExpanded = !menuExpanded
                 }
-            }
+            )
             PremiumDropdownMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false }
@@ -2109,159 +2104,195 @@ private fun MotionPhotoPlayerOverlay(
 }
 
 @Composable
-private fun BurstReviewOverlay(
+internal fun BurstReviewOverlay(
     burstItems: List<MediaItem>,
     currentMainItem: MediaItem,
+    decodeSize: Int = 2400,
     onClose: () -> Unit,
     onSetAsMain: (MediaItem) -> Unit
 ) {
     var selectedItem by remember { mutableStateOf(currentMainItem) }
+    var pendingMainItem by remember { mutableStateOf<MediaItem?>(null) }
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    val close = { visibility.targetState = false }
+    val closing = !visibility.targetState
+    val currentOnClose by rememberUpdatedState(onClose)
+    val currentOnSetAsMain by rememberUpdatedState(onSetAsMain)
+    LaunchedEffect(visibility.isIdle, visibility.targetState) {
+        if (visibility.isIdle && !visibility.targetState) {
+            // Updating the main photo changes the viewer's identity, so commit only after exit.
+            pendingMainItem?.let(currentOnSetAsMain)
+            currentOnClose()
+        }
+    }
+    BackHandler(onBack = close)
     val hapticFeedback = LocalHapticFeedback.current
+    val context = LocalContext.current
+    LaunchedEffect(selectedItem.id, decodeSize) {
+        val position = burstItems.indexOfFirst { it.id == selectedItem.id }
+        prefetchMediaThumbnails(context, listOfNotNull(burstItems.getOrNull(position + 1), burstItems.getOrNull(position - 1)),
+            listOf(decodeSize.coerceIn(1600, 3072)), maxItems = 2)
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .zIndex(10f)
+    AnimatedVisibility(
+        visibleState = visibility,
+        modifier = Modifier.fillMaxSize().zIndex(10f),
+        enter = fadeIn(tween(180)) + scaleIn(tween(240, easing = ViewerEnterEasing), initialScale = 0.985f),
+        exit = fadeOut(tween(200)) + scaleOut(tween(200, easing = ViewerExitEasing), targetScale = 0.985f)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 56.dp, bottom = 104.dp),
-            contentAlignment = Alignment.Center
+                .testTag("burst-review")
+                .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            GalleryImage(
-                imageRes = selectedItem.imageRes,
-                imageUri = selectedItem.contentUri,
-                contentDescription = selectedItem.title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
-                loadQuality = ImageLoadQuality.HighQuality,
-                backgroundColor = Color.Black
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
+            Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable { onClose() },
-                color = Color.Black.copy(alpha = 0.6f)
+                    .fillMaxSize()
+                    .padding(top = 56.dp, bottom = 104.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                GalleryImage(
+                    imageRes = selectedItem.imageRes,
+                    imageUri = selectedItem.contentUri,
+                    contentDescription = selectedItem.title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    cornerRadius = 0.dp,
+                    thumbnailSize = decodeSize.coerceIn(1600, 3072),
+                    loadQuality = ImageLoadQuality.HighQuality,
+                    backgroundColor = Color.Black,
+                    initialBitmap = DisplayedBitmapCache.get(selectedItem.contentUri),
+                    fallbackImageUri = selectedItem.previewUri,
+                    cacheRevision = mediaThumbnailCacheRevision(selectedItem)
+                )
             }
 
-            Text(
-                text = "Burst (${burstItems.size} photos)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-
-            Surface(
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSetAsMain(selectedItem)
-                        onClose()
-                    },
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !closing, onClick = close),
+                    color = Color.Black.copy(alpha = 0.6f)
                 ) {
-                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("Set as main", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close burst review",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Burst (${burstItems.size} photos)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .heightIn(min = 48.dp)
+                        .clickable(enabled = !closing) {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            pendingMainItem = selectedItem
+                            close()
+                        },
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("Set as main", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(96.dp)
-                .background(Color.Black.copy(alpha = 0.75f))
-                .padding(vertical = 8.dp)
-        ) {
-            LazyRow(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 16.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(96.dp)
+                    .background(Color.Black.copy(alpha = 0.75f))
+                    .padding(vertical = 8.dp)
             ) {
-                itemsIndexed(burstItems) { index, item ->
-                    val isSelected = item.id == selectedItem.id
-                    val isMain = item.id == currentMainItem.id
-                    Box(
-                        modifier = Modifier
-                            .size(width = 56.dp, height = 76.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(
-                                width = if (isSelected) 2.5.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.3f),
-                                shape = RoundedCornerShape(8.dp)
+                LazyRow(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(horizontal = 16.dp)
+                ) {
+                    itemsIndexed(burstItems) { index, item ->
+                        val isSelected = item.id == selectedItem.id
+                        val isMain = item.id == currentMainItem.id
+                        Box(
+                            modifier = Modifier
+                                .size(width = 56.dp, height = 76.dp)
+                                .testTag("burst-shot-${item.id}")
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.3f),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable(enabled = !closing) {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedItem = item
+                                }
+                        ) {
+                            MediaThumbnail(
+                                mediaItem = item,
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = 8.dp
                             )
-                            .clickable {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedItem = item
+                            if (isMain) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(3.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = CircleShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = "Main photo",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp).padding(1.dp)
+                                    )
+                                }
                             }
-                    ) {
-                        MediaThumbnail(
-                            mediaItem = item,
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 8.dp
-                        )
-                        if (isMain) {
                             Surface(
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(3.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = CircleShape
+                                    .align(Alignment.BottomEnd)
+                                    .padding(2.dp),
+                                color = Color.Black.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = "Main photo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp).padding(1.dp)
+                                Text(
+                                    text = "${index + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
                                 )
                             }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(2.dp),
-                            color = Color.Black.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "${index + 1}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                            )
                         }
                     }
                 }

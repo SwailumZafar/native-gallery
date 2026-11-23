@@ -357,6 +357,7 @@ fun AlbumsScreen(
     val hapticFeedback = LocalHapticFeedback.current
     var overflowExpanded by rememberSaveable { mutableStateOf(false) }
     var layoutExpanded by rememberSaveable { mutableStateOf(false) }
+    var headerLayoutExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortDialog by rememberSaveable { mutableStateOf(false) }
     var showSmartAlbums by rememberSaveable { mutableStateOf(false) }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
@@ -707,6 +708,7 @@ fun AlbumsScreen(
                     contentDescription = "Create album",
                     onClick = { showCreateDialog = true }
                 )
+                Box {
                 HeaderActionButton(
                     icon = when (layoutMode) {
                         AlbumLayoutMode.Hero, AlbumLayoutMode.BigTiles -> Icons.Filled.GridView
@@ -716,11 +718,12 @@ fun AlbumsScreen(
                     contentDescription = "Switch layout",
                     onClick = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val modes = AlbumLayoutMode.entries
-                        val nextIndex = (modes.indexOf(layoutMode) + 1) % modes.size
-                        onLayoutModeChange(modes[nextIndex])
+                        layoutExpanded = false
+                        headerLayoutExpanded = true
                     }
                 )
+                AlbumLayoutMenu(layoutMode, headerLayoutExpanded, { headerLayoutExpanded = false }, onLayoutModeChange)
+                }
                 Box {
                     PremiumOverflowButton(
                         expanded = overflowExpanded,
@@ -1194,26 +1197,20 @@ private fun RecentlyDeletedPill(
 }
 
 @Composable
-private fun LayoutSelector(
+internal fun LayoutSelector(
     layoutMode: AlbumLayoutMode,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onLayoutModeChange: (AlbumLayoutMode) -> Unit
 ) {
-    val layoutModes = listOf(
-        Triple(AlbumLayoutMode.Hero, "Hero", "Single large card"),
-        Triple(AlbumLayoutMode.BigTiles, "Big tiles", "Featured hero + large tiles"),
-        Triple(AlbumLayoutMode.Medium, "Medium", "2-column album covers"),
-        Triple(AlbumLayoutMode.Basic, "Basic", "Standard 3-column view"),
-        Triple(AlbumLayoutMode.Compact, "Compact", "Dense 4-column tiles"),
-        Triple(AlbumLayoutMode.List, "List", "Detailed vertical list")
-    )
+    val layoutModes = AlbumLayoutChoices
     val currentLabel = layoutModes.firstOrNull { it.first == layoutMode }?.second ?: "Layout"
+    val arrow = animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.9f, stiffness = 500f), label = "layout-arrow")
 
     Box {
         Surface(
             modifier = Modifier.clickable { onExpandedChange(true) },
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (expanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(22.dp),
             shadowElevation = 0.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1247,18 +1244,37 @@ private fun LayoutSelector(
                     imageVector = Icons.Filled.ExpandMore,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = arrow.value }
                 )
             }
         }
+        AlbumLayoutMenu(layoutMode, expanded, { onExpandedChange(false) }, onLayoutModeChange)
+    }
+}
+
+private val AlbumLayoutChoices = listOf(
+    Triple(AlbumLayoutMode.Hero, "Hero", "Single large card"),
+    Triple(AlbumLayoutMode.BigTiles, "Big tiles", "Featured hero + large tiles"),
+    Triple(AlbumLayoutMode.Medium, "Medium", "2-column album covers"),
+    Triple(AlbumLayoutMode.Basic, "Basic", "Standard 3-column view"),
+    Triple(AlbumLayoutMode.Compact, "Compact", "Dense 4-column tiles"),
+    Triple(AlbumLayoutMode.List, "List", "Detailed vertical list")
+)
+
+@Composable
+private fun AlbumLayoutMenu(layoutMode: AlbumLayoutMode, expanded: Boolean, onDismiss: () -> Unit,
+    onLayoutModeChange: (AlbumLayoutMode) -> Unit) {
         PremiumDropdownMenu(
             expanded = expanded,
-            onDismissRequest = { onExpandedChange(false) },
+            onDismissRequest = onDismiss,
             offset = DpOffset(0.dp, 8.dp),
             modifier = Modifier.width(230.dp)
         ) {
-            layoutModes.forEach { (mode, label, desc) ->
+            AlbumLayoutChoices.forEach { (mode, label, desc) ->
                 PremiumDropdownMenuItem(
+                    modifier = Modifier.padding(horizontal = 6.dp).background(
+                        if (layoutMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent,
+                        RoundedCornerShape(14.dp)),
                     text = {
                         Column {
                             Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -1273,7 +1289,7 @@ private fun LayoutSelector(
                                 AlbumLayoutMode.List -> Icons.Filled.Folder
                             },
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (layoutMode == mode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
                     trailingIcon = {
@@ -1281,12 +1297,11 @@ private fun LayoutSelector(
                     },
                     onClick = {
                         onLayoutModeChange(mode)
-                        onExpandedChange(false)
+                        onDismiss()
                     }
                 )
             }
         }
-    }
 }
 
 private fun LazyListScope.heroAlbumRows(

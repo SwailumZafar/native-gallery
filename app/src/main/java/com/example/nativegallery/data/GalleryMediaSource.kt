@@ -11,6 +11,7 @@ interface GalleryMediaSource {
     /** Called on IO. A provider generation match avoids touching the whole library on resume. */
     fun isCachedGalleryCurrent(mediaKinds: Set<MediaKind>): Boolean = false
     fun loadGallery(mediaKinds: Set<MediaKind>): GallerySnapshot
+    fun loadGalleryUncached(mediaKinds: Set<MediaKind>): GallerySnapshot = loadGallery(mediaKinds)
     fun loadGalleryPage(mediaKinds: Set<MediaKind>, limit: Int, offset: Int = 0): GallerySnapshot
     fun mergeLatestPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, latestPage: GallerySnapshot): GallerySnapshot
     fun loadTrashedMedia(mediaKinds: Set<MediaKind>): List<RecentlyDeletedMedia>

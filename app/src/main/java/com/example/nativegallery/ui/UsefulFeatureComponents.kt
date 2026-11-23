@@ -3,6 +3,10 @@
 package com.example.nativegallery.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,6 +27,24 @@ import com.example.nativegallery.ui.components.SearchPill
 internal fun UsefulFeatureDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     BackHandler(onBack = onDismiss)
     Surface(Modifier.fillMaxSize().testTag("useful-feature-dialog"), color = MaterialTheme.colorScheme.background) { content() }
+}
+
+@Composable
+internal fun AnimatedFeatureDialog(onDismiss: () -> Unit, content: @Composable (() -> Unit) -> Unit) {
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    val close = { visibility.targetState = false }
+    val dismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(visibility.isIdle, visibility.targetState) {
+        if (visibility.isIdle && !visibility.targetState) dismiss()
+    }
+    BackHandler(onBack = close)
+    AnimatedVisibility(visibility, Modifier.fillMaxSize(),
+        enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 0.95f, stiffness = 480f)) { it / 24 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 32 }) {
+        Surface(Modifier.fillMaxSize().testTag("useful-feature-dialog"), color = MaterialTheme.colorScheme.background) {
+            content(close)
+        }
+    }
 }
 
 @Composable

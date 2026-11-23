@@ -1,7 +1,6 @@
 package com.example.nativegallery.data
 
 import android.content.ContentResolver
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
@@ -16,25 +15,25 @@ import androidx.compose.runtime.Immutable
 import com.example.nativegallery.model.MediaItem
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.Executor
 import kotlin.coroutines.coroutineContext
-import kotlin.coroutines.suspendCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import java.util.concurrent.Executor
+import kotlin.coroutines.suspendCoroutine
 
 @Immutable
 data class DocumentPhotoMatch(
@@ -70,152 +69,290 @@ class DocumentPhotoRepository(context: Context) {
     suspend fun scan(
         mediaItems: List<MediaItem>,
         onProgress: (DocumentPhotoScanProgress) -> Unit
-    ) = scanMutex.withLock { withContext(PhotoAnalysisWork.dispatcher) {
-        migrateLegacyStorage()
-        val photos = mediaItems
-            .asSequence()
-            .filterNot { it.isVideo || isScreenshotMedia(it) }
-            .distinctBy { it.id }
-            .sortedByDescending { it.sortTimestampMillis }
-            .toList()
-        val validIds = photos.mapTo(mutableSetOf()) { it.id }
-        val recordsById = database.loadAll()
-        database.remove(recordsById.keys - validIds)
+    ) = scanMutex.withLock {
+        withContext(PhotoAnalysisWork.dispatcher) {
+            migrateLegacyStorage()
+            val photos = mediaItems
+                .asSequence()
+                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .distinctBy { it.id }
+                .sortedByDescending { it.sortTimestampMillis }
+                .toList()
+            val validIds = photos.mapTo(mutableSetOf()) { it.id }
+            val recordsById = database.loadAll()
+            database.remove(recordsById.keys - validIds)
 
-        val matches = mutableListOf<DocumentPhotoMatch>()
-        val pending = mutableListOf<MediaItem>()
-        val upgradedRecords = mutableListOf<StoredDocumentPhotoRecord>()
-        var scannedCount = 0
+            val matches = mutableListOf<DocumentPhotoMatch>()
+            val pending = mutableListOf<MediaItem>()
+            val upgradedRecords = mutableListOf<StoredDocumentPhotoRecord>()
+            var scannedCount = 0
 
-        photos.forEach { item ->
-            val record = recordsById[item.id]
-            val expectedFingerprint = fingerprint(item)
-            val usableRecord = when {
-                record == null -> null
-                record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis -> null
-                record.fingerprint == expectedFingerprint -> record
-                hasSameDocumentPhotoSource(record.fingerprint, expectedFingerprint) -> {
-                    record.upgradeClassifierPolicy(expectedFingerprint).also(upgradedRecords::add)
+            photos.forEach { item ->
+                val record = recordsById[item.id]
+                val expectedFingerprint = fingerprint(item)
+                val usableRecord = when {
+                    record == null -> null
+                    record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis -> null
+                    record.fingerprint == expectedFingerprint -> record
+                    hasSameDocumentPhotoSource(record.fingerprint, expectedFingerprint) -> {
+                        record.upgradeClassifierPolicy(expectedFingerprint).also(upgradedRecords::add)
+                    }
+                    else -> null
                 }
-                else -> null
+                if (usableRecord != null) {
+                    // Add revision metadata to older indexes without discarding their OCR results.
+                    if (usableRecord.sourceModifiedMillis == null) {
+                        upgradedRecords += usableRecord.copy(sourceModifiedMillis = item.dateModifiedMillis)
+                    }
+                    scannedCount += 1
+                    usableRecord.category?.let { category ->
+                        matches += DocumentPhotoMatch(
+                            mediaItem = item,
+                            category = category,
+                            recognizedText = usableRecord.recognizedText,
+                            lineCount = usableRecord.lineCount
+                        )
+                    }
+                } else {
+                    pending += item
+                }
             }
-            if (usableRecord != null) {
-                // Add revision metadata to older indexes without discarding their OCR results.
-                if (usableRecord.sourceModifiedMillis == null) {
-                    upgradedRecords += usableRecord.copy(sourceModifiedMillis = item.dateModifiedMillis)
+            database.upsert(upgradedRecords)
+            matches.sortByDescending { it.mediaItem.sortTimestampMillis }
+            onProgress(
+                DocumentPhotoScanProgress(
+                    matches = matches.toList(),
+                    scannedCount = scannedCount,
+                    totalCount = photos.size,
+                    scanning = pending.isNotEmpty(),
+                    initial = true
+                )
+            )
+            if (pending.isEmpty()) return@withContext
+
+            val recognizers = if (pending.any(::isDocumentPhotoAnalysisCandidate)) {
+                List(SCAN_PARALLELISM) {
+                    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 }
+            } else {
+                emptyList()
+            }
+            val bufferedRecords = mutableListOf<StoredDocumentPhotoRecord>()
+            var lastPublished = SystemClock.elapsedRealtime()
+            var publishedMatches = matches.toList()
+            var failedCount = 0
+            try {
+                coroutineScope {
+                    val inputs = Channel<MediaItem>(SCAN_PARALLELISM)
+                    val results = Channel<ScannedDocumentPhoto>(SCAN_PARALLELISM)
+                    launch {
+                        try {
+                            pending.forEach { inputs.send(it) }
+                        } finally {
+                            inputs.close()
+                        }
+                    }
+                    val workers = List(SCAN_PARALLELISM) { slot ->
+                        launch(PhotoAnalysisWork.dispatcher) {
+                            for (item in inputs) {
+                                PhotoAnalysisWork.awaitIdle()
+                                var failed = false
+                                val classification = try {
+                                    if (isDocumentPhotoAnalysisCandidate(item)) {
+                                        recognizePhoto(item, recognizers[slot])
+                                    } else {
+                                        null
+                                    }
+                                } catch (cancellation: CancellationException) {
+                                    throw cancellation
+                                } catch (_: Exception) {
+                                    failed = true
+                                    null
+                                }
+                                results.send(ScannedDocumentPhoto(item, classification, failed))
+                            }
+                        }
+                    }
+                    launch {
+                        workers.joinAll()
+                        results.close()
+                    }
+                    for (scanned in results) {
+                        coroutineContext.ensureActive()
+                        val item = scanned.mediaItem
+                        val classification = scanned.classification
+                        if (scanned.failed) {
+                            failedCount++
+                        } else {
+                            bufferedRecords += StoredDocumentPhotoRecord(
+                                mediaId = item.id,
+                                fingerprint = fingerprint(item),
+                                category = classification?.category,
+                                recognizedText = classification?.recognizedText.orEmpty(),
+                                lineCount = classification?.lineCount ?: 0,
+                                sourceModifiedMillis = item.dateModifiedMillis
+                            )
+                        }
+                        if (bufferedRecords.size >= DATABASE_WRITE_BATCH_SIZE) {
+                            database.upsert(bufferedRecords)
+                            bufferedRecords.clear()
+                        }
+
+                        if (classification != null) {
+                            matches += DocumentPhotoMatch(
+                                mediaItem = item,
+                                category = classification.category,
+                                recognizedText = classification.recognizedText,
+                                lineCount = classification.lineCount
+                            )
+                        }
+                        scannedCount += 1
+                        val shouldPublishMatches = scannedCount == photos.size ||
+                            SystemClock.elapsedRealtime() - lastPublished >= 100L ||
+                            (classification != null && matches.size == 1)
+                        if (shouldPublishMatches) {
+                            lastPublished = SystemClock.elapsedRealtime()
+                            matches.sortByDescending { it.mediaItem.sortTimestampMillis }
+                            publishedMatches = matches.toList()
+                        }
+                        onProgress(DocumentPhotoScanProgress(publishedMatches, scannedCount, photos.size, scannedCount < photos.size))
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) { database.upsert(bufferedRecords) }
+                recognizers.forEach { it.close() }
+            }
+            check(failedCount == 0) { "$failedCount photos were unavailable; retry to check them." }
+        }
+    }
+
+    suspend fun invalidate(mediaIds: Collection<String>) = scanMutex.withLock {
+        withContext(PhotoAnalysisWork.dispatcher) {
+            database.remove(mediaIds.toSet())
+        }
+    }
+
+    internal fun close() = database.close()
+
+    internal fun indexedIds(mediaItems: List<MediaItem>, pruneOrphans: Boolean = false): Set<String> =
+        synchronized(dbLock) {
+            migrateLegacyStorage()
+            val photos = mediaItems
+                .asSequence()
+                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .distinctBy { it.id }
+                .toList()
+            val headers = database.loadHeaders()
+            if (pruneOrphans) {
+                val validIds = photos.mapTo(hashSetOf()) { it.id }
+                database.remove(headers.keys - validIds)
+            }
+            val upgradeCandidates = mutableMapOf<String, String>()
+            val indexed = hashSetOf<String>()
+            val sourceOnlyUpgrades = mutableListOf<Pair<String, Long?>>()
+            for (item in photos) {
+                val header = headers[item.id] ?: continue
+                val expected = fingerprint(item)
+                when {
+                    header.sourceModifiedMillis != null && header.sourceModifiedMillis != item.dateModifiedMillis -> Unit
+                    header.fingerprint == expected -> {
+                        if (header.sourceModifiedMillis == null) {
+                            sourceOnlyUpgrades += item.id to item.dateModifiedMillis
+                        }
+                        indexed += item.id
+                    }
+                    hasSameDocumentPhotoSource(header.fingerprint, expected) -> {
+                        upgradeCandidates[item.id] = expected
+                        indexed += item.id
+                    }
+                }
+            }
+            if (sourceOnlyUpgrades.isNotEmpty()) {
+                database.updateSourceModified(sourceOnlyUpgrades)
+            }
+            if (upgradeCandidates.isNotEmpty()) {
+                val toUpgrade = database.loadByIds(upgradeCandidates.keys)
+                val byId = photos.associateBy { it.id }
+                val upgraded = toUpgrade.mapNotNull { (id, record) ->
+                    val expected = upgradeCandidates[id] ?: return@mapNotNull null
+                    val next = record.upgradeClassifierPolicy(expected)
+                    if (next.sourceModifiedMillis == null) {
+                        next.copy(sourceModifiedMillis = byId[id]?.dateModifiedMillis)
+                    } else {
+                        next
+                    }
+                }
+                database.upsert(upgraded)
+            }
+            indexed
+        }
+
+    internal fun cachedProgressSync(mediaItems: List<MediaItem>): DocumentPhotoScanProgress =
+        synchronized(dbLock) {
+            migrateLegacyStorage()
+            val photos = mediaItems
+                .asSequence()
+                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .distinctBy { it.id }
+                .sortedByDescending { it.sortTimestampMillis }
+                .toList()
+            val recordsById = database.loadAll()
+            val matches = mutableListOf<DocumentPhotoMatch>()
+            var scannedCount = 0
+            photos.forEach { item ->
+                val record = recordsById[item.id] ?: return@forEach
+                val expected = fingerprint(item)
+                val usable = when {
+                    record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis -> null
+                    record.fingerprint == expected -> record
+                    hasSameDocumentPhotoSource(record.fingerprint, expected) -> record.upgradeClassifierPolicy(expected)
+                    else -> null
+                } ?: return@forEach
                 scannedCount += 1
-                usableRecord.category?.let { category ->
+                usable.category?.let { category ->
                     matches += DocumentPhotoMatch(
                         mediaItem = item,
                         category = category,
-                        recognizedText = usableRecord.recognizedText,
-                        lineCount = usableRecord.lineCount
+                        recognizedText = usable.recognizedText,
+                        lineCount = usable.lineCount
                     )
                 }
-            } else {
-                pending += item
             }
-        }
-        database.upsert(upgradedRecords)
-        matches.sortByDescending { it.mediaItem.sortTimestampMillis }
-        onProgress(
+            matches.sortByDescending { it.mediaItem.sortTimestampMillis }
             DocumentPhotoScanProgress(
-                matches = matches.toList(),
+                matches = matches,
                 scannedCount = scannedCount,
                 totalCount = photos.size,
-                scanning = pending.isNotEmpty(),
+                scanning = scannedCount < photos.size,
                 initial = true
             )
-        )
-        if (pending.isEmpty()) return@withContext
-
-        val recognizers = if (pending.any(::isDocumentPhotoAnalysisCandidate)) {
-            List(SCAN_PARALLELISM) {
-                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            }
-        } else {
-            emptyList()
         }
-        val bufferedRecords = mutableListOf<StoredDocumentPhotoRecord>()
-        var lastPublished = SystemClock.elapsedRealtime()
-        var publishedMatches = matches.toList()
-        var failedCount = 0
-        try {
-            coroutineScope {
-                val inputs = Channel<MediaItem>(SCAN_PARALLELISM)
-                val results = Channel<ScannedDocumentPhoto>(SCAN_PARALLELISM)
-                launch { try { pending.forEach { inputs.send(it) } } finally { inputs.close() } }
-                val workers = List(SCAN_PARALLELISM) { slot ->
-                    launch(PhotoAnalysisWork.dispatcher) {
-                        for (item in inputs) {
-                            PhotoAnalysisWork.awaitIdle()
-                            var failed = false
-                            val classification = try {
-                                if (isDocumentPhotoAnalysisCandidate(item)) {
-                                    recognizePhoto(item, recognizers[slot])
-                                } else {
-                                    null
-                                }
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (_: Exception) {
-                                failed = true
-                                null
-                            }
-                            results.send(ScannedDocumentPhoto(item, classification, failed))
-                        }
-                    }
-                }
-                launch { workers.joinAll(); results.close() }
-                for (scanned in results) {
-                    coroutineContext.ensureActive()
-                    val item = scanned.mediaItem
-                    val classification = scanned.classification
-                    if (scanned.failed) failedCount++
-                    else bufferedRecords += StoredDocumentPhotoRecord(
-                        mediaId = item.id,
-                        fingerprint = fingerprint(item),
-                        category = classification?.category,
-                        recognizedText = classification?.recognizedText.orEmpty(),
-                        lineCount = classification?.lineCount ?: 0,
-                        sourceModifiedMillis = item.dateModifiedMillis
-                    )
-                    if (bufferedRecords.size >= DATABASE_WRITE_BATCH_SIZE) {
-                        database.upsert(bufferedRecords)
-                        bufferedRecords.clear()
-                    }
 
-                    if (classification != null) {
-                        matches += DocumentPhotoMatch(
-                            mediaItem = item,
-                            category = classification.category,
-                            recognizedText = classification.recognizedText,
-                            lineCount = classification.lineCount
-                        )
-                    }
-                    scannedCount += 1
-                    val shouldPublishMatches = scannedCount == photos.size ||
-                        SystemClock.elapsedRealtime() - lastPublished >= 100L ||
-                        (classification != null && matches.size == 1)
-                    if (shouldPublishMatches) {
-                        lastPublished = SystemClock.elapsedRealtime()
-                        matches.sortByDescending { it.mediaItem.sortTimestampMillis }
-                        publishedMatches = matches.toList()
-                    }
-                    onProgress(DocumentPhotoScanProgress(publishedMatches, scannedCount, photos.size, scannedCount < photos.size))
-                }
+    internal fun recordSinglePassBatch(results: List<Pair<MediaItem, LocalTextResult?>>) {
+        if (results.isEmpty()) return
+        val records = results.map { (item, text) ->
+            val classification = if (isDocumentPhotoAnalysisCandidate(item) && text != null && text.text.isNotEmpty()) {
+                classifyDocumentPhoto(
+                    text = text.text,
+                    lineCount = text.lines.size,
+                    blockCount = text.blockCount
+                )
+            } else {
+                null
             }
-        } finally {
-            withContext(NonCancellable) { database.upsert(bufferedRecords) }
-            recognizers.forEach { it.close() }
+            StoredDocumentPhotoRecord(
+                mediaId = item.id,
+                fingerprint = fingerprint(item),
+                category = classification?.category,
+                recognizedText = classification?.recognizedText.orEmpty(),
+                lineCount = classification?.lineCount ?: 0,
+                sourceModifiedMillis = item.dateModifiedMillis
+            )
         }
-        check(failedCount == 0) { "$failedCount photos were unavailable; retry to check them." }
-    } }
-
-    suspend fun invalidate(mediaIds: Collection<String>) = scanMutex.withLock { withContext(PhotoAnalysisWork.dispatcher) {
-        database.remove(mediaIds.toSet())
-    } }
+        synchronized(dbLock) {
+            database.upsert(records)
+        }
+    }
 
     private suspend fun recognizePhoto(
         item: MediaItem,
@@ -223,6 +360,9 @@ class DocumentPhotoRepository(context: Context) {
     ): DocumentPhotoClassification? {
         val bitmap = loadAnalysisBitmap(item) ?: error("Photo unavailable")
         return try {
+            if (!hasDocumentFilenameHint(item) && !DocumentTextPrefilter.mightContainDocumentText(bitmap)) {
+                return null
+            }
             val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
             classifyDocumentPhoto(
                 text = result.text,
@@ -247,7 +387,14 @@ class DocumentPhotoRepository(context: Context) {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun loadSystemThumbnail(uri: android.net.Uri): Bitmap? = runCatching {
-        resolver.loadThumbnail(uri, Size(MAX_ANALYSIS_EDGE, MAX_ANALYSIS_EDGE), null)
+        val thumb = resolver.loadThumbnail(uri, Size(MAX_ANALYSIS_EDGE, MAX_ANALYSIS_EDGE), null)
+        if (thumb.config == Bitmap.Config.HARDWARE) {
+            val copy = thumb.copy(Bitmap.Config.ARGB_8888, false)
+            thumb.recycle()
+            copy
+        } else {
+            thumb
+        }
     }.getOrNull()
 
     private fun migrateLegacyStorage() {
@@ -296,16 +443,16 @@ class DocumentPhotoRepository(context: Context) {
         }
     }
 
-    private fun fingerprint(item: MediaItem): String = listOf(
-        CLASSIFIER_VERSION,
-        item.id,
-        item.contentUri?.toString().orEmpty(),
-        item.sortTimestampMillis,
-        item.fileSizeBytes ?: 0L,
-        item.width ?: 0,
-        item.height ?: 0,
-        item.mimeType.orEmpty()
-    ).joinToString(separator = "|")
+    private fun fingerprint(item: MediaItem): String = buildString(96) {
+        append(CLASSIFIER_VERSION).append('|')
+        append(item.id).append('|')
+        append(item.contentUri?.toString().orEmpty()).append('|')
+        append(item.sortTimestampMillis).append('|')
+        append(item.fileSizeBytes ?: 0L).append('|')
+        append(item.width ?: 0).append('|')
+        append(item.height ?: 0).append('|')
+        append(item.mimeType.orEmpty())
+    }
 
     private companion object {
         const val LEGACY_INDEX_PREFERENCES_NAME = "native_gallery_document_photos"
@@ -316,10 +463,36 @@ class DocumentPhotoRepository(context: Context) {
         const val LEGACY_FILE_BROWSER_REMOVAL_KEY = "file_browser_removed"
         const val CLASSIFIER_VERSION = 4
         const val MAX_ANALYSIS_EDGE = 1024
-        const val SCAN_PARALLELISM = 3
-        const val DATABASE_WRITE_BATCH_SIZE = 20
+        const val SCAN_PARALLELISM = 4
+        const val DATABASE_WRITE_BATCH_SIZE = 64
+        val dbLock = Any()
     }
 }
+
+private val DOCUMENT_FILENAME_HINTS = arrayOf(
+    "doc", "scan", "receipt", "invoice", "bill", "ticket", "form", "tax",
+    "passport", "license", "licence", "card", "note", "contract", "statement",
+    "prescription", "menu", "cert", "letter", "bank", "cheque", "check",
+    "cnic", "aadhaar", "aadhar", "slip", "memo", "pdf", "camscanner", "lens"
+)
+
+internal fun hasDocumentFilenameHint(item: MediaItem): Boolean {
+    val rel = item.relativePath
+    val title = item.title
+    for (hint in DOCUMENT_FILENAME_HINTS) {
+        if ((rel != null && rel.contains(hint, ignoreCase = true)) ||
+            title.contains(hint, ignoreCase = true)
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
+private data class DocumentHeaderRow(
+    val fingerprint: String,
+    val sourceModifiedMillis: Long?
+)
 
 private data class StoredDocumentPhotoRecord(
     val mediaId: String,
@@ -364,8 +537,12 @@ internal fun hasSameDocumentPhotoSource(
 
 internal fun isDocumentPhotoAnalysisCandidate(item: MediaItem): Boolean {
     if (item.isVideo || isScreenshotMedia(item)) return false
-    val mimeType = item.mimeType.orEmpty().lowercase()
-    if (mimeType == "image/gif" || mimeType == "image/vnd.wap.wbmp") return false
+    val mimeType = item.mimeType
+    if (mimeType != null && (mimeType.equals("image/gif", ignoreCase = true) ||
+            mimeType.equals("image/vnd.wap.wbmp", ignoreCase = true))
+    ) {
+        return false
+    }
     if (item.fileSizeBytes?.let { it in 1 until MIN_ANALYSIS_FILE_BYTES } == true) return false
 
     val width = item.width ?: return true
@@ -412,8 +589,62 @@ private class DocumentPhotoIndexDatabase(
         if (oldVersion < 2) database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN source_modified INTEGER")
     }
 
-    fun loadAll(): Map<String, StoredDocumentPhotoRecord> {
+    fun loadHeaders(): Map<String, DocumentHeaderRow> = synchronized(dbLock) {
+        val headers = HashMap<String, DocumentHeaderRow>()
+        readableDatabase.query(
+            TABLE_NAME,
+            arrayOf("media_id", "fingerprint", "source_modified"),
+            null,
+            null,
+            null,
+            null,
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                headers[cursor.getString(0)] = DocumentHeaderRow(
+                    fingerprint = cursor.getString(1),
+                    sourceModifiedMillis = if (cursor.isNull(2)) null else cursor.getLong(2)
+                )
+            }
+        }
+        headers
+    }
+
+    fun loadByIds(ids: Set<String>): Map<String, StoredDocumentPhotoRecord> = synchronized(dbLock) {
+        if (ids.isEmpty()) return emptyMap()
+        val categoriesByName = DocumentPhotoCategory.entries.associateBy { it.name }
+        val records = HashMap<String, StoredDocumentPhotoRecord>(ids.size)
+        for (chunk in ids.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            readableDatabase.query(
+                TABLE_NAME,
+                COLUMNS,
+                "media_id IN ($placeholders)",
+                chunk.toTypedArray(),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val categoryName = cursor.getString(2)
+                    val record = StoredDocumentPhotoRecord(
+                        mediaId = cursor.getString(0),
+                        fingerprint = cursor.getString(1),
+                        category = if (categoryName.isEmpty()) null else categoriesByName[categoryName],
+                        recognizedText = cursor.getString(3),
+                        lineCount = cursor.getInt(4),
+                        sourceModifiedMillis = if (cursor.isNull(5)) null else cursor.getLong(5)
+                    )
+                    records[record.mediaId] = record
+                }
+            }
+        }
+        records
+    }
+
+    fun loadAll(): Map<String, StoredDocumentPhotoRecord> = synchronized(dbLock) {
         val records = LinkedHashMap<String, StoredDocumentPhotoRecord>()
+        val categoriesByName = DocumentPhotoCategory.entries.associateBy { it.name }
         readableDatabase.query(
             TABLE_NAME,
             COLUMNS,
@@ -423,72 +654,99 @@ private class DocumentPhotoIndexDatabase(
             null,
             null
         ).use { cursor ->
-            val mediaIdIndex = cursor.getColumnIndexOrThrow("media_id")
-            val fingerprintIndex = cursor.getColumnIndexOrThrow("fingerprint")
-            val categoryIndex = cursor.getColumnIndexOrThrow("category")
-            val textIndex = cursor.getColumnIndexOrThrow("recognized_text")
-            val lineCountIndex = cursor.getColumnIndexOrThrow("line_count")
-            val modifiedIndex = cursor.getColumnIndexOrThrow("source_modified")
             while (cursor.moveToNext()) {
-                val category = cursor.getString(categoryIndex)
-                    .takeIf { it.isNotBlank() }
-                    ?.let { encoded -> runCatching { DocumentPhotoCategory.valueOf(encoded) }.getOrNull() }
+                val categoryName = cursor.getString(2)
                 val record = StoredDocumentPhotoRecord(
-                    mediaId = cursor.getString(mediaIdIndex),
-                    fingerprint = cursor.getString(fingerprintIndex),
-                    category = category,
-                    recognizedText = cursor.getString(textIndex),
-                    lineCount = cursor.getInt(lineCountIndex),
-                    sourceModifiedMillis = if (cursor.isNull(modifiedIndex)) null else cursor.getLong(modifiedIndex)
+                    mediaId = cursor.getString(0),
+                    fingerprint = cursor.getString(1),
+                    category = if (categoryName.isEmpty()) null else categoriesByName[categoryName],
+                    recognizedText = cursor.getString(3),
+                    lineCount = cursor.getInt(4),
+                    sourceModifiedMillis = if (cursor.isNull(5)) null else cursor.getLong(5)
                 )
                 records[record.mediaId] = record
             }
         }
-        return records
+        records
+    }
+
+    fun updateSourceModified(entries: List<Pair<String, Long?>>) {
+        if (entries.isEmpty()) return
+        synchronized(dbLock) {
+            val database = writableDatabase
+            database.beginTransactionNonExclusive()
+            try {
+                val stmt = database.compileStatement("UPDATE $TABLE_NAME SET source_modified = ? WHERE media_id = ?")
+                try {
+                    for ((id, modified) in entries) {
+                        if (modified != null) stmt.bindLong(1, modified) else stmt.bindNull(1)
+                        stmt.bindString(2, id)
+                        stmt.executeUpdateDelete()
+                    }
+                } finally {
+                    stmt.close()
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        }
     }
 
     fun upsert(records: Collection<StoredDocumentPhotoRecord>) {
         if (records.isEmpty()) return
-        val database = writableDatabase
-        database.beginTransaction()
-        try {
-            records.forEach { record ->
-                val values = ContentValues().apply {
-                    put("media_id", record.mediaId)
-                    put("fingerprint", record.fingerprint)
-                    put("category", record.category?.name.orEmpty())
-                    put("recognized_text", record.recognizedText)
-                    put("line_count", record.lineCount)
-                    put("source_modified", record.sourceModifiedMillis)
-                }
-                database.insertWithOnConflict(
-                    TABLE_NAME,
-                    null,
-                    values,
-                    SQLiteDatabase.CONFLICT_REPLACE
+        synchronized(dbLock) {
+            val database = writableDatabase
+            database.beginTransactionNonExclusive()
+            try {
+                val stmt = database.compileStatement(
+                    "INSERT OR REPLACE INTO $TABLE_NAME(media_id, fingerprint, category, recognized_text, line_count, source_modified) VALUES (?, ?, ?, ?, ?, ?)"
                 )
+                try {
+                    for (record in records) {
+                        stmt.bindString(1, record.mediaId)
+                        stmt.bindString(2, record.fingerprint)
+                        stmt.bindString(3, record.category?.name.orEmpty())
+                        stmt.bindString(4, record.recognizedText)
+                        stmt.bindLong(5, record.lineCount.toLong())
+                        val modified = record.sourceModifiedMillis
+                        if (modified != null) stmt.bindLong(6, modified) else stmt.bindNull(6)
+                        stmt.executeInsert()
+                    }
+                } finally {
+                    stmt.close()
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
             }
-            database.setTransactionSuccessful()
-        } finally {
-            database.endTransaction()
         }
     }
 
     fun remove(mediaIds: Set<String>) {
         if (mediaIds.isEmpty()) return
-        val database = writableDatabase
-        database.beginTransaction()
-        try {
-            mediaIds.forEach { mediaId ->
-                database.delete(TABLE_NAME, "media_id = ?", arrayOf(mediaId))
+        synchronized(dbLock) {
+            val database = writableDatabase
+            database.beginTransactionNonExclusive()
+            try {
+                val stmt = database.compileStatement("DELETE FROM $TABLE_NAME WHERE media_id = ?")
+                try {
+                    for (mediaId in mediaIds) {
+                        stmt.bindString(1, mediaId)
+                        stmt.executeUpdateDelete()
+                    }
+                } finally {
+                    stmt.close()
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
             }
-            database.setTransactionSuccessful()
-        } finally {
-            database.endTransaction()
         }
     }
 
     private companion object {
+        val dbLock = Any()
         const val DATABASE_NAME = "document_photos.db"
         const val DATABASE_VERSION = 2
         const val TABLE_NAME = "document_photos"
@@ -539,5 +797,3 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCoroutine { continuati
     addOnFailureListener(documentResultExecutor) { continuation.resumeWithException(it) }
     addOnCanceledListener(documentResultExecutor) { continuation.resumeWithException(CancellationException("OCR cancelled")) }
 }
-
-

@@ -10,6 +10,7 @@ import com.example.nativegallery.data.momentHighlights
 import com.example.nativegallery.data.suggestMoments
 import com.example.nativegallery.data.MemoryEvidence
 import com.example.nativegallery.data.MomentAnalysisRepository
+import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
 import com.example.nativegallery.data.isMemoryCandidate
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +71,7 @@ class MomentsViewModel private constructor(application: Application, private val
     private var scanEnabled = true
     private var resumed = false
     private var scanKey: List<String> = emptyList()
+    private var analysisComplete = false
     private var scanGeneration = 0
     private val loaded = CompletableDeferred<Unit>()
     init {
@@ -79,6 +85,7 @@ class MomentsViewModel private constructor(application: Application, private val
     }
 
     fun updateLibrary(items: List<MediaItem>, favoriteIds: Set<String>) {
+        if (items !== media || favoriteIds != favorites) { analysisComplete = false; scanKey = emptyList() }
         media = items
         favorites = favoriteIds
         rebuild()
@@ -86,11 +93,15 @@ class MomentsViewModel private constructor(application: Application, private val
     }
     fun setActive(active: Boolean) {
         resumed = active
-        if (active) resumeAnalysis() else { scanGeneration++; scan?.cancel(); scanKey = emptyList(); mutable.value = mutable.value.copy(scanning = false) }
+        if (active) resumeAnalysis() else {
+            scanGeneration++; scan?.cancel()
+            if (!analysisComplete) scanKey = emptyList()
+            mutable.value = mutable.value.copy(scanning = false)
+        }
     }
     fun toggleAnalysis() {
         scanEnabled = !mutable.value.scanning
-        if (scanEnabled) { scanKey = emptyList(); resumeAnalysis() }
+        if (scanEnabled) { analysisComplete = false; scanKey = emptyList(); resumeAnalysis() }
         else { scanGeneration++; scan?.cancel(); mutable.value = mutable.value.copy(scanning = false) }
     }
     private fun resumeAnalysis() {
@@ -103,9 +114,44 @@ class MomentsViewModel private constructor(application: Application, private val
         val generation = ++scanGeneration
         scan = viewModelScope.launch {
             previous?.join()
-            mutable.value = mutable.value.copy(scanning = true, error = null)
             try {
+                val cached = withContext(Dispatchers.IO) { analysis.cachedEvidenceSync(photos) }
+                if (generation != scanGeneration) return@launch
+                val changed = cached != evidence
+                evidence = cached
+                mutable.value = mutable.value.copy(scanned = cached.size, total = photos.size, baseline = cached.size, error = null)
+                if (cached.size == photos.size) {
+                    analysisComplete = true
+                    if (changed) rebuild()
+                    return@launch
+                }
+                mutable.value = mutable.value.copy(scanning = true)
                 var initial = true
+                if (UnifiedMediaIndexCoordinator.isActivelyScanning()) {
+                    val cached = withContext(Dispatchers.IO) { analysis.cachedEvidenceSync(photos) }
+                    evidence = cached
+                    mutable.value = mutable.value.copy(
+                        scanned = cached.size,
+                        total = photos.size,
+                        baseline = cached.size
+                    )
+                    initial = false
+                    rebuild()
+                    combine(
+                        UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged(),
+                        UnifiedMediaIndexCoordinator.indexRevision
+                    ) { scanning, revision -> scanning to revision }
+                        .distinctUntilChanged()
+                        .takeWhile { (scanning, _) -> scanning }
+                        .collect {
+                            if (generation != scanGeneration) return@collect
+                            val updated = withContext(Dispatchers.IO) { analysis.cachedEvidenceSync(photos) }
+                            val changed = updated.size != evidence.size
+                            evidence = updated
+                            mutable.value = mutable.value.copy(scanned = updated.size, total = photos.size)
+                            if (changed) rebuild()
+                        }
+                }
                 analysis.scan(photos) { progress ->
                     withContext(Dispatchers.Main.immediate) { if (generation == scanGeneration) {
                     val changed = evidence !== progress.evidence
@@ -116,6 +162,7 @@ class MomentsViewModel private constructor(application: Application, private val
                     if (changed) rebuild()
                     } }
                 }
+                analysisComplete = true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.value = mutable.value.copy(error = "Some photos could not be checked. Your saved moments are still available."); scanKey = emptyList() }
             finally { if (generation == scanGeneration) mutable.value = mutable.value.copy(scanning = false) }

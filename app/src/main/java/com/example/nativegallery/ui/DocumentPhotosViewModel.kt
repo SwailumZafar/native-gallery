@@ -6,11 +6,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.nativegallery.data.DocumentPhotoMatch
 import com.example.nativegallery.data.DocumentPhotoRepository
+import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class DocumentPhotosUiState(
@@ -80,6 +87,35 @@ class DocumentPhotosViewModel(
         scanJob = viewModelScope.launch {
             try {
                 previous?.join()
+                if (UnifiedMediaIndexCoordinator.isActivelyScanning()) {
+                    val initialCached = withContext(Dispatchers.IO) { repository.cachedProgressSync(media) }
+                    if (generation != scanGeneration) return@launch
+                    mutableUiState.value = DocumentPhotosUiState(
+                        matches = initialCached.matches,
+                        scanning = true,
+                        scannedCount = initialCached.scannedCount,
+                        totalCount = initialCached.totalCount,
+                        baselineCount = initialCached.scannedCount
+                    )
+                    combine(
+                        UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged(),
+                        UnifiedMediaIndexCoordinator.indexRevision
+                    ) { scanning, revision -> scanning to revision }
+                        .distinctUntilChanged()
+                        .takeWhile { (scanning, _) -> scanning }
+                        .collect {
+                            if (generation != scanGeneration) return@collect
+                            val updated = withContext(Dispatchers.IO) { repository.cachedProgressSync(media) }
+                            if (generation == scanGeneration) {
+                                mutableUiState.value = mutableUiState.value.copy(
+                                    matches = updated.matches,
+                                    scanning = true,
+                                    scannedCount = updated.scannedCount,
+                                    totalCount = updated.totalCount
+                                )
+                            }
+                        }
+                }
                 repository.scan(media) { progress ->
                     if (generation != scanGeneration) return@scan
                     mutableUiState.value = DocumentPhotosUiState(

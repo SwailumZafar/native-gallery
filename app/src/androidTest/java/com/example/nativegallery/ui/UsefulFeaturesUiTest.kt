@@ -3,20 +3,27 @@
 package com.example.nativegallery.ui
 
 import android.app.Application
+import android.content.ContextWrapper
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.material3.Text
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
@@ -39,10 +47,12 @@ import com.example.nativegallery.data.MomentLibrary
 import com.example.nativegallery.data.MomentRepository
 import com.example.nativegallery.data.SavedMoment
 import com.example.nativegallery.model.Album
+import com.example.nativegallery.model.AlbumLayoutMode
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import com.example.nativegallery.ui.theme.GalleryTheme
+import com.example.nativegallery.ui.components.prefetchMediaThumbnails
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -108,6 +118,16 @@ class UsefulFeaturesUiTest {
         File(app.getExternalFilesDir(null), name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun placesContext(base: android.content.Context, preferences: String) = object : ContextWrapper(base) {
+        override fun getApplicationContext() = this
+        override fun getDatabasePath(name: String) = File(directory, name)
+        override fun getSharedPreferences(name: String?, mode: Int) = app.getSharedPreferences(preferences, mode)
+        override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?) =
+            SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
+        override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?) =
+            SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
+    }
+
     @Test fun momentsCanBeCreatedCuratedAndOpenedWithoutMovingPhotos() {
         val model = MomentsViewModel(app, preferenceName); own(model)
         var opened: MediaItem? = null
@@ -127,7 +147,7 @@ class UsefulFeaturesUiTest {
         assertEquals(3, moment.media.size); assertEquals(media[1].id, moment.cover.id)
         // Stories have a live playback clock; drive it explicitly during this handoff.
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("Open moment").performClick()
+        rule.onNodeWithContentDescription("Play story").performClick()
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("View all photos").performClick()
         rule.mainClock.advanceTimeBy(300)
@@ -171,7 +191,7 @@ class UsefulFeaturesUiTest {
         rule.onNodeWithText("Useful").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(model.uiState.value.entries.single().indexed)
-        rule.onNodeWithText("Scan screenshots").performClick()
+        rule.onNodeWithContentDescription("Scan screenshots").performClick()
         rule.waitUntil(30_000) { model.uiState.value.entries.single().indexed && !model.uiState.value.scanning }
         rule.onNode(hasSetTextAction()).performTextInput("Concert")
         rule.runOnIdle { screenFocus?.clearFocus(force = true) }
@@ -286,10 +306,14 @@ class UsefulFeaturesUiTest {
         } }
         rule.waitUntil(10_000) { model.uiState.value.cards.any { it.id == "navigation" } }
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("Open moment").performClick()
+        rule.onNodeWithContentDescription("Play story").performClick()
         rule.mainClock.advanceTimeBy(300)
-        rule.onNodeWithContentDescription("Close story").performClick()
-        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("View all photos").performClick()
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("moment-story").assertIsDisplayed()
+        rule.onNodeWithText("All photos").assertIsSelected()
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithTag("moment-story").assertDoesNotExist()
         rule.mainClock.autoAdvance = true
         rule.onNodeWithText("All photos").performClick()
         rule.onNodeWithTag("moment-photos").performScrollToIndex(24)
@@ -298,9 +322,9 @@ class UsefulFeaturesUiTest {
         rule.runOnIdle { assertFalse(viewerOpen) }
         rule.onNodeWithText("Fixture navigation").assertIsDisplayed()
         rule.onNodeWithContentDescription("Memory photo 24").assertIsDisplayed()
-        rule.onNodeWithText("Open moment").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Play story").assertDoesNotExist()
         rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
-        rule.onNodeWithText("Open moment").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Play story").assertIsDisplayed()
     }
 
     @Test fun storyCanPauseSkipAndDismissIntoAllPhotos() {
@@ -318,9 +342,383 @@ class UsefulFeaturesUiTest {
         rule.onNodeWithText("2 of 3 · Hold to pause").assertIsDisplayed()
         save("moment-story", "feature-ui-story-fixture.png")
         rule.onNodeWithText("View all photos").performClick()
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("moment-story").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(250)
+        rule.runOnIdle { assertFalse(visible) }
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun storyBackShowsPhotosThenReturnsToTheScrolledMomentFeed() {
+        val moments = (0..7).map { SavedMoment("return-$it", "Fixture moment $it", media.take(3).map { item -> item.id }) }
+        runBlocking { MomentRepository(app, preferenceName).save(MomentLibrary(moments)) }
+        val model = MomentsViewModel(app, preferenceName); own(model)
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        rule.setContent { GalleryTheme {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            MomentsScreen(media, emptySet(), {}, { _, _, _ -> }, model)
+        } }
+        rule.waitUntil(10_000) { !model.uiState.value.loading && model.uiState.value.cards.count { it.saved } == 8 }
+        val list = rule.onNodeWithTag("moment-list")
+        list.performScrollToNode(hasTestTag("moment-card-return-6"))
+        val card = rule.onNodeWithTag("moment-card-return-6")
+        val before = card.fetchSemanticsNode().boundsInRoot
+        rule.mainClock.autoAdvance = false
+        card.performTouchInput { click(center) }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag("moment-story").assertIsDisplayed()
+        rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("moment-story").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithTag("moment-story").assertDoesNotExist()
+        rule.onNodeWithTag("moment-photos").assertIsDisplayed()
+        rule.onNodeWithText("All photos").assertIsSelected()
+        rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        rule.mainClock.advanceTimeBy(300)
+        card.assertIsDisplayed()
+        assertEquals(before, card.fetchSemanticsNode().boundsInRoot)
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun collageKeepsThePickerOpenAndShowsAllSelectedPhotos() {
+        rule.setContent { GalleryTheme { CollageMakerScreen(media, onDismiss = {}, onSaved = {}) } }
+        media.forEach { rule.onNodeWithContentDescription(it.title).performClick() }
+        rule.onNodeWithTag("collage-picker").assertIsDisplayed()
+        rule.onNodeWithText("4 / 9 selected").assertIsDisplayed()
+        rule.onNodeWithText("Create collage").performClick()
+        for (index in 1..4) rule.onNodeWithContentDescription("Collage photo $index").assertIsDisplayed()
+        rule.onNodeWithTag("collage-layouts").performScrollToNode(hasContentDescription("Layout Staggered"))
+        rule.onNodeWithContentDescription("Layout Staggered").performClick()
+        for (index in 1..4) rule.onNodeWithContentDescription("Collage photo $index").assertIsDisplayed()
+        rule.onNodeWithText("Edit photos").performClick()
+        rule.onNodeWithContentDescription(media[1].title).performClick()
+        rule.onNodeWithText("Create collage").performClick()
+        rule.onNodeWithContentDescription("Collage photo 3").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Collage photo 4").assertDoesNotExist()
+        save("collage-maker-screen", "feature-ui-collage-studio.png")
+    }
+
+    @Test fun albumLayoutPickerOpensAndAppliesAThemedChoice() {
+        var mode by mutableStateOf(AlbumLayoutMode.BigTiles)
+        var expanded by mutableStateOf(false)
+        rule.setContent { GalleryTheme(darkTheme = false, palette = com.example.nativegallery.data.GalleryPalette.Lagoon) {
+            Box(Modifier.fillMaxSize().testTag("layout-picker-fixture")) {
+                LayoutSelector(mode, expanded, { expanded = it }, { mode = it })
+            }
+        } }
+        rule.onNodeWithText("Big tiles").performClick()
+        rule.onNodeWithText("Single large card").assertIsDisplayed()
+        save("layout-picker-fixture", "feature-ui-album-layout-theme.png")
+        rule.onNodeWithText("Compact").performClick()
+        rule.runOnIdle { assertEquals(AlbumLayoutMode.Compact, mode); assertFalse(expanded) }
+        rule.onNodeWithText("Compact").assertIsDisplayed()
+        rule.onNodeWithText("Single large card").assertDoesNotExist()
+    }
+
+    @Test fun collageExportsBothPhotosUsingTheChosenLayoutAndAspect() {
+        val uri = runBlocking { renderAndSaveCollage(app, media.take(2), CollageTemplate.HeroRight,
+            Color.WHITE, false, 0f, 0f, aspect = 4f / 3f, maxEdge = 800) }
+        assertNotNull(uri)
+        try {
+            val bitmap = app.contentResolver.openInputStream(requireNotNull(uri)).use { BitmapFactory.decodeStream(it) }
+            try {
+                assertEquals(800, bitmap.width); assertEquals(600, bitmap.height)
+                val slots = collageSlots(2, CollageTemplate.HeroRight, 800f, 600f, 12f, 0f)
+                slots.forEachIndexed { index, slot ->
+                    val pixel = bitmap.getPixel(((slot.left + slot.right) / 2).toInt(), ((slot.top + slot.bottom) / 2).toInt())
+                    assertTrue("Selected photo $index was not exported into its frame", Color.red(pixel) in (66 + index * 45)..(74 + index * 45))
+                    assertTrue(Color.green(pixel) in 136..144)
+                }
+            } finally { bitmap.recycle() }
+        } finally { app.contentResolver.delete(requireNotNull(uri), null, null) }
+    }
+
+    @Test fun screenshotGridShowsUnscannedCapturesAndPreservesScrollAfterDetails() {
+        val captures = (0..15).map { media[3].copy(id = "capture-$it", title = "Screenshot $it.jpg") }
+        val model = ScreenshotsViewModel(app, databaseName); own(model)
+        rule.setContent { GalleryTheme { UsefulScreenshotsScreen(captures, {}, { _, _, _ -> }, model) } }
+        rule.waitUntil(10_000) { model.uiState.value.entries.size == captures.size }
+        for (index in 0..3) rule.onNodeWithContentDescription("Screenshot $index.jpg").assertIsDisplayed()
+        val grid = rule.onNodeWithTag("screenshot-grid")
+        grid.performScrollToNode(hasTestTag("screenshot-card-capture-12"))
+        val card = rule.onNodeWithTag("screenshot-card-capture-12")
+        val before = card.fetchSemanticsNode().boundsInRoot
+        rule.onNode(hasText("Details") and hasAnyAncestor(hasTestTag("screenshot-card-capture-12"))).performClick()
+        rule.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag("useful-feature-dialog"))).performClick()
+        card.assertIsDisplayed()
+        assertEquals(before, card.fetchSemanticsNode().boundsInRoot)
+        save("screenshot-grid", "feature-ui-screenshot-grid.png")
+    }
+
+    @Test fun storyCrossfadeKeepsPhotosLitAndControlsOverThePicture() {
+        // Both photos have the same green channel, which must stay constant through a crossfade.
+        // Fading both layers over black makes this pixel visibly darker halfway through.
+        runBlocking { prefetchMediaThumbnails(app, media.take(3), listOf(1600), maxItems = 3) }
+        val card = MomentCard("crossfade", "Fixture crossfade", media.take(3), media.take(3), media[0], true)
+        var visible by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent { GalleryTheme { if (visible) MomentStory(card) { visible = false } } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithContentDescription("Pause story").performClick()
+        val story = rule.onNodeWithTag("moment-story")
+        save("moment-story", "feature-ui-story-before-crossfade.png")
+        val bounds = story.fetchSemanticsNode().boundsInRoot
+        val controls = rule.onNodeWithTag("story-controls").fetchSemanticsNode().boundsInRoot
+        assertTrue("Story controls must stay at the screen's top", controls.top < bounds.top + with(rule.density) { 64.dp.toPx() })
+        val stage = rule.onNodeWithTag("story-photo-stage").fetchSemanticsNode().boundsInRoot
+        assertTrue("Story controls must not overlap the picture", controls.bottom <= stage.top + 1f)
+        val filled = story.captureToImage().asAndroidBitmap()
+        assertTrue("Story photo should fill the stage", Color.green(filled.getPixel(filled.width / 2, (filled.height * 0.85f).toInt())) > 100)
+        rule.onNodeWithContentDescription("Next story photo").performClick()
+        repeat(4) { sample ->
+            rule.mainClock.advanceTimeBy(48)
+            save("moment-story", "feature-ui-story-crossfade-$sample.png")
+            val bitmap = story.captureToImage().asAndroidBitmap()
+            val green = Color.green(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+            assertTrue("Photo dipped toward black during crossfade: green=$green", green in 132..148)
+        }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(controls.top, rule.onNodeWithTag("story-controls").fetchSemanticsNode().boundsInRoot.top, 1f)
+        rule.onNodeWithText("2 of 3 · Hold to pause").assertIsDisplayed()
+        save("moment-story", "feature-ui-story-crossfade.png")
+        rule.onNodeWithContentDescription("Close story").performClick()
         rule.mainClock.advanceTimeBy(300)
         rule.runOnIdle { assertFalse(visible) }
         rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun completedScannersCollapseAndCanBeExpanded() {
+        var active by mutableStateOf(false)
+        rule.setContent { GalleryTheme { ScanProgressCard("Fixture scan", active, 10, 10) } }
+        rule.onNodeWithTag("live-scan-counter").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Show scan details").performClick()
+        rule.onNodeWithTag("live-scan-counter").assertIsDisplayed()
+        rule.runOnIdle { active = true }
+        rule.onNodeWithTag("live-scan-counter").assertIsDisplayed()
+        rule.runOnIdle { active = false }
+        rule.onNodeWithTag("live-scan-counter").assertDoesNotExist()
+    }
+
+    @Test fun burstReviewLoadsDisplayResolutionRatherThanSmallPreviews() {
+        val file = File(directory, "large-burst.jpg")
+        val source = Bitmap.createBitmap(1600, 2400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(80, 140, 180)) }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 95, it) }; source.recycle()
+        val photo = media[0].copy(id = "large-burst", title = "Large burst photo", width = 1600, height = 2400,
+            contentUri = FileProvider.getUriForFile(app, "${app.packageName}.private_shares", file))
+        rule.setContent { GalleryTheme { BurstReviewOverlay(listOf(photo), photo, 2400, {}, {}) } }
+        rule.waitUntil(10_000) { (com.example.nativegallery.ui.components.DisplayedBitmapCache.get(photo.contentUri)?.width ?: 0) >= 1280 }
+        rule.onAllNodesWithContentDescription(photo.title).onFirst().assertIsDisplayed()
+    }
+
+    @Test fun burstReviewAnimatesCloseAndBackWithoutDismissingTheViewer() {
+        runBlocking { prefetchMediaThumbnails(app, media.take(2), listOf(1600), maxItems = 2) }
+        var visible by mutableStateOf(true)
+        var closes = 0
+        var viewerBacks = 0
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        rule.mainClock.autoAdvance = false
+        rule.setContent { GalleryTheme {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { viewerBacks++ }
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.DarkGray).testTag("burst-transition-host")) {
+                Text("Photo viewer underneath")
+                if (visible) BurstReviewOverlay(media.take(2), media[0], 1600, { closes++; visible = false }, {})
+            }
+        } }
+        rule.mainClock.advanceTimeBy(64)
+        save("burst-transition-host", "feature-ui-burst-enter.png")
+        rule.mainClock.advanceTimeBy(300)
+        save("burst-transition-host", "feature-ui-burst-open.png")
+        rule.onNodeWithContentDescription("Close burst review").performClick()
+        rule.mainClock.advanceTimeBy(64)
+        rule.runOnIdle { assertEquals(0, closes); requireNotNull(dispatcher).onBackPressed() }
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("burst-review").assertExists()
+        rule.runOnIdle { assertEquals(0, closes); assertEquals(0, viewerBacks) }
+        save("burst-transition-host", "feature-ui-burst-exit.png")
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag("burst-review").assertDoesNotExist()
+        rule.onNodeWithText("Photo viewer underneath").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(1, closes); visible = true }
+        rule.mainClock.advanceTimeBy(300)
+        rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("burst-review").assertExists()
+        rule.runOnIdle { assertEquals(1, closes); assertEquals(0, viewerBacks) }
+        rule.mainClock.advanceTimeBy(300)
+        rule.runOnIdle { assertEquals(2, closes); requireNotNull(dispatcher).onBackPressed(); assertEquals(1, viewerBacks) }
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun burstMainPhotoChangeWaitsForExitAndKeepsViewerOpen() {
+        val shots = media.take(2)
+        var main by mutableStateOf(shots[0].copy(isBurst = true, burstCount = 2, burstGroupId = "fixture-burst", burstItems = shots))
+        var viewerCloses = 0
+        var mainChanges = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent { GalleryTheme {
+            PhotoViewerOverlay(listOf(main), main, true, onClose = { _, _, _ -> viewerCloses++ }, onDelete = { _, _ -> },
+                onCurrentMediaChanged = { updated -> if (main.id != updated.id) mainChanges++; main = updated })
+        } }
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Burst (2)").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag("burst-shot-${shots[1].id}").performClick()
+        rule.onNodeWithText("Set as main").performClick()
+        rule.mainClock.advanceTimeBy(64)
+        rule.onNodeWithTag("burst-review").assertExists()
+        rule.runOnIdle { assertEquals(shots[0].id, main.id); assertEquals(0, mainChanges) }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag("burst-review").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(shots[1].id, main.id); assertEquals(1, mainChanges); assertEquals(0, viewerCloses) }
+        rule.onNodeWithText("Burst (2)").assertIsDisplayed()
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun burstReviewSurvivesOneHundredOpenSelectAndDismissCycles() {
+        runBlocking { prefetchMediaThumbnails(app, media.take(2), listOf(1600), maxItems = 2) }
+        var visible by mutableStateOf(false)
+        var closes = 0
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        rule.mainClock.autoAdvance = false
+        rule.setContent { GalleryTheme {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            if (visible) BurstReviewOverlay(media.take(2), media[0], 1600, { closes++; visible = false }, {})
+        } }
+        repeat(100) { cycle ->
+            rule.runOnIdle { visible = true }
+            rule.mainClock.advanceTimeBy(300)
+            rule.onNodeWithTag("burst-shot-${media[1].id}").performClick()
+            if (cycle % 2 == 0) rule.onNodeWithContentDescription("Close burst review").performClick()
+            else rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+            rule.mainClock.advanceTimeBy(64)
+            rule.runOnIdle { assertTrue("Burst disappeared before exit finished on cycle $cycle", visible) }
+            rule.mainClock.advanceTimeBy(300)
+            rule.onNodeWithTag("burst-review").assertDoesNotExist()
+            rule.runOnIdle { assertEquals("Close callback count after cycle $cycle", cycle + 1, closes) }
+        }
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun cachedFacesRescanCompletesAndChoosesAClearCoverWhileAutomaticWorkIsPaused() {
+        val name = "$preferenceName-people"
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getNoBackupFilesDir() = directory
+            override fun getSharedPreferences(key: String?, mode: Int) = app.getSharedPreferences(name, mode)
+        }
+        val repository = com.example.nativegallery.data.PeopleRepository(context).apply { enabled = true }
+        val photos = media.take(2).mapIndexed { index, item -> item.copy(sortTimestampMillis = 1000L - index) }
+        val faceDir = File(directory, "people-v1").apply { mkdirs() }
+        for (index in 0..1) {
+            val bitmap = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(112 * 112) { pixel -> if (index == 0) Color.rgb(5, 5, 5) else
+                if ((pixel / 112 + pixel % 112) % 4 < 2) Color.rgb(80, 80, 80) else Color.rgb(180, 180, 180) }
+            bitmap.setPixels(pixels, 0, 112, 0, 0, 112, 112)
+            File(faceDir, "cover-$index.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            bitmap.recycle()
+        }
+        runBlocking { repository.saveRecordsOnly(photos.mapIndexed { index, photo -> photo.id to
+            com.example.nativegallery.data.IndexedPhoto(repository.photoFingerprint(photo),
+                listOf(com.example.nativegallery.data.IndexedFace("cover-$index", floatArrayOf(1f, 0f, 0f)))) }.toMap()) }
+        var current: PeopleState? = null
+        com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(false)
+        try {
+            rule.setContent { GalleryTheme {
+                val state = rememberPeopleState(repository, photos, true); current = state
+                PeopleSection(state, state.groups, { _, _ -> })
+            } }
+            rule.waitUntil(10_000) { current?.loaded == true && current?.scanned == 2 }
+            rule.onNodeWithText("Scan").performClick()
+            rule.waitUntil(10_000) { current?.groups?.size == 1 && current?.scanning == false }
+            assertEquals(2, current!!.scanned)
+            assertTrue(current!!.groups.single().thumbnail.path!!.endsWith("cover-1.jpg"))
+            rule.onNodeWithContentDescription("Person 1").assertIsDisplayed()
+        } finally { app.deleteSharedPreferences(name) }
+    }
+
+    @Test fun placesOverviewCanZoomAndOpenPhotosFromAGpsPin() {
+        val photo = media.first()
+        ExifInterface(File(directory, photo.title)).apply {
+            setLatLong(24.86, 67.01)
+            saveAttributes()
+        }
+        val preferences = "places-ui-$key"
+        try {
+            rule.setContent { GalleryTheme {
+                val activityContext = LocalContext.current
+                val context = remember(activityContext) {
+                    object : ContextWrapper(activityContext) {
+                        override fun getApplicationContext() = this
+                        override fun getDatabasePath(name: String) = File(directory, name)
+                        override fun getSharedPreferences(name: String?, mode: Int) = app.getSharedPreferences(preferences, mode)
+                        override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?) =
+                            SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
+                        override fun openOrCreateDatabase(
+                            name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?
+                        ) = SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
+                    }
+                }
+                CompositionLocalProvider(LocalContext provides context) {
+                    PlacesScreen(listOf(photo), {}, { _, _, _ -> })
+                }
+            } }
+            val map = rule.onNodeWithTag("places-map")
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("places-map").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithContentDescription("Zoom in").performClick()
+            rule.onNodeWithContentDescription("Zoom out").assertIsEnabled()
+            rule.onNodeWithContentDescription("Fit all places").performClick()
+            map.performTouchInput { click(center) }
+            rule.onNodeWithText("Open in Maps").assertIsDisplayed()
+            rule.onNodeWithContentDescription(photo.title).assertIsDisplayed()
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText("Karachi", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("24.86° N, 67.01° E").assertDoesNotExist()
+        } finally {
+            app.deleteSharedPreferences(preferences)
+        }
+    }
+
+    @Test fun placesReturnsToTheSameGridAndOverviewPositions() {
+        val preferences = "places-return-$key"
+        val photos = (0..5).flatMap { region ->
+            val file = File(directory, "place-$region.jpg")
+            File(directory, media[0].title).copyTo(file)
+            ExifInterface(file).apply { setLatLong(10.0 + region * 6, 20.0 + region * 10); saveAttributes() }
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.private_shares", file)
+            (0..25).map { index -> media[0].copy(id = "place-$region-$index", title = "Place $region photo $index", contentUri = uri,
+                sortTimestampMillis = media[0].sortTimestampMillis + region * 86_400_000L + index * 60_000L) }
+        }
+        var viewerOpen by mutableStateOf(false)
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        try {
+            rule.setContent { GalleryTheme {
+                dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                BackHandler(viewerOpen) { viewerOpen = false }
+                val base = LocalContext.current
+                val isolated = remember(base) { placesContext(base, preferences) }
+                CompositionLocalProvider(LocalContext provides isolated) {
+                    PlacesScreen(photos, {}, { _, _, _ -> viewerOpen = true }, viewerOpen)
+                }
+            } }
+            rule.waitUntil(15_000) { rule.onAllNodesWithText("6 places · 156 geotagged photos").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("places-list").performScrollToNode(hasTestTag("place-card-place:place-2-25"))
+            val card = rule.onNodeWithTag("place-card-place:place-2-25")
+            val overviewPosition = card.fetchSemanticsNode().boundsInRoot
+            card.performClick()
+            rule.onNodeWithTag("place-photos").performScrollToIndex(24)
+            val photo = rule.onNodeWithContentDescription("Place 2 photo 1")
+            val gridPosition = photo.fetchSemanticsNode().boundsInRoot
+            photo.performClick()
+            rule.runOnIdle { assertTrue(viewerOpen); requireNotNull(dispatcher).onBackPressed() }
+            rule.runOnIdle { assertFalse(viewerOpen) }
+            assertEquals(gridPosition, photo.fetchSemanticsNode().boundsInRoot)
+            rule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+            assertEquals(overviewPosition, card.fetchSemanticsNode().boundsInRoot)
+            card.performClick()
+            photo.assertIsDisplayed()
+            assertEquals(gridPosition, photo.fetchSemanticsNode().boundsInRoot)
+        } finally { app.deleteSharedPreferences(preferences) }
     }
 
     @Test fun privateReviewStaysVisibleWithLargeTextAndGivesHaptics() {

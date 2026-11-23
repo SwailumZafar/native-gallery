@@ -124,6 +124,8 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.window:window:1.5.1")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
+    //noinspection GradleDependency
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

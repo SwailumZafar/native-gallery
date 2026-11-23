@@ -495,7 +495,8 @@ fun MediaThumbnail(
     deferUncachedLoad: State<Boolean>? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    onClickWithBounds: ((Rect) -> Unit)? = null
+    onClickWithBounds: ((Rect) -> Unit)? = null,
+    animateImageOnLoad: Boolean = false
 ) {
     val measuredModifier = if (onBoundsChanged == null) {
         modifier
@@ -580,7 +581,8 @@ fun MediaThumbnail(
             animatedPlaceholder = false,
             deferUncachedLoad = deferUncachedLoad,
             isVideo = mediaThumbnailIsVideo(mediaItem),
-            cacheRevision = mediaThumbnailCacheRevision(mediaItem)
+            cacheRevision = mediaThumbnailCacheRevision(mediaItem),
+            animateImageOnLoad = animateImageOnLoad
         )
         if (selected) {
             Box(
@@ -716,7 +718,8 @@ fun GalleryImage(
     initialBitmap: Bitmap? = null,
     previewContentScale: ContentScale? = null,
     sharpenThumbnail: Boolean = false,
-    displayedBitmapKey: Any? = null
+    displayedBitmapKey: Any? = null,
+    animateImageOnLoad: Boolean = false
 ) {
     var renderedSize by remember { mutableStateOf(IntSize.Zero) }
     val requestSize = if (sharpenThumbnail && isVideo) {
@@ -746,6 +749,21 @@ fun GalleryImage(
         cacheRevision = null
     ).bitmap
     val displayedBitmap = bitmap ?: fallbackBitmap
+    val revealModifier = if (animateImageOnLoad) {
+        val available = displayedBitmap != null || imageRes != null
+        val reveal = remember(imageUri, cacheRevision) {
+            androidx.compose.animation.core.Animatable(if (available) 1f else 0f)
+        }
+        LaunchedEffect(available) {
+            if (available) reveal.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
+            else reveal.snapTo(0f)
+        }
+        Modifier.graphicsLayer {
+            alpha = reveal.value.coerceIn(0f, 1f)
+            scaleX = 0.96f + 0.04f * reveal.value
+            scaleY = scaleX
+        }
+    } else Modifier
     androidx.compose.runtime.DisposableEffect(imageUri, displayedBitmap, displayedBitmapKey) {
         val owner = Any()
         if (imageUri != null && displayedBitmap != null) DisplayedBitmapCache.register(owner, imageUri, displayedBitmap, displayedBitmapKey)
@@ -789,7 +807,7 @@ fun GalleryImage(
                         contentScale = if (imageState.loadComplete) contentScale else previewContentScale ?: contentScale,
                         filterQuality = if (sharpenThumbnail) androidx.compose.ui.graphics.FilterQuality.Medium
                             else androidx.compose.ui.graphics.FilterQuality.Low,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(revealModifier),
                         colorFilter = colorFilter
                     )
                 }
@@ -799,7 +817,7 @@ fun GalleryImage(
                     painter = painterResource(imageRes),
                     contentDescription = contentDescription,
                     contentScale = contentScale,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(revealModifier),
                     colorFilter = colorFilter
                 )
             }

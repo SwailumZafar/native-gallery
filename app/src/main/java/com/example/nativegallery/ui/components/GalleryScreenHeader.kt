@@ -35,7 +35,8 @@ fun GalleryScreenHeader(
     subtitle: String? = null,
     leadingIcon: ImageVector = Icons.AutoMirrored.Filled.ArrowBack,
     leadingContentDescription: String = "Back",
-    trailingContent: (@Composable RowScope.() -> Unit)? = null
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    animateText: Boolean = false
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val stackTrailing = trailingContent != null &&
@@ -60,6 +61,17 @@ fun GalleryScreenHeader(
                         .weight(1f)
                         .padding(start = 8.dp, end = 8.dp)
                 ) {
+                    if (animateText) {
+                        androidx.compose.animation.Crossfade(title to subtitle,
+                            animationSpec = androidx.compose.animation.core.tween(180), label = "screen-header-text") { (name, detail) ->
+                            Column {
+                                Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    } else {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleLarge,
@@ -76,6 +88,7 @@ fun GalleryScreenHeader(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
                     }
                 }
                 if (!stackTrailing) {

@@ -8,8 +8,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -48,7 +55,8 @@ class GallerySettingsSheetTest {
         }
         val repository = GallerySettingsRepository(context)
         var settings by mutableStateOf(repository.initialSettings().copy(
-            palette = GalleryPalette.Sunset, folderTransitionStyle = FolderTransitionStyle.Fast))
+            palette = GalleryPalette.Sunset, folderTransitionStyle = FolderTransitionStyle.Fast,
+            albumLayoutMode = com.example.nativegallery.model.AlbumLayoutMode.Medium))
         try {
             assertFalse(settings.useClassicAlbumAnimation)
             composeRule.setContent {
@@ -130,6 +138,52 @@ class GallerySettingsSheetTest {
         composeRule.onNodeWithText("Done").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { assertFalse(visible) }
+    }
+
+    @Test fun scanProgressCardTransitionsActivePausedAndCompleted() {
+        var active by mutableStateOf(true)
+        var paused by mutableStateOf(false)
+        var count by mutableStateOf(62)
+        var failed by mutableStateOf(0)
+        composeRule.setContent {
+            GalleryTheme(darkTheme = true) {
+                ScanProgressCard(
+                    title = "Scanning photos",
+                    active = active,
+                    count = count,
+                    total = 100,
+                    paused = paused,
+                    failedCount = failed,
+                    actionLabel = if (active) "Pause" else "Resume",
+                    onAction = {}
+                )
+            }
+        }
+        val progressBar = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        composeRule.onNodeWithTag("scan-progress-card").assertIsDisplayed()
+        composeRule.onNodeWithText("62%").assertIsDisplayed()
+        composeRule.onNodeWithText("Pause").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Scan progress")
+            .assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.62f, 0f..1f)))
+
+        composeRule.runOnIdle {
+            active = false
+            paused = true
+        }
+        composeRule.onNodeWithText("Paused · Ready to resume").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Scan paused").assertIsDisplayed()
+        composeRule.onAllNodes(progressBar).assertCountEquals(0)
+
+        composeRule.runOnIdle {
+            active = false
+            paused = false
+            count = 98
+            failed = 2
+        }
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithText("Up to date").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Scan complete").assertIsDisplayed()
+        composeRule.onAllNodes(progressBar).assertCountEquals(0)
     }
 
     private fun saveSheet(name: String) {
