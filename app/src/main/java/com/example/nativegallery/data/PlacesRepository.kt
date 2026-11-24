@@ -47,9 +47,10 @@ data class PlaceCluster(
     val latitude: Double,
     val longitude: Double,
     val media: List<MediaItem>,
-    val coordinateLabel: String
+    val coordinateLabel: String,
+    val isManual: Boolean = false
 ) {
-    val displayName: String get() = if (name == coordinateLabel) "Saved photo location" else name
+    val displayName: String get() = if (!isManual && name == coordinateLabel) "Saved photo location" else name
 }
 
 data class PlacesScanProgress(

@@ -117,7 +117,9 @@ fun PremiumOverflowButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     overMedia: Boolean = false,
-    buttonSize: Dp = 48.dp
+    buttonSize: Dp = 48.dp,
+    containerColor: Color? = null,
+    contentColor: Color? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val rotationState = animateFloatAsState(
@@ -135,7 +137,7 @@ fun PremiumOverflowButton(
             .size(buttonSize)
             .solarTactile(scaleDown = 0.88f, onClick = onClick),
         shape = CircleShape,
-        color = when {
+        color = containerColor ?: when {
             expanded && overMedia -> colors.primaryContainer
             overMedia -> colors.surfaceContainerHigh
             else -> Color.Transparent
@@ -148,7 +150,7 @@ fun PremiumOverflowButton(
             Icon(
                 imageVector = Icons.Filled.MoreVert,
                 contentDescription = contentDescription,
-                tint = when {
+                tint = contentColor ?: when {
                     expanded && overMedia -> colors.onPrimaryContainer
                     expanded -> colors.primary
                     else -> colors.onSurface

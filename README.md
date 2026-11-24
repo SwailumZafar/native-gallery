@@ -12,17 +12,19 @@ keeps its core organization, search, editing, and vault flows on the device.
 ## Current capabilities
 
 - Date-grouped photo and video timeline with configurable grid density
-- Albums, favorites, hidden albums, search, selection, sharing, and trash flows
+- Albums, favorites, hidden albums, unified search, selection, sharing, and trash flows
 - Saved smart albums with media-type, date, folder/name, and favorite filters
-- Optional offline People scanning with round face thumbnails and person photo collections
-- Photo viewing, video playback, metadata, and basic photo editing
+- Optional offline People scanning with round face thumbnails, saved names, and person photo collections; conservative matching rejects ambiguous bridges, weak detections, and outdated photo revisions
+- Photo viewing, video playback with brightness/volume indicators across from the gesture hand, metadata, and basic photo editing
 - PIN/biometric-gated locked media stored with Android Keystore-backed AES-GCM
 - Vault PIN/password/pattern access, escalating lockouts, recovery, and a curated decoy view
 - On-device document photo discovery with grouped sections, category shortcuts, live scan progress, and text search
 - Private copies in the Share flow, with multi-photo review, metadata removal, face pixelation, and text/manual covers
 - Useful screenshots with a photo grid, on-device text search, categories, pinned/done states, and upcoming follow-ups
 - Moments with preloaded photo crossfades, return to the same scroll position, editable collections, covers, notes, and content-based memory suggestions
-- Places with readable names, offline nearby-city labels, and photo GPS coverage counts
+- Places with readable names, offline nearby-city labels, photo GPS coverage counts, and editable manual place tags with album cover cards, album search, pinchable grids, and separate photo preview/selection
+- Unified search across filenames, dates, cached recognized text, named People, and saved Places; searching does not start another scan
+- Burst review with cached, on-demand suggestions based on detail and lighting, while keeping the final main-photo choice manual
 - Collage Studio with 10 animated layouts, 4 aspect ratios, up to 9 photos, fit/fill, frame swapping, replacement, colours, and export sizes
 - Duplicate-candidate and large-file cleanup views
 - Light, dark, and system themes plus playback and motion preferences

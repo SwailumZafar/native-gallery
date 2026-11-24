@@ -77,12 +77,14 @@ import android.view.ViewGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MotionPhotosOn
 import androidx.compose.material.icons.filled.MotionPhotosPause
 import androidx.compose.material.icons.filled.Star
@@ -117,6 +119,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
@@ -135,6 +138,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.ui.Modifier
 import com.example.nativegallery.ui.components.rememberDeferredAnimation
 import androidx.compose.ui.draw.clipToBounds
@@ -225,6 +230,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -236,6 +242,7 @@ private val ViewerEnterEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val ViewerExitEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 private val ViewerPhotoBackground = Color.Black
 private val ViewerPhotoStageBackground = Color.Transparent
+private val ViewerControlBackground = Color.Black.copy(alpha = 0.46f)
 private val ViewerVideoControlTextShadow = Shadow(Color.Black.copy(alpha = 0.90f), Offset(0f, 1f), 3f)
 private val ViewerActionLabelShadow = Shadow(Color.Black.copy(alpha = 0.96f), Offset(0f, 1.2f), 5f)
 private const val DEFAULT_AUDIBLE_MEDIA_VOLUME = 0.35f
@@ -1122,7 +1129,7 @@ private fun ViewerTopBar(
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClose()
                 }),
-            color = Color(0xFF1B1B1B),
+            color = ViewerControlBackground,
             shape = CircleShape
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -1207,6 +1214,8 @@ private fun ViewerTopBar(
                 contentDescription = "More media options",
                 overMedia = true,
                 buttonSize = 38.dp,
+                containerColor = ViewerControlBackground,
+                contentColor = Color.White,
                 onClick = {
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     menuExpanded = !menuExpanded
@@ -1468,8 +1477,8 @@ private fun ViewerActionButton(
                         scaleY = scale
                     }
                     .background(
-                        color = Color.Black.copy(alpha = if (enabled) 0.46f else 0.22f),
-                        shape = RoundedCornerShape(10.dp)
+                        color = if (enabled) ViewerControlBackground else Color.Black.copy(alpha = 0.22f),
+                        shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -2133,6 +2142,28 @@ internal fun BurstReviewOverlay(
         prefetchMediaThumbnails(context, listOfNotNull(burstItems.getOrNull(position + 1), burstItems.getOrNull(position - 1)),
             listOf(decodeSize.coerceIn(1600, 3072)), maxItems = 2)
     }
+    val filmstripState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val qualityRepository = remember(context) { com.example.nativegallery.data.BurstQualityRepository(context) }
+    val burstRevision = remember(burstItems) { burstItems.map { "${it.id}:${it.contentUri}:${it.dateModifiedMillis}:${it.fileSizeBytes}" } }
+    var suggestion by remember(burstRevision) { mutableStateOf<com.example.nativegallery.data.BurstSuggestion?>(null) }
+    var checkedFrames by remember(burstRevision) { mutableIntStateOf(0) }
+    var comparing by remember(burstRevision) { mutableStateOf(burstItems.size > 1) }
+    var comparisonRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(burstRevision, closing, comparisonRequest) {
+        if (closing || burstItems.size < 2) return@LaunchedEffect
+        comparing = true
+        checkedFrames = 0
+        try {
+            delay(280)
+            suggestion = qualityRepository.suggest(burstItems, awaitPermit = {
+                snapshotFlow { filmstripState.isScrollInProgress }.first { !it }
+                com.example.nativegallery.ui.components.GalleryImageWorkScheduler.awaitIdle()
+            }) { checked, _ -> androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { checkedFrames = checked } }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { suggestion = null }
+        finally { comparing = false }
+    }
 
     AnimatedVisibility(
         visibleState = visibility,
@@ -2152,7 +2183,7 @@ internal fun BurstReviewOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 56.dp, bottom = 104.dp),
+                    .padding(top = 56.dp, bottom = if (burstItems.size > 1) 144.dp else 104.dp),
                 contentAlignment = Alignment.Center
             ) {
                 GalleryImage(
@@ -2226,16 +2257,33 @@ internal fun BurstReviewOverlay(
                 }
             }
 
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(96.dp)
+                    .height(if (burstItems.size > 1) 136.dp else 96.dp)
                     .background(Color.Black.copy(alpha = 0.75f))
                     .padding(vertical = 8.dp)
             ) {
+                if (burstItems.size > 1) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when {
+                        comparing -> "Checking frames · $checkedFrames/${burstItems.size}"
+                        suggestion != null -> "Suggested frame ${burstItems.indexOfFirst { it.id == suggestion?.mediaId } + 1} · ${suggestion?.quality?.reason}"
+                        else -> "Could not compare these frames"
+                    }, Modifier.weight(1f).testTag("burst-suggestion"), color = Color.White,
+                        style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(enabled = !comparing && !closing, onClick = {
+                        suggestion?.let { best -> burstItems.firstOrNull { it.id == best.mediaId }?.let {
+                            selectedItem = it
+                            scope.launch { filmstripState.animateScrollToItem(burstItems.indexOf(it)) }
+                        } }
+                            ?: run { comparisonRequest++ }
+                    }) { Text(if (suggestion != null) "View" else "Retry") }
+                }
                 LazyRow(
                     modifier = Modifier.fillMaxSize(),
+                    state = filmstripState,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                     contentPadding = PaddingValues(horizontal = 16.dp)
@@ -2279,6 +2327,8 @@ internal fun BurstReviewOverlay(
                                     )
                                 }
                             }
+                            if (item.id == suggestion?.mediaId) Icon(Icons.Filled.CheckCircle, "Suggested burst photo",
+                                Modifier.align(Alignment.TopEnd).padding(3.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -2906,6 +2956,7 @@ private fun ViewerVideoPlayer(
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("video-gesture-surface")
                     .graphicsLayer { alpha = if (dismissPreview != null && isViewerDragging) 0f else playerAlpha }
                 .pointerInput(uri) {
                     awaitEachGesture {
@@ -3061,8 +3112,9 @@ private fun ViewerVideoPlayer(
         AnimatedVisibility(
             visible = !isViewerDragging && visibleSideControl == VideoSideControl.Brightness,
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 24.dp)
+                .align(AbsoluteAlignment.CenterRight)
+                .absolutePadding(right = 24.dp)
+                .testTag("video-brightness-indicator")
                 .zIndex(4f),
             enter = fadeIn(animationSpec = tween(120)),
             exit = fadeOut(animationSpec = tween(100))
@@ -3079,8 +3131,9 @@ private fun ViewerVideoPlayer(
         AnimatedVisibility(
             visible = !isViewerDragging && visibleSideControl == VideoSideControl.Volume,
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 24.dp)
+                .align(AbsoluteAlignment.CenterLeft)
+                .absolutePadding(left = 24.dp)
+                .testTag("video-volume-indicator")
                 .zIndex(4f),
             enter = fadeIn(animationSpec = tween(120)),
             exit = fadeOut(animationSpec = tween(100))

@@ -152,6 +152,7 @@ fun PhotosScreen(
     isLoading: Boolean = false,
     isActive: Boolean = true,
     searchQuery: String = "",
+    searchLoading: Boolean = false,
     gridColumns: Int = 4,
     onGridColumnsChange: (Int) -> Unit = {},
     listState: LazyListState,
@@ -411,7 +412,8 @@ fun PhotosScreen(
                 loadingPhotoSections(columns = gridColumns)
             } else if (filteredMediaItems.isEmpty()) {
                 item(key = "photos-empty", contentType = "photos-empty") {
-                    PhotoEmptyState(hasSearchQuery = searchQuery.isNotBlank(), filter = selectedFilter)
+                    if (searchLoading) Text("Searching saved results…", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else PhotoEmptyState(hasSearchQuery = searchQuery.isNotBlank(), filter = selectedFilter)
                 }
             } else {
                 sections.forEach { section ->
@@ -684,6 +686,8 @@ private fun PicturesHeader(
                             )
                         }
                     }
+                    Text("Includes scanned text, named people and places", Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

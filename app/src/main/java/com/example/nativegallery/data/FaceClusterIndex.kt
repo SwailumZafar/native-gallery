@@ -2,9 +2,11 @@ package com.example.nativegallery.data
 
 /** Bounded appearance samples cover changes in pose without retaining another copy of every face. */
 internal class FaceClusterIndex {
+    companion object { const val POLICY_VERSION = 2 }
     internal class Cluster(val key: String, photoId: String, embedding: FloatArray) {
         val photoIds = linkedSetOf(photoId)
         val coverKeys = linkedSetOf(key)
+        val identityKeys = linkedSetOf(key)
         private var sum = embedding.copyOf()
         var centroid = embedding
             private set
@@ -12,8 +14,11 @@ internal class FaceClusterIndex {
 
         fun score(embedding: FloatArray): Float {
             var best = normalizedFaceSimilarity(centroid, embedding)
+            // A single unusual appearance must not pull an unrelated face into the group.
+            if (best < 0.5f) return Float.NEGATIVE_INFINITY
             for (i in 0 until samples.size) {
                 val s = normalizedFaceSimilarity(samples[i], embedding)
+                if (s < 0.35f) return Float.NEGATIVE_INFINITY
                 if (s > best) best = s
             }
             return best
@@ -24,7 +29,7 @@ internal class FaceClusterIndex {
             for (i in sum.indices) sum[i] += embedding[i]
             centroid = normalizeFaceVector(sum)
             addSample(embedding)
-            faceKey?.let(::addCover)
+            faceKey?.let { identityKeys += it; addCover(it) }
         }
 
         private fun addCover(faceKey: String) {
@@ -35,6 +40,7 @@ internal class FaceClusterIndex {
 
         fun merge(other: Cluster) {
             photoIds += other.photoIds
+            identityKeys += other.identityKeys
             for (i in sum.indices) sum[i] += other.sum[i]
             centroid = normalizeFaceVector(sum)
             for (i in 0 until other.samples.size) {
@@ -108,7 +114,7 @@ internal class FaceClusterIndex {
             val cluster = mutableClusters[i]
             if (photoId in cluster.photoIds) continue
             val score = cluster.score(embedding)
-            if (score >= 0.5f) {
+            if (score >= 0.6f) {
                 if (bestCluster == null) {
                     bestCluster = cluster
                     bestScore = score
@@ -154,11 +160,17 @@ internal class FaceClusterIndex {
         }
 
         val winner = matchClusters[order[0]]
+        // An ambiguous face is not evidence that two identities are the same person.
+        if (scores[order[0]] - scores[order[1]] < 0.06f) return
+        val compatible = matchClusters.filter { candidate ->
+            candidate !== winner && normalizedFaceSimilarity(winner.centroid, candidate.centroid) >= 0.65f
+        }.toSet()
         winner.add(photoId, embedding, faceKey)
         // A new pose can connect two previously separate groups. People appearing together
         // cannot be merged, even if one embedding is unusually similar.
         for (k in 1 until order.size) {
             val candidate = matchClusters[order[k]]
+            if (candidate !in compatible) continue
             var sharesPhoto = false
             for (pid in candidate.photoIds) {
                 if (pid in winner.photoIds) {

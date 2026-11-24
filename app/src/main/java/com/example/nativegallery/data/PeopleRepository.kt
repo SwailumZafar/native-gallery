@@ -194,6 +194,19 @@ class PeopleRepository(context: Context) {
             preferences.edit().putBoolean("enabled", value).apply()
         }
 
+    internal fun personNames(): Map<String, String> = preferences.all.entries.mapNotNull { (key, value) ->
+        (value as? String)?.takeIf { key.startsWith("name:person:") && it.isNotBlank() }
+            ?.let { key.removePrefix("name:") to it }
+    }.toMap()
+
+    internal suspend fun namePerson(id: String, name: String) = withContext(Dispatchers.IO) {
+        require(id.startsWith("person:"))
+        val label = name.trim().take(60)
+        val edit = preferences.edit()
+        if (label.isEmpty()) edit.remove("name:$id") else edit.putString("name:$id", label)
+        check(edit.commit()) { "Could not save this name. Try again." }
+    }
+
     suspend fun clear() = state.mutex.withLock {
         withContext(Dispatchers.IO) {
             index.delete()
@@ -201,6 +214,9 @@ class PeopleRepository(context: Context) {
             database.writableDatabase.delete("photos", null, null)
             directory.listFiles()?.filter { it.extension == "jpg" }?.forEach { it.delete() }
             state.reset()
+            val edit = preferences.edit()
+            preferences.all.keys.filter { it.startsWith("name:person:") }.forEach(edit::remove)
+            edit.apply()
         }
     }
 
@@ -210,6 +226,17 @@ class PeopleRepository(context: Context) {
      * touching `index.db` / ML inference.
      */
     suspend fun cachedGroups(media: List<MediaItem>): List<PersonGroup> = withContext(Dispatchers.IO) {
+        if (preferences.getInt("group_policy_version", 0) < FaceClusterIndex.POLICY_VERSION && File(directory, "index.db").isFile) {
+            state.mutex.withLock {
+                if (preferences.getInt("group_policy_version", 0) < FaceClusterIndex.POLICY_VERSION) {
+                    // Reuse saved vectors once; no original-photo decoding or model inference.
+                    migrateLegacyIfNeeded()
+                    val allowed = media.filterNot { it.isVideo }.associateBy { it.id }
+                    rebuildStateFromDbLocked(allowed, pruneOrphans = false)
+                    updateInMemoryGroups(buildSnapshot(allowed), persistJson = true)
+                }
+            }
+        }
         val file = groupCache.baseFile
         val exists = file.isFile
         val diskMtime = if (exists) file.lastModified() else -1L
@@ -281,6 +308,7 @@ class PeopleRepository(context: Context) {
         state.hasInMemoryPendingJson = !persistJson
         if (persistJson) {
             saveGroups(groups)
+            preferences.edit().putInt("group_policy_version", FaceClusterIndex.POLICY_VERSION).apply()
         }
     }
 
@@ -600,8 +628,7 @@ class PeopleRepository(context: Context) {
                 (x + faceWidth * 1.12f) / width,
                 (y + faceHeight * 1.15f) / height
             )
-            val confidence = if (cols > 14) rowData[14].toDouble() else 1.0
-            if (extractPeopleFaces && recognizer != null && confidence >= 0.9) {
+            if (extractPeopleFaces && recognizer != null && usablePeopleDetection(rowData, width, height)) {
                 val box = faces.row(row)
                 try {
                     recognizer.alignCrop(bgrImage, box, scratch.aligned)
@@ -668,8 +695,7 @@ class PeopleRepository(context: Context) {
                 (x + faceWidth * 1.12f) / width,
                 (y + faceHeight * 1.15f) / height
             )
-            val confidence = if (cols > 14) rowData[14].toDouble() else 1.0
-            if (extractPeopleFaces && recognizer != null && confidence >= 0.9) {
+            if (extractPeopleFaces && recognizer != null && usablePeopleDetection(rowData, width, height)) {
                 val box = faces.row(row)
                 try {
                     recognizer.alignCrop(bgrImage, box, scratch.aligned)
@@ -844,7 +870,7 @@ class PeopleRepository(context: Context) {
         state.facePhotoIds.clear()
         state.clusterIndex.clear()
         for ((id, record) in ordered) {
-            if (id in byId && record.faces.isNotEmpty()) {
+            if (byId[id]?.let { fingerprint(it) == record.fingerprint } == true && record.faces.isNotEmpty()) {
                 state.facePhotoIds.add(id)
                 for (face in record.faces) {
                     state.clusterIndex.add(id, face.key, face.vector)
@@ -876,13 +902,14 @@ class PeopleRepository(context: Context) {
 
     private fun buildSnapshot(byId: Map<String, MediaItem>): List<PersonGroup> {
         val clusters = state.clusterIndex.clusters.sortedByDescending { it.photoIds.size }
+        val identities = preservedPersonKeys()
         val result = ArrayList<PersonGroup>(clusters.size)
         for (cluster in clusters) {
             val groupPhotos = cluster.photoIds.mapNotNull(byId::get)
             if (groupPhotos.isNotEmpty()) {
                 result.add(
                     PersonGroup(
-                        id = "person:${cluster.key}",
+                        id = stablePersonId(cluster, identities),
                         thumbnail = Uri.fromFile(bestCover(cluster)),
                         photos = groupPhotos.sortedByDescending { it.sortTimestampMillis }
                     )
@@ -890,6 +917,21 @@ class PeopleRepository(context: Context) {
             }
         }
         return result
+    }
+
+    private fun preservedPersonKeys(): Map<String, Boolean> {
+        val file = groupCache.baseFile
+        val metas = state.cachedGroupMetas ?: if (file.isFile) readGroupsMetaFromDisk(file.lastModified(), file.length()) else emptyList()
+        val result = linkedMapOf<String, Boolean>()
+        metas.filter { it.id.startsWith("person:") }.forEach { result[it.id.removePrefix("person:")] = false }
+        personNames().keys.forEach { result[it.removePrefix("person:")] = true }
+        return result
+    }
+
+    private fun stablePersonId(cluster: FaceClusterIndex.Cluster, identities: Map<String, Boolean>): String {
+        val named = cluster.identityKeys.firstOrNull { identities[it] == true }
+        val retained = named ?: cluster.identityKeys.firstOrNull { identities.containsKey(it) }
+        return "person:${retained ?: cluster.key}"
     }
 
     private fun bestCover(cluster: FaceClusterIndex.Cluster): File {
@@ -990,11 +1032,12 @@ class PeopleRepository(context: Context) {
 
         fun snapshot(): List<PersonGroup> {
             val clusters = index.clusters.sortedByDescending { it.photoIds.size }
+            val identities = preservedPersonKeys()
             cachedGroups.keys.retainAll(clusters.mapTo(hashSetOf()) { it.key })
             return clusters.map { cluster ->
                 cachedGroups[cluster.key]?.takeIf { it.photos.size == cluster.photoIds.size }
                     ?: PersonGroup(
-                        "person:${cluster.key}",
+                        stablePersonId(cluster, identities),
                         Uri.fromFile(bestCover(cluster)),
                         cluster.photoIds.mapNotNull(byId::get).sortedByDescending { it.sortTimestampMillis }
                     ).also { cachedGroups[cluster.key] = it }

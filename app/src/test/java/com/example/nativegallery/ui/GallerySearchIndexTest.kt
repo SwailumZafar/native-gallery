@@ -4,6 +4,7 @@ import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GallerySearchIndexTest {
@@ -86,6 +87,21 @@ class GallerySearchIndexTest {
 
         assertEquals(emptyList<MediaItem>(), result.mediaItems)
         assertEquals(emptyList<Album>(), result.albums)
+    }
+
+    @Test fun combinesWordsAcrossPhotoMetadataRecognizedTextPeopleAndPlaces() {
+        val enriched = GallerySearchIndex.build(listOf(cameraPhoto, downloadVideo), albums,
+            mapOf(cameraPhoto.id to "Ticket reference 345 Aisha Lahore", downloadVideo.id to "Invoice 6789"))
+        assertEquals(listOf(cameraPhoto.id), enriched.search("LAHORE aisha ticket summer").mediaItems.map { it.id })
+        assertEquals(listOf(downloadVideo.id), enriched.search("6789 project").mediaItems.map { it.id })
+        assertEquals(emptyList<MediaItem>(), enriched.search("Lahore 6789").mediaItems)
+    }
+
+    @Test fun cachedTermsForMediaOutsideTheVisibleLibraryCannotCreateResults() {
+        val visibleOnly = GallerySearchIndex.build(listOf(cameraPhoto), albums.take(2),
+            mapOf("hidden-id" to "private location and identity", cameraPhoto.id to "Public receipt"))
+        assertTrue(visibleOnly.search("private").mediaItems.isEmpty())
+        assertEquals(listOf(cameraPhoto.id), visibleOnly.search("receipt").mediaItems.map { it.id })
     }
 
     private fun media(

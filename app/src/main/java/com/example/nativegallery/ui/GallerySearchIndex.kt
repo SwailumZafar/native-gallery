@@ -2,6 +2,7 @@ package com.example.nativegallery.ui
 
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
+import java.util.Locale
 
 internal data class GallerySearchResult(
     val normalizedQuery: String,
@@ -23,10 +24,11 @@ internal class GallerySearchIndex private constructor(
             )
         }
 
+        val words = normalizedQuery.split(Regex("\\s+"))
         val matchingMedia = ArrayList<MediaItem>()
         val matchingAlbumIds = HashSet<String>()
         mediaDocuments.forEach { document ->
-            if (document.searchableText.contains(normalizedQuery)) {
+            if (words.all { document.searchableText.contains(it) || document.extraText.contains(it) }) {
                 matchingMedia += document.mediaItem
                 matchingAlbumIds += document.mediaItem.albumId
             }
@@ -35,7 +37,7 @@ internal class GallerySearchIndex private constructor(
         val matchingAlbums = albumDocuments
             .asSequence()
             .filter { document ->
-                document.normalizedName.contains(normalizedQuery) ||
+                words.all(document.normalizedName::contains) ||
                     (document.album.isAllPhotos && hasMatchingMedia) ||
                     document.album.id in matchingAlbumIds
             }
@@ -50,7 +52,7 @@ internal class GallerySearchIndex private constructor(
     }
 
     companion object {
-        fun build(mediaItems: List<MediaItem>, albums: List<Album>): GallerySearchIndex {
+        fun build(mediaItems: List<MediaItem>, albums: List<Album>, extraTextByMediaId: Map<String, String> = emptyMap()): GallerySearchIndex {
             val albumNameById = albums.associate { album -> album.id to album.name }
             return GallerySearchIndex(
                 mediaDocuments = mediaItems.map { mediaItem ->
@@ -62,7 +64,8 @@ internal class GallerySearchIndex private constructor(
                             mediaItem.type.name,
                             mediaItem.mimeType,
                             albumNameById[mediaItem.albumId]
-                        )
+                        ),
+                        extraText = extraTextByMediaId[mediaItem.id]?.lowercase(Locale.ROOT).orEmpty()
                     )
                 },
                 albumDocuments = albums.map { album ->
@@ -76,11 +79,12 @@ internal class GallerySearchIndex private constructor(
     }
 }
 
-internal fun normalizeGallerySearchQuery(query: String): String = query.trim().lowercase()
+internal fun normalizeGallerySearchQuery(query: String): String = query.trim().lowercase(Locale.ROOT)
 
 private data class MediaSearchDocument(
     val mediaItem: MediaItem,
-    val searchableText: String
+    val searchableText: String,
+    val extraText: String
 )
 
 private data class AlbumSearchDocument(
@@ -92,5 +96,5 @@ private fun searchableText(vararg values: String?): String {
     return values
         .asSequence()
         .filterNotNull()
-        .joinToString(separator = "\u0000") { value -> value.lowercase() }
+        .joinToString(separator = "\u0000") { value -> value.lowercase(Locale.ROOT) }
 }

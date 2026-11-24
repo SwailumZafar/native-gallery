@@ -1,6 +1,8 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.*
@@ -19,6 +21,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.launch
 import com.example.nativegallery.data.PeopleRepository
 import com.example.nativegallery.data.PersonGroup
 import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
@@ -45,8 +49,9 @@ internal class PeopleState(val repository: PeopleRepository) {
     var completedRevision = 0
     var error by mutableStateOf<String?>(null)
     var loaded by mutableStateOf(false)
+    var names by mutableStateOf<Map<String, String>>(emptyMap())
     fun scan() { repository.enabled = true; enabled = true; revision++ }
-    fun disable() { repository.enabled = false; enabled = false; groups = emptyList(); error = null; loaded = false }
+    fun disable() { repository.enabled = false; enabled = false; groups = emptyList(); names = emptyMap(); error = null; loaded = false }
     fun changeEnabled(value: Boolean) { if (value) scan() else disable() }
     fun publish(results: List<PersonGroup>, checked: Int, count: Int) {
         if (!enabled) return
@@ -58,6 +63,9 @@ internal class PeopleState(val repository: PeopleRepository) {
 @Composable
 internal fun rememberPeopleState(repository: PeopleRepository, media: List<MediaItem>, libraryReady: Boolean): PeopleState {
     val state = remember(repository) { PeopleState(repository) }
+    LaunchedEffect(repository, state.enabled) {
+        state.names = if (state.enabled) withContext(Dispatchers.IO) { repository.personNames() } else emptyMap()
+    }
     LaunchedEffect(media, libraryReady, state.enabled) {
         if (!state.enabled || !libraryReady) return@LaunchedEffect
         combine(
@@ -115,10 +123,11 @@ internal fun rememberPeopleState(repository: PeopleRepository, media: List<Media
     return state
 }
 
-internal fun PersonGroup.album(index: Int): Album = Album(id, "Person ${index + 1}", photos.size,
+internal fun PersonGroup.album(index: Int, name: String? = null): Album = Album(id, name?.takeIf { it.isNotBlank() } ?: "Person ${index + 1}", photos.size,
     photos.take(4).map { it.id }, coverUri = thumbnail, isSmart = true)
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun PeopleSection(
     state: PeopleState,
     groups: List<PersonGroup>,
@@ -126,6 +135,11 @@ internal fun PeopleSection(
     activeTransitionAlbumId: State<String?>? = null,
     onBoundsChanged: (Album, Rect) -> Unit = { _, _ -> }
 ) {
+    var namingPerson by remember { mutableStateOf<PersonGroup?>(null) }
+    var name by remember { mutableStateOf("") }
+    var savingName by remember { mutableStateOf(false) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("People", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -136,13 +150,14 @@ internal fun PeopleSection(
             state.error != null -> state.error!!
             !state.enabled -> "Group photos by face, privately on this device. Tap Find people to start."
             groups.isEmpty() -> "Tap Scan to find people in your photos, privately on this device."
-            else -> "Tap a face to see their photos. Scan checks for new photos."
+            else -> "Tap a face to see their photos. Hold a face to add a name."
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.scanning || state.total > 0) ScanProgressCard(if (state.scanning) "Finding people" else "Face scan complete",
             state.scanning, state.scanned, state.total, Modifier.fillMaxWidth(), state.baseline)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             itemsIndexed(groups, key = { _, person -> person.id }) { index, person ->
-                val album = remember(person, index) { person.album(index) }
+                val displayName = state.names[person.id] ?: "Person ${index + 1}"
+                val album = remember(person, index, displayName) { person.album(index, displayName) }
                 var bounds by remember(person.id) { mutableStateOf(Rect.Zero) }
                 // Face crops deliberately bypass the shared gallery memory/disk thumbnail cache.
                 var thumbnail by remember(person.thumbnail) { mutableStateOf<ImageBitmap?>(null) }
@@ -152,7 +167,9 @@ internal fun PeopleSection(
                     }
                 }
                 Column(Modifier.width(84.dp)
-                    .clickable { onOpen(album, bounds) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    .combinedClickable(onClick = { onOpen(album, bounds) }, onLongClick = {
+                        namingPerson = person; name = state.names[person.id].orEmpty(); nameError = null
+                    }), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(76.dp)
                         .onGloballyPositioned {
                             bounds = it.boundsInWindow()
@@ -160,12 +177,31 @@ internal fun PeopleSection(
                         }
                         .albumTransitionSource(person.id, activeTransitionAlbumId)
                         .clip(CircleShape)) {
-                        thumbnail?.let { Image(it, "Person ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        thumbnail?.let { Image(it, displayName, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     }
-                    Text("Person ${index + 1}", style = MaterialTheme.typography.labelMedium)
+                    Text(displayName, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${person.photos.size} photos", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
+    namingPerson?.let { person -> AlertDialog(onDismissRequest = { if (!savingName) namingPerson = null },
+        title = { Text("Name this person") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(name, { name = it.take(60) }, label = { Text("Name") }, singleLine = true, enabled = !savingName)
+            Text("Use this name to find their photos in search. Leave it blank to remove the name.", style = MaterialTheme.typography.bodySmall)
+            nameError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = !savingName, onClick = {
+            savingName = true
+            scope.launch {
+                try {
+                    state.repository.namePerson(person.id, name)
+                    state.names = withContext(Dispatchers.IO) { state.repository.personNames() }
+                    namingPerson = null
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { nameError = failure.message ?: "Could not save this name." }
+                finally { savingName = false }
+            }
+        }) { Text("Save") } }, dismissButton = { TextButton({ namingPerson = null }, enabled = !savingName) { Text("Cancel") } }) }
 }

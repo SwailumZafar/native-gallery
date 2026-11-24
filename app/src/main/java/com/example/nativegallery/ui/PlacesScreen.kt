@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nativegallery.data.PlaceCluster
+import com.example.nativegallery.data.ManualPlace
+import com.example.nativegallery.data.ManualPlacesRepository
 import com.example.nativegallery.data.PhotoAnalysisWork
 import com.example.nativegallery.data.PlacesRepository
 import com.example.nativegallery.data.PlacesScanProgress
@@ -66,6 +69,7 @@ import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
 import com.example.nativegallery.data.hasMediaLocationAccess
 import com.example.nativegallery.data.wrapLongitude
 import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.Album
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
 import kotlinx.coroutines.CancellationException
@@ -84,11 +88,25 @@ import kotlin.math.hypot
 internal fun PlacesScreen(
     mediaItems: List<MediaItem>,
     onBack: () -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit,
-    viewerOpen: Boolean = false
+    onOpenMedia: (MediaItem, List<MediaItem>, Rect, Int) -> Unit,
+    viewerOpen: Boolean = false,
+    albums: List<Album> = emptyList()
 ) {
     val context = LocalContext.current
     val repository = remember(context) { PlacesRepository(context.applicationContext) }
+    val manualRepository = remember(context) { ManualPlacesRepository(context) }
+    val manualRevision by ManualPlacesRepository.revision.collectAsStateWithLifecycle()
+    var manualPlaces by remember { mutableStateOf<List<ManualPlace>>(emptyList()) }
+    var manualEditorVisible by rememberSaveable { mutableStateOf(false) }
+    var editingPlaceId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(mediaItems, manualRevision) { manualPlaces = manualRepository.load(mediaItems) }
+    val visibleManualPlaces = remember(manualPlaces, mediaItems) {
+        val allowed = mediaItems.filterNot { it.isVideo }.associateBy { it.id }
+        manualPlaces.mapNotNull { place ->
+            val photos = place.media.mapNotNull { saved -> allowed[saved.id]?.takeIf { it.contentUri == saved.contentUri } }
+            place.copy(media = photos).takeIf { photos.isNotEmpty() }
+        }
+    }
     var hasMediaLocationPermission by remember(context) { mutableStateOf(hasMediaLocationAccess(context)) }
     var requestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -157,8 +175,9 @@ internal fun PlacesScreen(
         }
     }
 
-    val selectedCluster = remember(progress.clusters, selectedClusterId) {
-        progress.clusters.firstOrNull { it.id == selectedClusterId }
+    val allClusters = remember(progress.clusters, visibleManualPlaces) { visibleManualPlaces.map { it.cluster() } + progress.clusters }
+    val selectedCluster = remember(allClusters, selectedClusterId) {
+        allClusters.firstOrNull { it.id == selectedClusterId }
     }
 
     BackHandler(enabled = selectedCluster != null && !viewerOpen) {
@@ -168,6 +187,7 @@ internal fun PlacesScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (manualEditorVisible) Modifier.clearAndSetSemantics { } else Modifier)
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -188,9 +208,10 @@ internal fun PlacesScreen(
                 subtitle = if (selectedCluster != null) {
                     val count = selectedCluster.media.size
                     val photos = if (count == 1) "1 photo" else "$count photos"
-                    "$photos · ${selectedCluster.media.firstOrNull()?.dateLabel.orEmpty()}"
+                    if (selectedCluster.isManual) "$photos · Added by you"
+                    else "$photos · ${selectedCluster.media.firstOrNull()?.dateLabel.orEmpty()}"
                 } else {
-                    val count = progress.clusters.size
+                    val count = allClusters.size
                     val places = if (count == 1) "1 place" else "$count places"
                     val geotagged = if (progress.geotaggedCount == 1) "1 geotagged photo"
                         else "${progress.geotaggedCount} geotagged photos"
@@ -198,7 +219,10 @@ internal fun PlacesScreen(
                 },
                 trailingContent = selectedCluster?.let { cluster ->
                     {
-                        TextButton(onClick = {
+                        if (cluster.isManual) TextButton({
+                            editingPlaceId = cluster.id.removePrefix("manual:"); manualEditorVisible = true
+                        }) { Text("Edit place") }
+                        else TextButton(onClick = {
                             val point = Uri.parse("geo:${cluster.latitude},${cluster.longitude}?z=13")
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, point))
@@ -225,26 +249,14 @@ internal fun PlacesScreen(
                 if (cluster != null) {
                     val grid = rememberLazyGridState()
                     LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(112.dp),
+                    PlacePhotoGrid(
+                        media = cluster.media,
                         modifier = Modifier.fillMaxSize().testTag("place-photos"),
                         state = grid,
-                        contentPadding = PaddingValues(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        items(cluster.media, key = { it.id }) { item ->
-                            MediaThumbnail(
-                                mediaItem = item,
-                                modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                                    .animateItem(fadeInSpec = tween(160), placementSpec = spring(dampingRatio = 0.9f, stiffness = 400f)),
-                                cornerRadius = 8.dp,
-                                onClickWithBounds = { bounds ->
-                                    onOpenMedia(item, cluster.media, bounds)
-                                }
-                            )
+                        onOpen = { item, bounds, columns ->
+                            onOpenMedia(item, cluster.media, bounds, columns)
                         }
-                    }
+                    )
                 } else {
                     LaunchedEffect(placesListState) { snapshotFlow { placesListState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                     LazyColumn(
@@ -253,6 +265,13 @@ internal fun PlacesScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        item(key = "places-add-manual") {
+                            OutlinedButton(onClick = { editingPlaceId = null; manualEditorVisible = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Add place tag")
+                            }
+                        }
                         if (!hasMediaLocationPermission) {
                             item(key = "places-permission") {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -308,7 +327,7 @@ internal fun PlacesScreen(
                             }
                         }
 
-                        if (hasMediaLocationPermission && !scanning && !unifiedScanning && !scanError && progress.clusters.isEmpty()) {
+                        if (hasMediaLocationPermission && !scanning && !unifiedScanning && !scanError && allClusters.isEmpty()) {
                             item(key = "places-empty") {
                                 Column(
                                     modifier = Modifier
@@ -345,7 +364,7 @@ internal fun PlacesScreen(
                             }
                         }
 
-                        items(progress.clusters, key = { it.id }) { place ->
+                        items(allClusters, key = { it.id }) { place ->
                             PlaceClusterCard(
                                 cluster = place,
                                 modifier = Modifier.animateItem(fadeInSpec = tween(160), placementSpec = spring(dampingRatio = 0.9f, stiffness = 400f)),
@@ -359,10 +378,14 @@ internal fun PlacesScreen(
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
+    if (manualEditorVisible) ManualPlaceEditor(visibleManualPlaces.firstOrNull { it.id == editingPlaceId }, mediaItems,
+        manualRepository, onDismiss = { manualEditorVisible = false }, albums = albums)
     if (coverageVisible) AlertDialog(onDismissRequest = { coverageVisible = false },
         title = { Text("Photo locations") },
         text = { Text(buildString {
             append("${progress.geotaggedCount} of ${progress.total} photos have saved GPS tags.")
+            val manuallyTagged = visibleManualPlaces.sumOf { it.media.size }
+            if (manuallyTagged > 0) append("\n\n$manuallyTagged photos also have place tags added by you. These tags do not change the original GPS metadata.")
             if (progress.pendingCount > 0) append("\n\n${progress.pendingCount} photos are still being checked.")
             if (progress.unavailableCount > 0) append("\n\nThe original metadata of ${progress.unavailableCount} photos could not be read.")
             val withoutGps = (progress.total - progress.geotaggedCount - progress.pendingCount - progress.unavailableCount).coerceAtLeast(0)
@@ -556,7 +579,7 @@ private fun PlaceClusterCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = cluster.media.firstOrNull()?.dateLabel.orEmpty(),
+                        text = if (cluster.isManual) "Added by you" else cluster.media.firstOrNull()?.dateLabel.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

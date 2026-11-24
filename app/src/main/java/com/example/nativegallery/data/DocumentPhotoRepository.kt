@@ -157,7 +157,7 @@ class DocumentPhotoRepository(context: Context) {
                             for (item in inputs) {
                                 PhotoAnalysisWork.awaitIdle()
                                 var failed = false
-                                val classification = try {
+                                val recognized = try {
                                     if (isDocumentPhotoAnalysisCandidate(item)) {
                                         recognizePhoto(item, recognizers[slot])
                                     } else {
@@ -169,7 +169,7 @@ class DocumentPhotoRepository(context: Context) {
                                     failed = true
                                     null
                                 }
-                                results.send(ScannedDocumentPhoto(item, classification, failed))
+                                results.send(ScannedDocumentPhoto(item, recognized?.first, failed, recognized?.second.orEmpty()))
                             }
                         }
                     }
@@ -188,8 +188,8 @@ class DocumentPhotoRepository(context: Context) {
                                 mediaId = item.id,
                                 fingerprint = fingerprint(item),
                                 category = classification?.category,
-                                recognizedText = classification?.recognizedText.orEmpty(),
-                                lineCount = classification?.lineCount ?: 0,
+                                recognizedText = scanned.recognizedText,
+                                lineCount = classification?.lineCount ?: scanned.recognizedText.takeIf { it.isNotEmpty() }?.lineSequence()?.count() ?: 0,
                                 sourceModifiedMillis = item.dateModifiedMillis
                             )
                         }
@@ -328,6 +328,19 @@ class DocumentPhotoRepository(context: Context) {
             )
         }
 
+    /** Read existing OCR, including unclassified text, without opening images or starting ML Kit. */
+    internal fun cachedSearchText(mediaItems: List<MediaItem>): Map<String, String> = synchronized(dbLock) {
+        migrateLegacyStorage()
+        val records = database.loadAll()
+        mediaItems.asSequence().filterNot { it.isVideo || isScreenshotMedia(it) }.mapNotNull { item ->
+            val record = records[item.id] ?: return@mapNotNull null
+            if (record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis) return@mapNotNull null
+            val expected = fingerprint(item)
+            if (record.fingerprint != expected && !hasSameDocumentPhotoSource(record.fingerprint, expected)) return@mapNotNull null
+            record.recognizedText.takeIf { it.isNotBlank() }?.let { item.id to it }
+        }.toMap()
+    }
+
     internal fun recordSinglePassBatch(results: List<Pair<MediaItem, LocalTextResult?>>) {
         if (results.isEmpty()) return
         val records = results.map { (item, text) ->
@@ -344,8 +357,8 @@ class DocumentPhotoRepository(context: Context) {
                 mediaId = item.id,
                 fingerprint = fingerprint(item),
                 category = classification?.category,
-                recognizedText = classification?.recognizedText.orEmpty(),
-                lineCount = classification?.lineCount ?: 0,
+                recognizedText = text?.text?.take(12_000).orEmpty(),
+                lineCount = text?.lines?.size ?: 0,
                 sourceModifiedMillis = item.dateModifiedMillis
             )
         }
@@ -357,18 +370,18 @@ class DocumentPhotoRepository(context: Context) {
     private suspend fun recognizePhoto(
         item: MediaItem,
         recognizer: TextRecognizer
-    ): DocumentPhotoClassification? {
+    ): Pair<DocumentPhotoClassification?, String> {
         val bitmap = loadAnalysisBitmap(item) ?: error("Photo unavailable")
         return try {
             if (!hasDocumentFilenameHint(item) && !DocumentTextPrefilter.mightContainDocumentText(bitmap)) {
-                return null
+                return null to ""
             }
             val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
             classifyDocumentPhoto(
                 text = result.text,
                 lineCount = result.textBlocks.sumOf { it.lines.size },
                 blockCount = result.textBlocks.size
-            )
+            ) to result.text.take(12_000)
         } finally {
             bitmap.recycle()
         }
@@ -519,8 +532,8 @@ private fun StoredDocumentPhotoRecord.upgradeClassifierPolicy(
     return copy(
         fingerprint = expectedFingerprint,
         category = reclassified?.category,
-        recognizedText = reclassified?.recognizedText.orEmpty(),
-        lineCount = reclassified?.lineCount ?: 0
+        recognizedText = recognizedText,
+        lineCount = reclassified?.lineCount ?: lineCount
     )
 }
 
@@ -788,7 +801,8 @@ private fun decodeSampledBitmap(
 private data class ScannedDocumentPhoto(
     val mediaItem: MediaItem,
     val classification: DocumentPhotoClassification?,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val recognizedText: String = classification?.recognizedText.orEmpty()
 )
 
 private val documentResultExecutor = Executor { it.run() }

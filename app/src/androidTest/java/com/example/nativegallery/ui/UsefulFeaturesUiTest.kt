@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -511,6 +514,217 @@ class UsefulFeaturesUiTest {
         rule.onAllNodesWithContentDescription(photo.title).onFirst().assertIsDisplayed()
     }
 
+    @Test fun manualPlacesCanBeSavedEditedAndRemovedWithoutGps() {
+        val context = placesContext(app, "manual-ui-$key")
+        val repository = com.example.nativegallery.data.ManualPlacesRepository(context)
+        rule.setContent { GalleryTheme {
+            val activity = LocalContext.current
+            val isolated = remember(activity) { placesContext(activity, "manual-ui-$key") }
+            CompositionLocalProvider(LocalContext provides isolated) { PlacesScreen(media, {}, { _, _, _, _ -> }) }
+        } }
+        rule.onNodeWithText("Add place tag").performClick()
+        rule.onNodeWithText("Place name").performTextInput("Family home")
+        media.take(2).forEach { photo -> rule.onNodeWithTag("place-select-${photo.id}").performClick() }
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("manual-place-editor").fetchSemanticsNodes().isEmpty() }
+        val saved = runBlocking { repository.load(media).single() }
+        assertEquals(2, saved.media.size)
+        runBlocking { repository.save(saved.id, saved.name, listOf(media[0]), availableMedia = listOf(media[0])) }
+        assertEquals("Editing visible photos must preserve hidden photo tags",2,runBlocking { repository.load(media).single().media.size })
+        rule.onNodeWithTag("place-card-manual:${saved.id}").performScrollTo().performClick()
+        rule.onNodeWithText("Added by you", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Open in Maps").assertDoesNotExist()
+        rule.onNodeWithText("Edit place").performClick()
+        rule.onNodeWithText("Place name").performTextReplacement("Lake house")
+        rule.onNodeWithTag("place-select-${media[1].id}").performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("manual-place-editor").fetchSemanticsNodes().isEmpty() }
+        val changed = runBlocking { com.example.nativegallery.data.ManualPlacesRepository(context).load(media).single() }
+        assertEquals(saved.id, changed.id); assertEquals("Lake house", changed.name); assertEquals(1, changed.media.size)
+        assertTrue(runBlocking { repository.load(media.drop(1)) }.isEmpty())
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Lake house").fetchSemanticsNodes().isNotEmpty() }
+        save("places-screen", "feature-ui-manual-place.png")
+        rule.onNodeWithText("Edit place").performClick()
+        rule.onNodeWithText("Remove place").performClick()
+        rule.onAllNodesWithText("Remove place").onLast().performClick()
+        rule.waitUntil(10_000) { runBlocking { repository.load(media) }.isEmpty() }
+        media.take(2).forEach { photo ->
+            val file = File(directory, photo.title)
+            assertTrue(file.isFile)
+            assertNull(ExifInterface(file).latLong)
+        }
+    }
+
+    @Test fun placePhotoPickerFiltersAlbumsAndKeepsSelectionsAcrossAlbums() {
+        val repository = com.example.nativegallery.data.ManualPlacesRepository(placesContext(app, "album-picker-$key"))
+        val photos = media.take(3).mapIndexed { index, photo -> photo.copy(albumId = if (index < 2) "camera" else "holiday") }
+        val video = media[3].copy(albumId = "videos", isVideo = true, type = MediaType.Video)
+        val albums = listOf(Album("camera", "Camera", 2, emptyList()), Album("holiday", "Summer trip", 1, emptyList()),
+            Album("videos", "Video only", 1, emptyList()))
+        var visible by mutableStateOf(true)
+        rule.setContent { GalleryTheme { if (visible) ManualPlaceEditor(null, photos + video, repository,
+            onDismiss = { visible = false }, albums = albums) } }
+        rule.onNodeWithText("Place name").performTextInput("Weekend away")
+        rule.onNodeWithTag("place-album-chooser").performClick()
+        rule.onNodeWithTag("place-album-videos").assertDoesNotExist()
+        save("place-album-list", "feature-ui-place-albums.png")
+        rule.onNodeWithText("Find an album").performTextInput("Summer")
+        rule.onNodeWithTag("place-album-camera").assertDoesNotExist()
+        rule.onNodeWithTag("place-album-holiday").performClick()
+        rule.onNodeWithContentDescription(photos[0].title).assertDoesNotExist()
+        rule.onNodeWithContentDescription(photos[2].title).performClick()
+        rule.onNodeWithTag(ViewerMediaStageTestTag).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close media").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ViewerMediaStageTestTag).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("0 selected").assertIsDisplayed()
+        rule.onNodeWithTag("place-select-${photos[2].id}").performClick()
+        rule.onNodeWithText("1 selected").assertIsDisplayed()
+        save("manual-place-editor", "feature-ui-place-selection.png")
+        rule.onNodeWithTag("place-album-chooser").performClick()
+        rule.onNodeWithTag("place-album-camera").performClick()
+        rule.onNodeWithContentDescription(photos[2].title).assertDoesNotExist()
+        rule.onNodeWithText("1 selected").assertIsDisplayed()
+        rule.onNodeWithText("Find photos by name or date").performTextInput(photos[0].title)
+        rule.onNodeWithContentDescription(photos[1].title).assertDoesNotExist()
+        rule.onNodeWithTag("place-select-${photos[0].id}").performClick()
+        rule.onNodeWithText("2 selected").assertIsDisplayed()
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(10_000) { !visible }
+        assertEquals(setOf(photos[0].id, photos[2].id), runBlocking { repository.load(photos).single().media.map { it.id }.toSet() })
+    }
+
+    @Test fun placeGridPinchesWithoutOpeningOrSelectingPhotos() {
+        var selected by mutableStateOf(emptySet<String>())
+        var opens = 0
+        var openedColumns = 0
+        rule.setContent { GalleryTheme {
+            PlacePhotoGrid(media, Modifier.fillMaxSize(), selected = selected,
+                onToggle = { selected = if (it.id in selected) selected - it.id else selected + it.id },
+                onOpen = { _, _, columns -> opens++; openedColumns = columns })
+        } }
+        val grid = rule.onNodeWithTag("resizable-place-grid")
+        fun columns() = grid.fetchSemanticsNode().config[SemanticsProperties.StateDescription].substringBefore(' ').toInt()
+        val before = columns()
+        grid.performTouchInput {
+            down(0, Offset(width * .4f, width * .1f)); down(1, Offset(width * .6f, width * .1f))
+            moveTo(0, Offset(width * .2f, width * .1f)); moveTo(1, Offset(width * .8f, width * .1f))
+            up(0); up(1)
+        }
+        val enlarged = columns()
+        assertTrue(enlarged < before)
+        grid.performTouchInput {
+            down(0, Offset(width * .2f, width * .1f)); down(1, Offset(width * .8f, width * .1f))
+            moveTo(0, Offset(width * .42f, width * .1f)); moveTo(1, Offset(width * .58f, width * .1f))
+            up(0); up(1)
+        }
+        assertTrue(columns() > enlarged)
+        rule.runOnIdle { assertEquals(0, opens); assertTrue(selected.isEmpty()) }
+        rule.onNodeWithContentDescription(media[0].title).performClick()
+        val expectedColumns = columns()
+        rule.runOnIdle { assertEquals(1, opens); assertEquals(expectedColumns, openedColumns); assertTrue(selected.isEmpty()) }
+        rule.onNodeWithTag("place-select-${media[0].id}").performClick()
+        rule.runOnIdle { assertEquals(1, opens); assertEquals(setOf(media[0].id), selected) }
+    }
+
+    @Test fun navigationIconColorsPreviewTheHoveredTabBeforeRelease() {
+        var selected by mutableStateOf(GalleryTab.Photos)
+        var changes = 0
+        var primary = androidx.compose.ui.graphics.Color.Unspecified
+        rule.setContent { GalleryTheme {
+            primary = MaterialTheme.colorScheme.primary
+            GalleryBottomBar(selected, true, onTabSelected = { changes++; selected = it })
+        } }
+        rule.mainClock.autoAdvance = false
+        fun primaryPixels(label: String): Int {
+            val pixels = rule.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+            return (0 until pixels.height).sumOf { y -> (0 until pixels.width).count { x ->
+                val p = pixels[x, y]
+                kotlin.math.abs(p.red - primary.red) < .025f && kotlin.math.abs(p.green - primary.green) < .025f &&
+                    kotlin.math.abs(p.blue - primary.blue) < .025f
+            } }
+        }
+        val inactive = primaryPixels("Albums")
+        val bar = rule.onNodeWithTag("gallery-bottom-bar")
+        bar.performTouchInput { down(Offset(width / 6f, height / 2f)); moveTo(Offset(width / 2f, height / 2f)); advanceEventTime(250) }
+        rule.mainClock.advanceTimeBy(300)
+        assertTrue("Albums icon should be painted while the finger is still down", primaryPixels("Albums") > inactive + 4)
+        rule.runOnIdle { assertEquals(0, changes); assertEquals(GalleryTab.Photos, selected) }
+        bar.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(300)
+        rule.runOnIdle { assertEquals(1, changes); assertEquals(GalleryTab.Albums, selected) }
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun unifiedSearchReadsCachedTextNamesAndPlacesWithoutIncludingHiddenMedia() = runBlocking {
+        val context = placesContext(app, "unified-search-$key")
+        val docs = com.example.nativegallery.data.DocumentPhotoRepository(context)
+        try { docs.recordSinglePassBatch(listOf(media[0] to com.example.nativegallery.data.LocalTextResult("alpha-ticket reference", emptyList()),
+            media[2] to com.example.nativegallery.data.LocalTextResult("confidential-only", emptyList()))) }
+        finally { docs.close() }
+        val captures = com.example.nativegallery.data.ScreenshotRepository(context)
+        try { captures.recordSinglePassBatch(listOf(media[3] to com.example.nativegallery.data.LocalTextResult("concert-ticket qrpass", emptyList()))) }
+        finally { captures.close() }
+        val places = com.example.nativegallery.data.PlacesRepository(context)
+        places.saveLocationBatch(listOf(media[1] to com.example.nativegallery.data.PhotoLocation(24.86, 67.01, "Karachi")), true)
+        val manual = com.example.nativegallery.data.ManualPlacesRepository(context)
+        manual.save(null, "LakeTown", listOf(media[0]))
+        manual.save(null, "VaultCity", listOf(media[2]))
+        val visible = listOf(media[0], media[1], media[3])
+        val person = com.example.nativegallery.data.PersonGroup("person:fixture", requireNotNull(media[0].contentUri), listOf(media[0]))
+        com.example.nativegallery.data.PhotoAnalysisWork.setUiVisible(true)
+        com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(true)
+        try {
+            val terms = kotlinx.coroutines.withTimeout(10_000) {
+                com.example.nativegallery.data.UnifiedGallerySearchRepository(context).loadTerms(visible,
+                    listOf(Album(person.id, "Aisha", 1, listOf(media[0].id))), listOf(person))
+            }
+            assertFalse(terms.partial)
+            val index = GallerySearchIndex.build(visible, emptyList(), terms.textByMediaId)
+            assertEquals(listOf(media[0].id), index.search("Aisha LakeTown alpha-ticket").mediaItems.map { it.id })
+            assertEquals(listOf(media[1].id), index.search("Karachi").mediaItems.map { it.id })
+            assertEquals(listOf(media[3].id), index.search("qrpass").mediaItems.map { it.id })
+            assertTrue(index.search("confidential-only").mediaItems.isEmpty())
+            assertTrue(index.search("VaultCity").mediaItems.isEmpty())
+        } finally {
+            com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(false)
+            com.example.nativegallery.data.PhotoAnalysisWork.setUiVisible(false)
+        }
+    }
+
+    @Test fun burstSuggestionIsCachedAndDoesNotChangeTheSelectedPhotoUntilRequested() {
+        val file = File(directory, "clear-burst.jpg")
+        fun writeClear(clear: Boolean) {
+            val bitmap = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(240 * 320) { at -> if (!clear) Color.BLACK else if ((at % 240 / 5 + at / 240 / 5) % 2 == 0) Color.rgb(80,80,80) else Color.rgb(176,176,176) }
+            bitmap.setPixels(pixels,0,240,0,0,240,320)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG,95,it) }; bitmap.recycle()
+        }
+        writeClear(true)
+        val clear = media[1].copy(id = "clear-burst-$key", title = "Clear burst fixture", width = 240, height = 320,
+            contentUri = FileProvider.getUriForFile(app, "${app.packageName}.private_shares", file))
+        val photos = listOf(media[0], clear)
+        val context = placesContext(app, "burst-quality-$key")
+        var decodes = 0
+        val repository = com.example.nativegallery.data.BurstQualityRepository(context)
+        val first = runBlocking { repository.suggest(photos, awaitPermit = { decodes++ }) }
+        assertEquals(clear.id, first?.mediaId); assertEquals(2, decodes)
+        decodes = 0
+        runBlocking { com.example.nativegallery.data.BurstQualityRepository(context).suggest(photos, awaitPermit = { decodes++ }) }
+        assertEquals(0, decodes)
+        rule.setContent { GalleryTheme { CompositionLocalProvider(LocalContext provides context) {
+            BurstReviewOverlay(photos, photos[0], 1600, {}, {})
+        } } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Suggested frame 2", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithContentDescription(photos[0].title).onFirst().assertIsDisplayed()
+        rule.onNodeWithText("View").performClick()
+        rule.onAllNodesWithContentDescription(clear.title).onFirst().assertIsDisplayed()
+        save("burst-review", "feature-ui-burst-suggestion.png")
+        writeClear(false)
+        decodes = 0
+        val updated = runBlocking { repository.suggest(listOf(media[0], clear.copy(dateModifiedMillis = 1000)), awaitPermit = { decodes++ }) }
+        assertEquals(1, decodes); assertEquals(media[0].id, updated?.mediaId)
+    }
+
     @Test fun burstReviewAnimatesCloseAndBackWithoutDismissingTheViewer() {
         runBlocking { prefetchMediaThumbnails(app, media.take(2), listOf(1600), maxItems = 2) }
         var visible by mutableStateOf(true)
@@ -601,6 +815,42 @@ class UsefulFeaturesUiTest {
         rule.mainClock.autoAdvance = true
     }
 
+    @Test fun savedFaceGroupsDropAmbiguousAndOutdatedMembersWithoutRescanningPhotos() = runBlocking {
+        val preferences = "clean-people-$key"
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getNoBackupFilesDir() = directory
+            override fun getSharedPreferences(name: String?, mode: Int) = app.getSharedPreferences(preferences, mode)
+        }
+        val repository = com.example.nativegallery.data.PeopleRepository(context).apply { enabled = true }
+        val photos = media.mapIndexed { index, item -> item.copy(sortTimestampMillis = 1000L - index) }
+        val faceDir = File(directory, "people-v1").apply { mkdirs() }
+        val angles = listOf(0.0, 80.0, 40.0, 0.0)
+        photos.forEachIndexed { index, _ ->
+            val bitmap = Bitmap.createBitmap(112,112,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            File(faceDir, "clean-$index.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG,95,it) }; bitmap.recycle()
+        }
+        repository.saveRecordsOnly(photos.mapIndexed { index, photo ->
+            val angle = Math.toRadians(angles[index])
+            photo.id to com.example.nativegallery.data.IndexedPhoto(repository.photoFingerprint(photo),
+                listOf(com.example.nativegallery.data.IndexedFace("clean-$index", floatArrayOf(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()))))
+        }.toMap())
+        val current = photos.mapIndexed { index, photo -> if (index == 3) photo.copy(dateModifiedMillis = 9000L) else photo }
+        val entries = org.json.JSONArray()
+        current.forEach { entries.put(org.json.JSONObject().put("id", it.id).put("revision", repository.photoFingerprint(it))) }
+        File(faceDir,"groups.json").writeText(org.json.JSONArray().put(org.json.JSONObject().put("id","person:clean-0")
+            .put("cover","clean-0.jpg").put("photos",entries)).toString())
+        app.getSharedPreferences(preferences,0).edit().putInt("group_policy_version",0).commit()
+        try {
+            val cleaned = repository.cachedGroups(current)
+            assertEquals(2, cleaned.size)
+            assertEquals(setOf(photos[0].id,photos[1].id), cleaned.flatMap { it.photos }.map { it.id }.toSet())
+            assertTrue(current.all { File(directory,it.title).isFile })
+            assertEquals(com.example.nativegallery.data.FaceClusterIndex.POLICY_VERSION,
+                app.getSharedPreferences(preferences,0).getInt("group_policy_version",0))
+        } finally { app.deleteSharedPreferences(preferences) }
+    }
+
     @Test fun cachedFacesRescanCompletesAndChoosesAClearCoverWhileAutomaticWorkIsPaused() {
         val name = "$preferenceName-people"
         val context = object : ContextWrapper(app) {
@@ -635,6 +885,22 @@ class UsefulFeaturesUiTest {
             assertEquals(2, current!!.scanned)
             assertTrue(current!!.groups.single().thumbnail.path!!.endsWith("cover-1.jpg"))
             rule.onNodeWithContentDescription("Person 1").assertIsDisplayed()
+            rule.onNodeWithText("Person 1").performTouchInput { longClick() }
+            rule.onNodeWithText("Name").performTextInput("Aisha")
+            rule.onNodeWithText("Save").performClick()
+            rule.waitUntil(5_000) { current?.names?.values?.contains("Aisha") == true }
+            rule.onNodeWithContentDescription("Aisha").assertIsDisplayed()
+            assertTrue(repository.personNames().values.contains("Aisha"))
+            val originalId = current!!.groups.single().id
+            val newer = media[2].copy(sortTimestampMillis = 2000L)
+            File(faceDir,"cover-1.jpg").copyTo(File(faceDir,"newer-face.jpg"))
+            runBlocking {
+                repository.saveRecordsOnly(mapOf(newer.id to com.example.nativegallery.data.IndexedPhoto(repository.photoFingerprint(newer),
+                    listOf(com.example.nativegallery.data.IndexedFace("newer-face",floatArrayOf(1f,0f,0f))))))
+                val refreshed = repository.refreshCoverPhotos(photos + newer)
+                assertEquals(originalId,refreshed.single().id)
+                assertEquals("Aisha",repository.personNames()[refreshed.single().id])
+            }
         } finally { app.deleteSharedPreferences(name) }
     }
 
@@ -661,7 +927,7 @@ class UsefulFeaturesUiTest {
                     }
                 }
                 CompositionLocalProvider(LocalContext provides context) {
-                    PlacesScreen(listOf(photo), {}, { _, _, _ -> })
+                    PlacesScreen(listOf(photo), {}, { _, _, _, _ -> })
                 }
             } }
             val map = rule.onNodeWithTag("places-map")
@@ -698,7 +964,7 @@ class UsefulFeaturesUiTest {
                 val base = LocalContext.current
                 val isolated = remember(base) { placesContext(base, preferences) }
                 CompositionLocalProvider(LocalContext provides isolated) {
-                    PlacesScreen(photos, {}, { _, _, _ -> viewerOpen = true }, viewerOpen)
+                    PlacesScreen(photos, {}, { _, _, _, _ -> viewerOpen = true }, viewerOpen)
                 }
             } }
             rule.waitUntil(15_000) { rule.onAllNodesWithText("6 places · 156 geotagged photos").fetchSemanticsNodes().isNotEmpty() }

@@ -15,29 +15,43 @@ class FaceClusterIndexTest {
         val index = FaceClusterIndex()
         index.add("one", "first", pose(0.0))
         index.add("two", "second", pose(45.0))
-        index.add("three", "third", pose(80.0))
+        index.add("three", "third", pose(65.0))
         assertEquals(1, index.clusters.size)
         assertEquals(setOf("one", "two", "three"), index.clusters.single().photoIds)
         assertEquals("first", index.clusters.single().key)
     }
 
-    @Test fun bridgingPoseCombinesPreviouslySplitGroups() {
+    @Test fun ambiguousBridgeCannotCombinePreviouslySeparatePeople() {
         val index = FaceClusterIndex()
         index.add("one", "first", pose(0.0))
         index.add("two", "second", pose(80.0))
         assertEquals(2, index.clusters.size)
         index.add("three", "third", pose(40.0))
-        assertEquals(1, index.clusters.size)
-        assertEquals(3, index.clusters.single().photoIds.size)
+        assertEquals(2, index.clusters.size)
+        assertEquals(setOf("one", "two"), index.clusters.flatMap { it.photoIds }.toSet())
     }
 
     @Test fun peopleAppearingTogetherRemainSeparateWhenAnotherFaceMatchesBoth() {
         val index = FaceClusterIndex()
         index.add("together", "first", pose(0.0))
-        index.add("together", "second", pose(80.0))
-        index.add("other", "third", pose(40.0))
+        index.add("together", "second", pose(30.0))
+        index.add("other", "third", pose(0.0))
         assertEquals(2, index.clusters.size)
         assertEquals(listOf(1, 2), index.clusters.map { it.photoIds.size }.sorted())
+    }
+
+    @Test fun weakLookalikeCannotJoinAnOtherwiseCleanGroup() {
+        val index = FaceClusterIndex()
+        index.add("one", "first", pose(0.0))
+        index.add("weak", "weak", pose(58.0))
+        assertEquals(2, index.clusters.size)
+    }
+
+    @Test fun gradualSampleDriftCannotPullAnUnrelatedAppearanceIntoTheGroup() {
+        val index = FaceClusterIndex()
+        listOf(0.0, 20.0, 40.0, 60.0, 80.0).forEachIndexed { i, angle -> index.add("photo-$i", "face-$i", pose(angle)) }
+        assertEquals(2, index.clusters.size)
+        assertEquals(false, index.clusters.any { "photo-0" in it.photoIds && "photo-4" in it.photoIds })
     }
 
     @Test fun unrelatedAndInvalidFacesDoNotJoinAGroup() {

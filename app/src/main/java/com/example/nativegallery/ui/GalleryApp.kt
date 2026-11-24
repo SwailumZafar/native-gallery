@@ -4,6 +4,7 @@
 package com.example.nativegallery.ui
 
 import android.app.Activity
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.graphics.Bitmap
 import com.example.nativegallery.ui.components.DisplayedBitmapCache
 import com.example.nativegallery.data.VideoPresentationGeometry
@@ -979,7 +980,7 @@ fun GalleryApp(
     val peopleGroups = remember(peopleState.groups, allowedPeopleIds) {
         peopleState.groups.filter { group -> group.photos.all { it.id in allowedPeopleIds } }
     }
-    val peopleAlbums = remember(peopleGroups) { peopleGroups.mapIndexed { index, group -> group.album(index) } }
+    val peopleAlbums = remember(peopleGroups, peopleState.names) { peopleGroups.mapIndexed { index, group -> group.album(index, peopleState.names[group.id]) } }
     val peopleMedia = remember(peopleGroups) { peopleGroups.associate { it.id to it.photos } }
     var smartAlbumMedia by remember { mutableStateOf<Map<String, List<MediaItem>>>(emptyMap()) }
     LaunchedEffect(visibleMedia, smartAlbumRules, favoriteMediaIds) {
@@ -1046,7 +1047,17 @@ fun GalleryApp(
     }
     val visibleAlbumIds = remember(visibleAlbums) { visibleAlbums.map { it.id } }
     val albumNameById = remember(visibleAlbums) { visibleAlbums.associate { it.id to it.name } }
-    var gallerySearchIndex by remember(visibleMedia, visibleAlbums) { mutableStateOf<GallerySearchIndex?>(null) }
+    val manualSearchRevision by com.example.nativegallery.data.ManualPlacesRepository.revision.collectAsStateWithLifecycle()
+    val searchScanRunning by remember {
+        UnifiedMediaIndexCoordinator.progress.map { it.scanning }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = UnifiedMediaIndexCoordinator.isActivelyScanning())
+    val searchableMedia = remember(visibleMedia, rawVisibleMedia) {
+        val allowed = rawVisibleMedia.associateBy { it.id }
+        visibleMedia.mapNotNull { allowed[it.id] }
+    }
+    var gallerySearchIndex by remember(searchableMedia, visibleAlbums, peopleAlbums, manualSearchRevision, searchScanRunning) {
+        mutableStateOf<GallerySearchIndex?>(null)
+    }
     var gallerySearchResult by remember {
         mutableStateOf<Pair<GallerySearchIndex, GallerySearchResult>?>(null)
     }
@@ -1054,24 +1065,29 @@ fun GalleryApp(
         normalizeGallerySearchQuery(gallerySearchQuery)
     }
 
-    LaunchedEffect(visibleMedia, visibleAlbums, normalizedSearchQuery.isNotBlank()) {
-        if (normalizedSearchQuery.isBlank() || gallerySearchIndex != null) return@LaunchedEffect
+    LaunchedEffect(searchableMedia, visibleAlbums, peopleAlbums, manualSearchRevision, searchScanRunning, normalizedSearchQuery.isNotBlank()) {
+        if (normalizedSearchQuery.isBlank()) { gallerySearchIndex = null; return@LaunchedEffect }
+        if (gallerySearchIndex != null) return@LaunchedEffect
         delay(120L)
+        val extraText = com.example.nativegallery.data.UnifiedGallerySearchRepository(context).loadTerms(searchableMedia, peopleAlbums, peopleGroups)
         val nextIndex = withContext(Dispatchers.Default) {
             GallerySearchIndex.build(
-                mediaItems = visibleMedia,
-                albums = visibleAlbums
+                mediaItems = searchableMedia,
+                albums = visibleAlbums,
+                extraTextByMediaId = extraText.textByMediaId
             )
         }
         gallerySearchIndex = nextIndex
+        if (extraText.partial) android.widget.Toast.makeText(context,
+            "Some saved search results could not be loaded. Other results are still shown.", android.widget.Toast.LENGTH_LONG).show()
     }
 
     LaunchedEffect(gallerySearchIndex, normalizedSearchQuery) {
-        val index = gallerySearchIndex ?: return@LaunchedEffect
         if (normalizedSearchQuery.isBlank()) {
             gallerySearchResult = null
             return@LaunchedEffect
         }
+        val index = gallerySearchIndex ?: run { gallerySearchResult = null; return@LaunchedEffect }
         val result = withContext(Dispatchers.Default) {
             index.search(normalizedSearchQuery)
         }
@@ -1079,7 +1095,7 @@ fun GalleryApp(
     }
 
     val currentSearchResult = gallerySearchResult
-        ?.takeIf { (index, _) -> index === gallerySearchIndex }
+        ?.takeIf { (index, result) -> index === gallerySearchIndex && result.normalizedQuery == normalizedSearchQuery }
         ?.second
     val searchedVisibleMedia = when {
         normalizedSearchQuery.isBlank() -> visibleMedia
@@ -1090,6 +1106,15 @@ fun GalleryApp(
         normalizedSearchQuery.isBlank() -> visibleAlbums
         currentSearchResult != null -> currentSearchResult.albums
         else -> emptyList()
+    }
+    val searchLoading = normalizedSearchQuery.isNotBlank() && currentSearchResult == null
+    val searchedPeopleGroups = remember(peopleGroups, peopleAlbums, normalizedSearchQuery, currentSearchResult) {
+        if (normalizedSearchQuery.isBlank()) peopleGroups else {
+            val matchedIds = currentSearchResult?.mediaItems?.mapTo(hashSetOf()) { it.id }.orEmpty()
+            val names = peopleAlbums.associate { it.id to normalizeGallerySearchQuery(it.name) }
+            val words = normalizedSearchQuery.split(Regex("\\s+"))
+            peopleGroups.filter { group -> group.photos.any { it.id in matchedIds } || words.all { names[group.id].orEmpty().contains(it) } }
+        }
     }
     val selectedAlbum = remember(visibleAlbums, peopleAlbums, selectedAlbumId) {
         (visibleAlbums + peopleAlbums).firstOrNull { it.id == selectedAlbumId }
@@ -2923,6 +2948,7 @@ fun GalleryApp(
                                                 mediaAccessNotice = mediaAccessNotice,
                                                 isLoading = isLoadingMedia,
                                                 searchQuery = gallerySearchQuery,
+                                                searchLoading = searchLoading,
                                                 onSearchQueryChange = { gallerySearchQuery = it },
                                                 gridColumns = adaptivePhotoColumns,
                                                 onGridColumnsChange = { requestedColumns ->
@@ -3022,9 +3048,9 @@ fun GalleryApp(
                                                 onCreateAlbum = ::startAlbumCreator,
                                                 onCreateSmartAlbum = { createSmartAlbumVisible = true },
                                                 smartAlbums = allSmartAlbums,
-                                                peopleContent = if (peopleState.enabled) {
+                                                peopleContent = if (peopleState.enabled && (normalizedSearchQuery.isBlank() || searchedPeopleGroups.isNotEmpty())) {
                                                     {
-                                                        PeopleSection(peopleState, peopleGroups, ::startAlbumOpen,
+                                                        PeopleSection(peopleState, searchedPeopleGroups, ::startAlbumOpen,
                                                             activeTransitionAlbumId = activeTransitionAlbumIdState,
                                                             onBoundsChanged = { album, bounds ->
                                                                 if (bounds.isUsableTransitionBounds()) albumTileBounds[album.id] = bounds
@@ -3370,15 +3396,16 @@ fun GalleryApp(
                                 }
                             )
                             GalleryDestination.Places -> PlacesScreen(
-                                mediaItems = visibleMedia,
+                                mediaItems = searchableMedia,
+                                albums = visibleAlbums,
                                 viewerOpen = viewerVisible || pendingMediaOpenKey != null || mediaOpenTransition != null || mediaCloseTransition != null,
                                 onBack = { returnFromOverlay(GalleryTab.Menu) },
-                                onOpenMedia = { mediaItem, mediaItems, bounds ->
+                                onOpenMedia = { mediaItem, mediaItems, bounds, columns ->
                                     startViewerOpen(
                                         mediaItem = mediaItem,
                                         mediaItems = mediaItems,
                                         bounds = bounds,
-                                        sourceGridColumns = 4
+                                        sourceGridColumns = columns
                                     )
                                 }
                             )
@@ -6066,6 +6093,7 @@ internal fun GalleryBottomBar(
     var isPressed by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var dragPage by remember { mutableStateOf<Float?>(null) }
+    var previewTab by remember { mutableStateOf<GalleryTab?>(null) }
     val effectiveTarget = dragPage ?: targetPage
 
     val contentWidthPx = with(density) { contentWidth.toPx() }
@@ -6169,6 +6197,7 @@ internal fun GalleryBottomBar(
                     .padding(horizontal = 6.dp, vertical = 4.dp)
                     .width(contentWidth)
                     .height(tabHeight)
+                    .testTag("gallery-bottom-bar")
                     .pointerInput(Unit) {
                         fun tabForX(x: Float): GalleryTab =
                             galleryBottomBarTabForX(x, threshold01Px, threshold12Px)
@@ -6186,6 +6215,7 @@ internal fun GalleryBottomBar(
                             var hasDragged = false
                             var lastX = startX
                             var lastHoverTab = tabForX(startX)
+                            previewTab = lastHoverTab
                             isPressed = true
                             var longPressFired = false
                             val hold = if (lastHoverTab == GalleryTab.Albums) launch {
@@ -6218,6 +6248,7 @@ internal fun GalleryBottomBar(
                                 if (hasDragged && !longPressFired) {
                                     dragPage = pageForX(currentX)
                                     val hoverTab = tabForX(currentX)
+                                    previewTab = hoverTab
                                     if (hoverTab != lastHoverTab) {
                                         lastHoverTab = hoverTab
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -6235,6 +6266,7 @@ internal fun GalleryBottomBar(
                             hold?.cancel()
                             isDragging = false
                             dragPage = null
+                            previewTab = null
                             isPressed = false
                             touchPullXPx = 0f
                             touchPullYPx = 0f
@@ -6294,7 +6326,7 @@ internal fun GalleryBottomBar(
                                     scaleX = mag
                                     scaleY = mag
                                 },
-                            selected = selectedTab == tab,
+                            selected = (previewTab ?: selectedTab) == tab,
                             icon = icon,
                             label = label
                         )
