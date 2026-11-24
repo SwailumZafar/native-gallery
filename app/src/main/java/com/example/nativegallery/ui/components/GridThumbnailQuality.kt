@@ -76,15 +76,18 @@ internal fun gridThumbnailDecodeDimensions(
 internal fun rememberGridThumbnailDetail(
     uri: Uri?, revision: String?, width: Int, height: Int, enabled: Boolean
 ): Bitmap? {
-    if (!enabled || !com.example.nativegallery.ui.LocalGridPrefetchEnabled.current || uri == null || width <= 0 || height <= 0) return null
+    if (!enabled || uri == null || width <= 0 || height <= 0) return null
+    val allowDetailLoad = com.example.nativegallery.ui.LocalGridPrefetchEnabled.current
     val context = LocalContext.current.applicationContext
     val targetWidth = gridThumbnailDimensionBucket(width)
     val targetHeight = gridThumbnailDimensionBucket(height)
     val key = gridThumbnailDetailKey(uri.toString(), revision, targetWidth, targetHeight)
     var bitmap by remember(key) { mutableStateOf(ThumbnailMemoryCache.get(key)) }
     val scrolling = LocalGridScrolling.current
-    LaunchedEffect(key, scrolling) {
-        if (bitmap != null) return@LaunchedEffect
+    // Retained pages pause loads while another screen is open. Keep their resolved image
+    // so the first frame on return uses the same cover as before opening the other screen.
+    LaunchedEffect(key, scrolling, allowDetailLoad) {
+        if (!allowDetailLoad || bitmap != null) return@LaunchedEffect
         snapshotFlow { scrolling.value }.collectLatest { moving ->
             if (moving || bitmap != null) return@collectLatest
             delay(180)

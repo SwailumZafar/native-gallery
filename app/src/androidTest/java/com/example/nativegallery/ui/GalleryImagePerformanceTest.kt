@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
 import android.os.SystemClock
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +101,7 @@ class GalleryImagePerformanceTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 28)
-    fun visibleThumbnailsPromoteToOriginalDetailWithoutChangingTheSource() {
+    fun retainedAlbumCoverKeepsOriginalDetailWhileLoadsArePaused() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.cacheDir, "grid-detail-${System.nanoTime()}.png")
         val fixture = Bitmap.createBitmap(2048, 1536, Bitmap.Config.ARGB_8888)
@@ -109,15 +110,28 @@ class GalleryImagePerformanceTest {
         fixture.recycle()
         val original = file.readBytes()
         val uri = Uri.fromFile(file)
+        val allowLoads = mutableStateOf(true)
         var bucket = 0
         try {
             composeRule.setContent {
                 bucket = gridThumbnailDimensionBucket(with(LocalDensity.current) { 160.dp.roundToPx() })
-                GalleryImage(null, uri, "Sharp thumbnail", Modifier.size(160.dp), thumbnailSize = 128,
-                    animatedPlaceholder = false, sharpenThumbnail = true)
+                CompositionLocalProvider(LocalGridPrefetchEnabled provides allowLoads.value) {
+                    GalleryImage(null, uri, "Sharp thumbnail", Modifier.size(160.dp), thumbnailSize = 128,
+                        animatedPlaceholder = false, sharpenThumbnail = true)
+                }
             }
             composeRule.waitUntil(5_000) {
                 DisplayedBitmapCache.get(uri)?.let { min(it.width, it.height) >= bucket } == true
+            }
+            val detail = requireNotNull(DisplayedBitmapCache.get(uri))
+            ThumbnailMemoryCache.remove(gridThumbnailDetailKey(uri.toString(), null, bucket, bucket))
+            composeRule.runOnIdle { allowLoads.value = false }
+            composeRule.runOnIdle {
+                assertSame("An open album must not replace the retained cover with its preview", detail, DisplayedBitmapCache.get(uri))
+                allowLoads.value = true
+            }
+            composeRule.runOnIdle {
+                assertSame("The returned grid should reuse its existing cover after cache eviction", detail, DisplayedBitmapCache.get(uri))
             }
             assertTrue(original.contentEquals(file.readBytes()))
         } finally {

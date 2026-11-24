@@ -903,13 +903,13 @@ fun AlbumsScreen(
         }
         if (!isLoading) {
             if (peopleContent != null) item(key = "people", contentType = "people") {
-                Spacer(Modifier.height(24.dp))
-                peopleContent()
                 Spacer(Modifier.height(18.dp))
+                peopleContent()
+                Spacer(Modifier.height(10.dp))
             }
             item(key = "recently-deleted-pill", contentType = "album-list-action") {
                 Spacer(Modifier.height(10.dp))
-                RecentlyDeletedPill(onClick = onOpenRecentlyDeleted)
+                RecentlyDeletedTile(onClick = onOpenRecentlyDeleted)
             }
         }
     }
@@ -1149,48 +1149,54 @@ private fun LockedMediaPill(
 }
 
 @Composable
-private fun RecentlyDeletedPill(
+private fun RecentlyDeletedTile(
     onClick: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(80.dp)
+            .clip(shape)
             .bouncyClickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        shadowElevation = 0.dp
+        color = colors.surfaceContainer,
+        shape = shape,
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.20f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier
+                .background(Brush.horizontalGradient(listOf(colors.secondaryContainer.copy(alpha = 0.44f), Color.Transparent)))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Filled.Delete, contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(25.dp))
-            Spacer(Modifier.width(18.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Surface(
+                modifier = Modifier.size(46.dp),
+                color = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                shape = RoundedCornerShape(15.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(23.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Recently deleted",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onSurface
                 )
                 Text(
-                    text = "Restore or permanently delete · 30 days",
+                    text = "Kept for 30 days",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    color = colors.onSurfaceVariant
                 )
             }
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
-                contentDescription = "Open recently deleted",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }

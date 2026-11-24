@@ -1,33 +1,34 @@
 package com.example.nativegallery.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,34 +37,67 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal data class FastScrollTarget(val index: Int, val offset: Int)
 
-internal fun fastScrollTarget(fraction: Float, totalItems: Int, visibleItems: Int, itemSize: Int): FastScrollTarget {
-    val maxFirst = (totalItems - visibleItems.coerceAtLeast(1)).coerceAtLeast(0)
+internal fun fastScrollTarget(
+    fraction: Float,
+    totalItems: Int,
+    scrollableItems: Float,
+    itemSize: Int
+): FastScrollTarget {
+    val lastIndex = (totalItems - 1).coerceAtLeast(0)
+    val range = scrollableItems.coerceIn(0f, lastIndex.toFloat())
     val safeFraction = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
-    if (maxFirst == 0) return FastScrollTarget(0, 0)
-    // Let LazyColumn clamp the last row to its exact viewport end, including partial rows.
-    if (safeFraction == 1f) return FastScrollTarget((totalItems - 1).coerceAtLeast(0), 0)
-    val exact = safeFraction * maxFirst
-    val index = floor(exact).toInt().coerceIn(0, maxFirst)
+    if (range == 0f) return FastScrollTarget(0, 0)
+    // Let LazyColumn clamp the last row to its exact viewport end.
+    if (safeFraction == 1f) return FastScrollTarget(lastIndex, 0)
+    val exact = safeFraction * range
+    val index = floor(exact).toInt()
     return FastScrollTarget(index, ((exact - index) * itemSize.coerceAtLeast(1)).roundToInt())
+}
+
+private data class FastScrollPosition(val before: Float, val after: Float) {
+    val range: Float get() = before + after
+    val fraction: Float get() = if (range > 0f) before / range else 0f
+}
+
+private fun LazyListLayoutInfo.fastScrollPosition(): FastScrollPosition {
+    val first = visibleItemsInfo.firstOrNull() ?: return FastScrollPosition(0f, 0f)
+    val last = visibleItemsInfo.last()
+    val leadingPadding = if (first.index == 0) beforeContentPadding else 0
+    val trailingPadding = if (last.index == totalItemsCount - 1) afterContentPadding else 0
+    // Include partial rows at both edges so the range doesn't jump by an entire row
+    // as a different number of items fits on screen.
+    val clippedBefore = (viewportStartOffset - first.offset + leadingPadding).toFloat() /
+        (first.size + leadingPadding).coerceAtLeast(1)
+    val clippedAfter = (last.offset + last.size + trailingPadding - viewportEndOffset).toFloat() /
+        (last.size + trailingPadding).coerceAtLeast(1)
+    return FastScrollPosition(
+        before = first.index + clippedBefore.coerceIn(0f, 1f),
+        after = totalItemsCount - last.index - 1 + clippedAfter.coerceIn(0f, 1f)
+    )
+}
+
+private class ScrollThumbPlacement {
+    var coordinates: LayoutCoordinates? = null
 }
 
 @Composable
@@ -72,52 +106,54 @@ fun GalleryFastScroller(
     modifier: Modifier = Modifier,
     topPadding: Dp = 104.dp
 ) {
-    val totalItems by remember(listState) {
-        derivedStateOf { listState.layoutInfo.totalItemsCount }
-    }
-    val visibleItems by remember(listState) {
-        derivedStateOf { listState.layoutInfo.visibleItemsInfo.size }
-    }
-    if (totalItems <= visibleItems.coerceAtLeast(1) + 4) return
-
-    val fraction = remember(listState) {
+    val canShow by remember(listState) {
         derivedStateOf {
-            val info = listState.layoutInfo
-            val maxFirst = (info.totalItemsCount - info.visibleItemsInfo.size.coerceAtLeast(1)).coerceAtLeast(1)
-            val firstVisible = info.visibleItemsInfo.firstOrNull()
-            val itemProgress = firstVisible
-                ?.size
-                ?.takeIf { it > 0 }
-                ?.let { size -> listState.firstVisibleItemScrollOffset.toFloat() / size }
-                ?: 0f
-            when {
-                !listState.canScrollBackward -> 0f
-                !listState.canScrollForward -> 1f
-                else -> ((listState.firstVisibleItemIndex + itemProgress) / maxFirst).coerceIn(0f, 1f)
-            }
+            listState.layoutInfo.totalItemsCount > 4 && (listState.canScrollForward || listState.canScrollBackward)
         }
+    }
+    if (!canShow) return
+
+    val scrollPosition = remember(listState) {
+        derivedStateOf { listState.layoutInfo.fastScrollPosition() }
     }
     var trackHeightPx by remember { mutableIntStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
     var visible by remember { mutableStateOf(false) }
+    val settleOffset = remember { Animatable(0f) }
+    val placement = remember { ScrollThumbPlacement() }
     var pendingTarget by remember(listState) { mutableStateOf<FastScrollTarget?>(null) }
+
+    fun listFraction(): Float = when {
+        !listState.canScrollBackward -> 0f
+        !listState.canScrollForward -> 1f
+        else -> scrollPosition.value.fraction
+    }
+
+    fun displayedFraction(): Float =
+        dragFraction ?: (listFraction() + settleOffset.value).coerceIn(0f, 1f)
+
     LaunchedEffect(listState) {
         snapshotFlow { pendingTarget }.filterNotNull().conflate().collect {
-            // Touch samples can arrive faster than display frames. Measure only the
-            // latest destination once per frame, rather than every intermediate sample.
+            // Jump directly to the most recent destination once per display frame.
             withFrameNanos { }
-            val latest = pendingTarget
-            if (latest != null && (listState.firstVisibleItemIndex != latest.index ||
-                    listState.firstVisibleItemScrollOffset != latest.offset)) {
-                listState.requestScrollToItem(latest.index, latest.offset)
+            val target = pendingTarget ?: return@collect
+            val total = listState.layoutInfo.totalItemsCount
+            if (total > 0) {
+                listState.scrollToItem(target.index.coerceIn(0, total - 1), target.offset)
             }
+            if (pendingTarget == target) pendingTarget = null
         }
     }
-    val hapticFeedback = LocalHapticFeedback.current
-    val thumbHeight = 58.dp
-    val thumbHeightPx = with(LocalDensity.current) { thumbHeight.roundToPx() }
-
+    LaunchedEffect(dragging) {
+        if (dragging) return@LaunchedEffect
+        val released = dragFraction ?: return@LaunchedEffect
+        // Wait for the grid to reach the last drag target before handing the thumb back to it.
+        snapshotFlow { pendingTarget == null }.first { it }
+        settleOffset.snapTo(released - listFraction())
+        dragFraction = null
+        settleOffset.animateTo(0f, tween(140))
+    }
     LaunchedEffect(listState.isScrollInProgress, dragging) {
         if (listState.isScrollInProgress || dragging) {
             visible = true
@@ -127,40 +163,46 @@ fun GalleryFastScroller(
         }
     }
 
+    val hapticFeedback = LocalHapticFeedback.current
+    val thumbHeight = 50.dp
+    val thumbHeightPx = with(LocalDensity.current) { thumbHeight.roundToPx() }
     val dragModifier = if (visible) {
-        Modifier.pointerInput(listState, totalItems, trackHeightPx) {
+        Modifier.pointerInput(listState, trackHeightPx, thumbHeightPx, hapticFeedback) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                val coordinates = placement.coordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
                 val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1)
-                val currentThumbTop = travelPx * fraction.value
-                if (down.position.y !in currentThumbTop..(currentThumbTop + thumbHeightPx)) {
-                    return@awaitEachGesture
-                }
+                val startY = coordinates.localToRoot(down.position).y
+                val startFraction = displayedFraction()
+                val startTop = (travelPx * startFraction).roundToInt()
+                val scrollableItems = scrollPosition.value.range
+                val sizes = listState.layoutInfo.visibleItemsInfo.map { it.size }.filter { it > 0 }.sorted()
+                val representativeItemSize = sizes.getOrNull(sizes.size / 2) ?: 1
 
                 dragging = true
                 pendingTarget = null
-                dragFraction = fraction.value
+                dragFraction = startFraction
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 down.consume()
                 try {
-                    val grabOffset = down.position.y - currentThumbTop
-                    val sizes = listState.layoutInfo.visibleItemsInfo.map { it.size }.filter { it > 0 }.sorted()
-                    val representativeItemSize = sizes.getOrNull(sizes.size / 2) ?: 1
-                    var change = down
                     do {
                         val event = awaitPointerEvent()
-                        change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val requestedFraction = (
-                            (change.position.y - grabOffset) / travelPx
-                            ).coerceIn(0f, 1f)
-                        dragFraction = requestedFraction
-
-                        // Request the destination item directly. dispatchRawDelta has to measure
-                        // every intermediate row for a large drag, which is both laggy and prone to
-                        // leaving the thumb behind on media-heavy lists.
-                        val layoutInfo = listState.layoutInfo
-                        val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-                        pendingTarget = fastScrollTarget(requestedFraction, totalItems, visibleCount, representativeItemSize)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val distance = coordinates.localToRoot(change.position).y - startY
+                        if (distance != 0f || dragFraction != startFraction) {
+                            val top = startTop + distance
+                            val fraction = when {
+                                top <= 1f -> 0f
+                                top >= travelPx - 1f -> 1f
+                                else -> top / travelPx
+                            }
+                            if (fraction != dragFraction) {
+                                dragFraction = fraction
+                                pendingTarget = fastScrollTarget(
+                                    fraction, listState.layoutInfo.totalItemsCount, scrollableItems, representativeItemSize
+                                )
+                            }
+                        }
                         change.consume()
                     } while (change.pressed)
                 } finally {
@@ -172,77 +214,45 @@ fun GalleryFastScroller(
         Modifier
     }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxHeight()
-            .width(44.dp)
-    ) {
+    BoxWithConstraints(modifier.fillMaxHeight().width(44.dp)) {
         val bottomPadding = 82.dp
         val minimumTravel = 56.dp
-        val maximumSafeTop = (
-            maxHeight - bottomPadding - thumbHeight - minimumTravel
-            ).coerceAtLeast(0.dp)
+        val maximumSafeTop = (maxHeight - bottomPadding - thumbHeight - minimumTravel).coerceAtLeast(0.dp)
         val effectiveTopPadding = topPadding.coerceIn(0.dp, maximumSafeTop)
-
         Box(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = Modifier.fillMaxSize()
                 .padding(top = effectiveTopPadding, bottom = bottomPadding)
                 .onSizeChanged { trackHeightPx = it.height }
-                .testTag("gallery-fast-scroll-track")
-                .then(dragModifier),
+                .testTag("gallery-fast-scroll-track"),
             contentAlignment = Alignment.TopCenter
         ) {
             val travel = (trackHeightPx - thumbHeightPx).coerceAtLeast(0)
-            val thumbScale by animateFloatAsState(
-                targetValue = if (dragging) 1.12f else 1f,
-                animationSpec = MotionSpecs.AppleSpringSnappy,
-                label = "fastScrollerThumbScale"
-            )
             AnimatedVisibility(
                 visible = visible,
                 enter = fadeIn(tween(100)),
                 exit = fadeOut(tween(170)),
                 modifier = Modifier.graphicsLayer {
-                    translationY = travel * if (dragging) dragFraction else fraction.value
+                    translationY = (travel * displayedFraction()).roundToInt().toFloat()
                 }
             ) {
-                Surface(
-                    modifier = Modifier
-                        .testTag("gallery-fast-scroll-thumb")
-                        .width(34.dp)
-                        .height(thumbHeight)
-                        .graphicsLayer {
-                            scaleX = thumbScale
-                            scaleY = thumbScale
-                        }
+                Box(
+                    modifier = Modifier.width(44.dp).height(thumbHeight)
+                        .onPlaced { placement.coordinates = it }
+                        .then(dragModifier)
                         .systemGestureExclusion(),
-                    color = Color(0xFF353535),
-                    shape = RoundedCornerShape(20.dp),
-                    shadowElevation = if (dragging) 9.dp else 5.dp
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                    val colors = MaterialTheme.colorScheme
+                    Surface(
+                        modifier = Modifier.testTag("gallery-fast-scroll-thumb").width(26.dp).height(thumbHeight),
+                        color = if (dragging) colors.primaryContainer else colors.surfaceContainerHigh,
+                        contentColor = if (dragging) colors.onPrimaryContainer else colors.onSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (dragging) colors.primary else colors.outlineVariant)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.ArrowDropUp,
-                            contentDescription = "Scroll toward top",
-                            tint = Color(0xFFF2F2F2),
-                            modifier = Modifier
-                                .width(31.dp)
-                                .height(27.dp)
-                                .offset(y = (-6).dp)
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.ArrowDropDown,
-                            contentDescription = "Scroll toward bottom",
-                            tint = Color(0xFFF2F2F2),
-                            modifier = Modifier
-                                .width(31.dp)
-                                .height(27.dp)
-                                .offset(y = 6.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.UnfoldMore, contentDescription = "Fast scroll", Modifier.size(18.dp))
+                        }
                     }
                 }
             }

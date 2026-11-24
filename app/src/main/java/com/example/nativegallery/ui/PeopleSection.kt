@@ -1,5 +1,6 @@
 package com.example.nativegallery.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -117,7 +118,7 @@ internal fun rememberPeopleState(repository: PeopleRepository, media: List<Media
             }
             state.completedRevision = state.revision
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { state.loaded = true; state.error = "Some photos could not be scanned. Tap Scan to retry." }
+        catch (_: Exception) { state.loaded = true; state.error = "Some photos couldn’t be scanned." }
         finally { state.scanning = false }
     }
     return state
@@ -140,21 +141,45 @@ internal fun PeopleSection(
     var savingName by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("People", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = state::scan, enabled = !state.scanning) { Text(if (state.enabled) "Scan" else "Find people") }
+            if (state.scanning) {
+                Text("Scanning…", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.total > 0) LiveScanCounter(state.scanned, state.total, state.baseline)
+            } else {
+                TextButton(onClick = state::scan) {
+                    Text(when {
+                        state.error != null -> "Retry"
+                        !state.enabled -> "Find people"
+                        else -> "Scan"
+                    })
+                }
+            }
         }
-        Text(when {
-            state.scanning -> "Finding faces on this device. You can browse results as they arrive."
-            state.error != null -> state.error!!
-            !state.enabled -> "Group photos by face, privately on this device. Tap Find people to start."
-            groups.isEmpty() -> "Tap Scan to find people in your photos, privately on this device."
-            else -> "Tap a face to see their photos. Hold a face to add a name."
-        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.scanning || state.total > 0) ScanProgressCard(if (state.scanning) "Finding people" else "Face scan complete",
-            state.scanning, state.scanned, state.total, Modifier.fillMaxWidth(), state.baseline)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        AnimatedVisibility(state.scanning) {
+            val track = Modifier.fillMaxWidth().height(4.dp)
+            if (state.total > 0) {
+                LinearProgressIndicator(progress = { (state.scanned.toFloat() / state.total.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = track)
+            } else {
+                LinearProgressIndicator(modifier = track)
+            }
+        }
+        val status = when {
+            state.scanning -> null
+            state.error != null -> state.error
+            groups.isNotEmpty() || !state.loaded -> null
+            state.total == 0 -> "No photos to scan"
+            state.scanned == 0 -> "Find people in your photos"
+            state.scanned < state.total -> "No people found yet"
+            else -> "No people found"
+        }
+        if (status != null) {
+            Text(status, style = MaterialTheme.typography.bodySmall,
+                color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (groups.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             itemsIndexed(groups, key = { _, person -> person.id }) { index, person ->
                 val displayName = state.names[person.id] ?: "Person ${index + 1}"
                 val album = remember(person, index, displayName) { person.album(index, displayName) }
