@@ -1589,7 +1589,8 @@ private fun BasicAlbumRow(
                                 animatedPlaceholder = false,
                                 isVideo = album.hasVideoBadge,
                                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
-                                deferUncachedLoad = deferThumbnailLoads
+                                deferUncachedLoad = deferThumbnailLoads,
+                                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
                             )
                             AlbumContextMenu(
                                 album = album,
@@ -1675,7 +1676,8 @@ private fun AlbumListRow(
                 animatedPlaceholder = false,
                 isVideo = album.hasVideoBadge,
                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
-                deferUncachedLoad = deferThumbnailLoads
+                deferUncachedLoad = deferThumbnailLoads,
+                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1757,6 +1759,13 @@ fun AlbumDetailScreen(
         sortAlbumMedia(mediaItems, sortMode)
     }
     val columns = (gridMode.columns + columnBoost.coerceAtLeast(0)).coerceIn(1, 10)
+    val refreshRowStarts = remember(sortedMediaItems, columns) {
+        sortedMediaItems.indices.step(columns).toList()
+    }
+    PreserveMediaRefreshAnchor(sortedMediaItems, refreshRowStarts, listState,
+        Triple(album.id, sortMode, columns)) { id ->
+        sortedMediaItems.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.div(columns)
+    }
     val densityForViewerReturn = LocalDensity.current
     val revealOffsetPx = with(densityForViewerReturn) { 172.dp.roundToPx() }
     val tileBounds = remember(album.id) { mutableMapOf<String, Rect>() }
@@ -2565,7 +2574,8 @@ private fun AlbumImageCard(
             animatedPlaceholder = false,
             isVideo = album.hasVideoBadge,
             cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
-            deferUncachedLoad = deferThumbnailLoads
+            deferUncachedLoad = deferThumbnailLoads,
+            animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
         )
         Box(
             modifier = Modifier

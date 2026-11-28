@@ -179,6 +179,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -286,6 +287,13 @@ internal data class AlbumTransitionSpec(
 
 private const val FavoritesAlbumId = "favorites"
 private const val AlbumOpeningWarmRowCount = 6
+internal fun albumOpeningWarmItemCount(columns: Int, width: Float, height: Float): Int {
+    val safeColumns = columns.coerceIn(1, 10)
+    val rows = if (width > 0f && height > 0f) {
+        kotlin.math.ceil(height / (width / safeColumns)).toInt().coerceAtLeast(AlbumOpeningWarmRowCount)
+    } else AlbumOpeningWarmRowCount
+    return (safeColumns * rows).coerceAtMost(48)
+}
 private const val InitialPresentationThumbnailCount = 6
 private const val InitialPresentationPrefetchCount = 12
 
@@ -922,6 +930,10 @@ fun GalleryApp(
     }
     val peopleRepository = remember(context) { com.example.nativegallery.data.PeopleRepository(context) }
     val peopleState = rememberPeopleState(peopleRepository, rawVisibleMedia, !areAlbumsLoading)
+    var showAllPeople by rememberSaveable { mutableStateOf(false) }
+    val peopleGridOpen = showAllPeople && peopleState.enabled && selectedTab == GalleryTab.Albums
+    val focusManager = LocalFocusManager.current
+    val albumCoverDensity = LocalDensity.current
     val currentSettings by rememberUpdatedState(settings)
     val currentVisibleForIndex by rememberUpdatedState(rawVisibleMedia)
     val currentFavoritesForIndex by rememberUpdatedState(favoriteMediaIds)
@@ -977,8 +989,8 @@ fun GalleryApp(
         onDispose { analysisLifecycle.removeObserver(observer) }
     }
     val allowedPeopleIds = remember(rawVisibleMedia) { rawVisibleMedia.mapTo(hashSetOf()) { it.id } }
-    val peopleGroups = remember(peopleState.groups, allowedPeopleIds) {
-        peopleState.groups.filter { group -> group.photos.all { it.id in allowedPeopleIds } }
+    val peopleGroups = remember(peopleState.groups, peopleState.minimumPhotos, allowedPeopleIds) {
+        peopleState.groups.filter { group -> group.photos.size >= peopleState.minimumPhotos && group.photos.all { it.id in allowedPeopleIds } }
     }
     val peopleAlbums = remember(peopleGroups, peopleState.names) { peopleGroups.mapIndexed { index, group -> group.album(index, peopleState.names[group.id]) } }
     val peopleMedia = remember(peopleGroups) { peopleGroups.associate { it.id to it.photos } }
@@ -1491,6 +1503,14 @@ fun GalleryApp(
         openAlbums()
     }
 
+    fun albumSourceCornerRadius(album: Album, bounds: Rect): Float = when {
+        album.id.startsWith("person:") -> with(albumCoverDensity) { minOf(bounds.width, bounds.height).toDp().value / 2f }
+        albumLayoutMode == AlbumLayoutMode.Basic || albumLayoutMode == AlbumLayoutMode.Compact -> 18f
+        albumLayoutMode == AlbumLayoutMode.List -> 14f
+        bounds.width > bounds.height * 1.35f -> 24f
+        else -> 22f
+    }
+
     fun startAlbumOpen(album: Album, bounds: Rect) {
         val currentTransition = albumTransition
         if (currentTransition != null) {
@@ -1520,7 +1540,8 @@ fun GalleryApp(
         val openingColumns = (
             (albumDetailGridModes[album.id] ?: defaultAlbumGridMode).columns + launchAdaptivePolicy.albumDetailColumnBoost
         ).coerceIn(1, 10)
-        val openingWarmItemCount = (openingColumns * AlbumOpeningWarmRowCount).coerceAtMost(48)
+        val openingWarmItemCount = albumOpeningWarmItemCount(openingColumns,
+            transitionRootBoundsInWindow.width, transitionRootBoundsInWindow.height)
         val firstViewportMedia = sortAlbumMedia(openingMedia, albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest)
             .take(openingWarmItemCount)
         selectedMediaIds = emptySet()
@@ -1551,13 +1572,7 @@ fun GalleryApp(
                 key = openingKey,
                 album = album,
                 tileBounds = tileBounds,
-                sourceCornerRadiusDp = when {
-                    album.id.startsWith("person:") -> 38f
-                    albumLayoutMode == AlbumLayoutMode.Basic || albumLayoutMode == AlbumLayoutMode.Compact -> 18f
-                    albumLayoutMode == AlbumLayoutMode.List -> 14f
-                    tileBounds.width > tileBounds.height * 1.35f -> 24f
-                    else -> 22f
-                },
+                sourceCornerRadiusDp = albumSourceCornerRadius(album, tileBounds),
                 mode = AlbumTransitionMode.Opening,
                 classicAnimation = settings.useClassicAlbumAnimation,
                 source = albumTransitionSources.get(album.id),
@@ -1618,13 +1633,7 @@ fun GalleryApp(
                 key = albumTransitionKey,
                 album = closingAlbum,
                 tileBounds = closingBounds,
-                sourceCornerRadiusDp = when {
-                    closingAlbum.id.startsWith("person:") -> 38f
-                    albumLayoutMode == AlbumLayoutMode.Basic || albumLayoutMode == AlbumLayoutMode.Compact -> 18f
-                    albumLayoutMode == AlbumLayoutMode.List -> 14f
-                    closingBounds.width > closingBounds.height * 1.35f -> 24f
-                    else -> 22f
-                },
+                sourceCornerRadiusDp = albumSourceCornerRadius(closingAlbum, closingBounds),
                 mode = AlbumTransitionMode.Closing,
                 classicAnimation = settings.useClassicAlbumAnimation,
                 source = albumTransitionSources.get(closingAlbum.id),
@@ -2729,8 +2738,12 @@ fun GalleryApp(
 
     // A canceled edge gesture must not mutate the scene or rebuild the large grids.
     // Android owns its edge indicator; the app starts its return motion on commit.
-    BackHandler(enabled = backAction != GalleryBackAction.System) {
-        performGalleryBack(currentBackAction)
+    BackHandler(enabled = backAction != GalleryBackAction.System || (peopleGridOpen && destination == GalleryDestination.Main)) {
+        if (currentBackAction == GalleryBackAction.System && peopleGridOpen) {
+            showAllPeople = false
+        } else {
+            performGalleryBack(currentBackAction)
+        }
     }
     val mediaAccessNotice: (@Composable () -> Unit)? = when {
         !mediaAccess.hasAccess -> {
@@ -2808,6 +2821,7 @@ fun GalleryApp(
 
         androidx.compose.runtime.CompositionLocalProvider(
             LocalDepartingMediaIds provides (animatedVisibleMedia.departing + animatedAlbumMedia.departing),
+            LocalArrivingMediaIds provides (animatedVisibleMedia.arriving + animatedAlbumMedia.arriving),
             LocalAlbumTransitionSources provides albumTransitionSources,
             com.example.nativegallery.ui.components.LocalGridScrolling provides gridScrolling
         ) {
@@ -2838,7 +2852,7 @@ fun GalleryApp(
                     bottomBar = {
                         if (!adaptivePolicy.useNavigationRail) {
                             val closingAlbum = albumTransition?.takeIf { it.mode == AlbumTransitionMode.Closing }
-                            val shouldShowBottomBar = destination == GalleryDestination.Main &&
+                            val shouldShowBottomBar = destination == GalleryDestination.Main && !peopleGridOpen &&
                                 (mainNavigationChromeReady || closingAlbum != null) &&
                                 selectedMediaIds.isEmpty() &&
                                 !viewerVisible &&
@@ -2851,7 +2865,7 @@ fun GalleryApp(
                             GalleryBottomBar(
                                 selectedTab = selectedTab,
                                 visible = shouldShowBottomBar && bottomNavigationVisible,
-                                albumReturnVisibility = closingAlbum?.takeIf { bottomNavigationVisible }?.let { closing -> {
+                                albumReturnVisibility = closingAlbum?.takeIf { bottomNavigationVisible && !peopleGridOpen }?.let { closing -> {
                                     val source = closing.tileBounds.relativeToRoot(transitionRootBoundsInWindow, rootWidthPx, rootHeightPx)
                                     val bottom = albumContainerFrame(source, rootWidthPx, rootHeightPx, closing.motion.progress.value,
                                         smoothPacing = !closing.classicAnimation).bounds.bottom
@@ -2898,12 +2912,12 @@ fun GalleryApp(
                                         translationX = mainOffset.value * size.width / if (albumNavigation) 8f else 10f
                                     }
                                     .then(
-                                        if (destination != GalleryDestination.Main) {
+                                        if (destination != GalleryDestination.Main || peopleGridOpen) {
                                             Modifier.clearAndSetSemantics { }
                                         } else Modifier
                                     )
-                                    .pointerInput(destination) {
-                                        if (destination != GalleryDestination.Main) {
+                                    .pointerInput(destination, peopleGridOpen) {
+                                        if (destination != GalleryDestination.Main || peopleGridOpen) {
                                             awaitPointerEventScope {
                                                 while (true) {
                                                     awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -2928,7 +2942,7 @@ fun GalleryApp(
                                     state = mainPagerState,
                                     modifier = Modifier.fillMaxSize(),
                                     beyondViewportPageCount = if (navigationPagesWarmed) 2 else 0,
-                                    userScrollEnabled = destination == GalleryDestination.Main && navigationTransitionIdle,
+                                    userScrollEnabled = destination == GalleryDestination.Main && navigationTransitionIdle && !peopleGridOpen,
                                     flingBehavior = tabFlingBehavior,
                                     key = { page -> pageToGalleryTab(page).name }
                                 ) { page ->
@@ -2937,7 +2951,7 @@ fun GalleryApp(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         CompositionLocalProvider(LocalGridPrefetchEnabled provides
-                                            (destination == GalleryDestination.Main && selectedTab == tab && !viewerVisible)) {
+                                            (destination == GalleryDestination.Main && selectedTab == tab && !viewerVisible && !peopleGridOpen)) {
                                         when (tab) {
                                             GalleryTab.Photos -> PhotosScreen(
                                                 mediaItems = searchedVisibleMedia,
@@ -3023,7 +3037,7 @@ fun GalleryApp(
                                                             sortAlbumMedia(
                                                                 mediaForAlbumFast(album, visibleMedia, visibleMediaByAlbum, favoriteMedia),
                                                                 albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
-                                                            ).take((columns * AlbumOpeningWarmRowCount).coerceAtMost(48))
+                                                            ).take(albumOpeningWarmItemCount(columns, rootWidthPx, rootHeightPx))
                                                         }.distinctBy { it.id }.take(96)
                                                     }
                                                     coroutineScope {
@@ -3052,6 +3066,11 @@ fun GalleryApp(
                                                     {
                                                         PeopleSection(peopleState, searchedPeopleGroups, ::startAlbumOpen,
                                                             activeTransitionAlbumId = activeTransitionAlbumIdState,
+                                                            onOpenAll = {
+                                                                focusManager.clearFocus()
+                                                                showAllPeople = true
+                                                            },
+                                                            captureTransitions = !peopleGridOpen,
                                                             onBoundsChanged = { album, bounds ->
                                                                 if (bounds.isUsableTransitionBounds()) albumTileBounds[album.id] = bounds
                                                             })
@@ -3415,6 +3434,20 @@ fun GalleryApp(
                 }
                 }
 
+                // Retain the grid behind an open face album so its scroll and cover survive Back.
+                PeopleGridOverlay(
+                    visible = peopleGridOpen,
+                    foreground = destination == GalleryDestination.Main,
+                    state = peopleState,
+                    groups = peopleGroups,
+                    onBack = { if (navigationTransitionIdle) showAllPeople = false },
+                    onOpen = ::startAlbumOpen,
+                    activeTransitionAlbumId = activeTransitionAlbumIdState,
+                    onBoundsChanged = { album, bounds ->
+                        if (peopleGridOpen && bounds.isUsableTransitionBounds()) albumTileBounds[album.id] = bounds
+                    }
+                )
+
                 PositionAwareAlbumTransitionOverlay(
                     transition = albumTransition,
                     settledAlbum = selectedAlbum.takeIf { destination == GalleryDestination.AlbumDetail },
@@ -3445,7 +3478,7 @@ fun GalleryApp(
                                     mediaForAlbumFast(finishedTransition.album, visibleMedia, visibleMediaByAlbum, favoriteMedia),
                                     albumDetailSortModes[finishedTransition.album.id] ?: AlbumDetailSortMode.Newest
                                 )
-                                    .take((warmColumns * AlbumOpeningWarmRowCount).coerceAtMost(48))
+                                    .take(albumOpeningWarmItemCount(warmColumns, rootWidthPx, rootHeightPx))
                                     .filterNot(MediaItem::usesDeferredVideoThumbnail)
                                 prefetchScope.launch {
                                     prefetchMediaThumbnails(

@@ -1,17 +1,38 @@
 package com.example.nativegallery.ui
 
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.nativegallery.ui.components.GalleryImage
+import com.example.nativegallery.ui.components.RecoveredVideoPosters
+import com.example.nativegallery.ui.components.VideoPosterBackend
+import com.example.nativegallery.ui.components.DisplayedBitmapCache
+import com.example.nativegallery.ui.components.ThumbnailMemoryCache
+import com.example.nativegallery.ui.components.thumbnailCacheIdentityUri
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.ui.components.VideoThumbnailDecoder
 import com.example.nativegallery.ui.components.VideoThumbnailDecoderHost
+import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
+import com.example.nativegallery.ui.components.ThumbnailLoadCoordinator
+import com.example.nativegallery.ui.components.ThumbnailDiskCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +63,50 @@ class VideoThumbnailWorkerTest {
         } finally {
             VideoThumbnailDecoder.setInteractionBlocked(true)
             video.delete()
+        }
+    }
+
+    @Test fun recoveredPosterLoadsAtAnotherSizeWithoutReopeningTheVideo() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uri = Uri.parse("content://unavailable-video/recovered-${System.nanoTime()}")
+        val identity = thumbnailCacheIdentityUri(uri, true, "revision-one")
+        val poster = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val occupied = AtomicInteger()
+        try {
+            RecoveredVideoPosters.save(context, identity, VideoPosterBackend.Media3, poster)
+            composeRule.waitUntil(5_000) {
+                RecoveredVideoPosters.load(context, identity)?.let { it.bitmap.recycle(); true } == true
+            }
+            assertNull(RecoveredVideoPosters.load(context, thumbnailCacheIdentityUri(uri, true, "revision-two")))
+            ThumbnailDiskCache.remove(context, "recovered-video-v1:Media3:$identity")
+            RecoveredVideoPosters.save(context, identity, VideoPosterBackend.Media3, poster)
+            composeRule.waitUntil(5_000) {
+                RecoveredVideoPosters.load(context, identity)?.let { it.bitmap.recycle(); true } == true
+            }
+            VideoThumbnailDecoder.setInteractionBlocked(true)
+            repeat(4) { index -> workers.launch {
+                ThumbnailLoadCoordinator.load("busy-decoder-${uri.lastPathSegment}-$index") {
+                    occupied.incrementAndGet()
+                    awaitCancellation()
+                }
+            } }
+            composeRule.waitUntil(5_000) { occupied.get() == 4 }
+            GalleryImageWorkScheduler.setNavigationMoving(true)
+            composeRule.setContent {
+                GalleryImage(null, uri, "Recovered poster", Modifier.size(80.dp), thumbnailSize = 640,
+                    isVideo = true, cacheRevision = "revision-one", animatedPlaceholder = false, cachedOnly = true)
+            }
+            composeRule.waitUntil(5_000) { DisplayedBitmapCache.get(uri) != null }
+            val displayed = requireNotNull(DisplayedBitmapCache.get(uri))
+            val pixel = displayed.getPixel(displayed.width / 2, displayed.height / 2)
+            assertTrue(Color.red(pixel) > 160 && Color.green(pixel) < 80)
+        } finally {
+            workers.cancel()
+            GalleryImageWorkScheduler.setNavigationMoving(false)
+            RecoveredVideoPosters.remove(context, identity)
+            ThumbnailMemoryCache.remove(ThumbnailMemoryCache.key(identity, 640))
+            poster.recycle()
         }
     }
 }

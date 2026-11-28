@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -843,12 +847,78 @@ class UsefulFeaturesUiTest {
         app.getSharedPreferences(preferences,0).edit().putInt("group_policy_version",0).commit()
         try {
             val cleaned = repository.cachedGroups(current)
-            assertEquals(2, cleaned.size)
-            assertEquals(setOf(photos[0].id,photos[1].id), cleaned.flatMap { it.photos }.map { it.id }.toSet())
+            assertTrue("Unsupported one-photo groups should be hidden after cached cleanup", cleaned.isEmpty())
             assertTrue(current.all { File(directory,it.title).isFile })
             assertEquals(com.example.nativegallery.data.FaceClusterIndex.POLICY_VERSION,
                 app.getSharedPreferences(preferences,0).getInt("group_policy_version",0))
         } finally { app.deleteSharedPreferences(preferences) }
+    }
+
+    @Test fun refreshedPhotosKeepTheViewedPhotoAndAnimateOnlyAdditions() {
+        val original = (0 until 40).map { media[it % media.size].copy(id = "original-$it") }
+        val added = (0 until 6).map { media[it % media.size].copy(id = "new-$it") }
+        var incoming by mutableStateOf(original)
+        lateinit var list: LazyListState
+        var presentation: AnimatedMediaList? = null
+        rule.setContent { GalleryTheme {
+            val shown = rememberAnimatedMediaRemoval(incoming)
+            presentation = shown
+            list = rememberLazyListState(initialFirstVisibleItemIndex = 12)
+            val starts = remember(shown.items) { shown.items.indices.toList() }
+            PreserveMediaRefreshAnchor(shown.items, starts, list, Unit) { id ->
+                shown.items.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = list) {
+                items(shown.items.size) { index -> Text(shown.items[index].id, Modifier.height(76.dp)) }
+            }
+        } }
+        rule.mainClock.autoAdvance = false
+        try {
+            val anchor = original[list.firstVisibleItemIndex].id
+            rule.runOnUiThread { incoming = added + original }
+            repeat(4) { rule.mainClock.advanceTimeByFrame() }
+            assertEquals(added.map { it.id }.toSet(), presentation!!.arriving)
+            assertEquals(anchor, presentation!!.items[list.firstVisibleItemIndex].id)
+            rule.mainClock.advanceTimeBy(340)
+            assertTrue(presentation!!.arriving.isEmpty())
+            assertEquals(anchor, presentation!!.items[list.firstVisibleItemIndex].id)
+        } finally { rule.mainClock.autoAdvance = true }
+    }
+
+    @Test fun cachedCleanupCombinesDuplicatePeopleAndHidesSingletons() = runBlocking {
+        val preferences = "deduplicated-people-$key"
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getNoBackupFilesDir() = directory
+            override fun getSharedPreferences(name: String?, mode: Int) = app.getSharedPreferences(preferences, mode)
+        }
+        val repository = com.example.nativegallery.data.PeopleRepository(context).apply { enabled = true }
+        val angles = listOf(0.0, 60.0, 15.0, 45.0, 30.0, 180.0, 180.0, 270.0)
+        val photos = angles.indices.map { index -> media[index % media.size].copy(
+            id = "dedup-$index", sortTimestampMillis = 1000L - index) }
+        val faceDir = File(directory, "people-v1").apply { mkdirs() }
+        val crop = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        try {
+            photos.indices.forEach { index -> File(faceDir, "dedup-$index.jpg").outputStream().use {
+                crop.compress(Bitmap.CompressFormat.JPEG, 95, it)
+            } }
+            repository.saveRecordsOnly(photos.mapIndexed { index, photo ->
+                val angle = Math.toRadians(angles[index])
+                photo.id to com.example.nativegallery.data.IndexedPhoto(repository.photoFingerprint(photo),
+                    listOf(com.example.nativegallery.data.IndexedFace("dedup-$index",
+                        floatArrayOf(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()))))
+            }.toMap())
+            repository.namePerson("person:dedup-0", "Aisha")
+            val groups = kotlinx.coroutines.withTimeout(10_000) { repository.cachedGroups(photos) }
+            assertEquals(listOf(2, 4), groups.map { it.photos.size }.sorted())
+            val named = groups.single { it.id == "person:dedup-0" }
+            assertEquals(setOf("dedup-0", "dedup-1", "dedup-2", "dedup-3"), named.photos.map { it.id }.toSet())
+            assertEquals("Aisha", repository.personNames()[named.id])
+            assertEquals(8, repository.indexedIds(photos).size)
+            val allGroups = repository.cachedGroups(photos, minimumPhotos = 1)
+            assertEquals(listOf(1, 2, 4), allGroups.map { it.photos.size }.sorted())
+            assertEquals(allGroups.map { it.id }.toSet(), repository.refreshCoverPhotos(photos).map { it.id }.toSet())
+        } finally { crop.recycle(); app.deleteSharedPreferences(preferences) }
     }
 
     @Test fun cachedFacesRescanCompletesAndChoosesAClearCoverWhileAutomaticWorkIsPaused() {

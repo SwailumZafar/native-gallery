@@ -194,6 +194,10 @@ class PeopleRepository(context: Context) {
             preferences.edit().putBoolean("enabled", value).apply()
         }
 
+    var minimumPhotos: Int
+        get() = preferences.getInt("minimum_photos", 2).coerceAtLeast(1)
+        set(value) { preferences.edit().putInt("minimum_photos", value.coerceAtLeast(1)).apply() }
+
     internal fun personNames(): Map<String, String> = preferences.all.entries.mapNotNull { (key, value) ->
         (value as? String)?.takeIf { key.startsWith("name:person:") && it.isNotBlank() }
             ?.let { key.removePrefix("name:") to it }
@@ -225,7 +229,7 @@ class PeopleRepository(context: Context) {
      * scans) or the lightweight `groups.json` metadata without blocking on background writes or
      * touching `index.db` / ML inference.
      */
-    suspend fun cachedGroups(media: List<MediaItem>): List<PersonGroup> = withContext(Dispatchers.IO) {
+    suspend fun cachedGroups(media: List<MediaItem>, minimumPhotos: Int = this.minimumPhotos): List<PersonGroup> = withContext(Dispatchers.IO) {
         if (preferences.getInt("group_policy_version", 0) < FaceClusterIndex.POLICY_VERSION && File(directory, "index.db").isFile) {
             state.mutex.withLock {
                 if (preferences.getInt("group_policy_version", 0) < FaceClusterIndex.POLICY_VERSION) {
@@ -265,8 +269,9 @@ class PeopleRepository(context: Context) {
                 groupPhotos.add(item)
             }
             // A removed/hidden cover or altered photo must never survive in the face row.
-            if (valid && groupPhotos.isNotEmpty() && groupPhotos.size == meta.photoIds.size) {
-                resolved.add(PersonGroup(meta.id, Uri.fromFile(coverFile), groupPhotos))
+            val uniquePhotos = groupPhotos.distinctBy { it.id }
+            if (valid && uniquePhotos.size >= minimumPhotos.coerceAtLeast(1) && uniquePhotos.size == meta.photoIds.size) {
+                resolved.add(PersonGroup(meta.id, Uri.fromFile(coverFile), uniquePhotos))
             }
         }
         resolved
@@ -507,7 +512,7 @@ class PeopleRepository(context: Context) {
                 } finally {
                     withContext(NonCancellable) {
                         database.upsert(changed)
-                        val finalGroups = groupIndex.snapshot()
+                        val finalGroups = groupIndex.snapshot(consolidate = true)
                         updateInMemoryGroups(finalGroups, persistJson = true)
                         syncDirectoryStateFromScan(fingerprints)
                     }
@@ -840,6 +845,7 @@ class PeopleRepository(context: Context) {
                 return@withContext state.cachedGroupMetas?.size ?: 0
             }
 
+            if (pruneOrphans) state.clusterIndex.consolidateDuplicates(preservedPersonKeys().filterValues { it }.keys)
             val groups = buildSnapshot(byId)
             val now = SystemClock.elapsedRealtime()
             val persistJson = pruneOrphans ||
@@ -877,6 +883,7 @@ class PeopleRepository(context: Context) {
                 }
             }
         }
+        state.clusterIndex.consolidateDuplicates(preservedPersonKeys().filterValues { it }.keys)
         if (pruneOrphans) {
             pruneOrphanCropsLocked(faceRows)
         }
@@ -1030,9 +1037,11 @@ class PeopleRepository(context: Context) {
             }
         }
 
-        fun snapshot(): List<PersonGroup> {
-            val clusters = index.clusters.sortedByDescending { it.photoIds.size }
+        fun snapshot(consolidate: Boolean = false): List<PersonGroup> {
             val identities = preservedPersonKeys()
+            if (consolidate) index.consolidateDuplicates(identities.filterValues { it }.keys)
+            val clusters = index.clusters.filter { it.photoIds.isNotEmpty() }
+                .sortedByDescending { it.photoIds.size }
             cachedGroups.keys.retainAll(clusters.mapTo(hashSetOf()) { it.key })
             return clusters.map { cluster ->
                 cachedGroups[cluster.key]?.takeIf { it.photos.size == cluster.photoIds.size }

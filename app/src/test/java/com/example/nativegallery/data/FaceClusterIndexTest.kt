@@ -62,4 +62,38 @@ class FaceClusterIndexTest {
         index.add("invalid", "invalid", floatArrayOf(Float.NaN, 1f))
         assertEquals(2, index.clusters.size)
     }
+
+    @Test fun supportedDuplicatePosesConsolidateButKeepAllFaceKeys() {
+        val index = FaceClusterIndex()
+        listOf(0.0, 60.0, 15.0, 45.0).forEachIndexed { i, angle -> index.add("photo-$i", "face-$i", pose(angle)) }
+        assertEquals(2, index.clusters.size)
+        index.consolidateDuplicates()
+        assertEquals(1, index.clusters.size)
+        assertEquals(setOf("photo-0", "photo-1", "photo-2", "photo-3"), index.clusters.single().photoIds)
+        assertEquals(setOf("face-0", "face-1", "face-2", "face-3"), index.clusters.single().identityKeys)
+    }
+
+    @Test fun duplicateDetectionInOnePhotoDoesNotCreateAnotherPerson() {
+        val index = FaceClusterIndex()
+        index.add("photo", "first", pose(0.0))
+        index.add("photo", "duplicate", pose(1.0))
+        assertEquals(1, index.clusters.size)
+        assertEquals(setOf("photo"), index.clusters.single().photoIds)
+        assertEquals(setOf("first", "duplicate"), index.clusters.single().identityKeys)
+    }
+
+    @Test fun consolidationPreservesPeopleWhoAppearTogetherAndSeparatelyNamedPeople() {
+        val together = FaceClusterIndex()
+        together.add("shared", "first", pose(0.0))
+        together.add("shared", "second", pose(30.0))
+        together.add("a", "a", pose(0.0))
+        together.add("b", "b", pose(30.0))
+        together.consolidateDuplicates()
+        assertEquals(2, together.clusters.size)
+
+        val named = FaceClusterIndex()
+        listOf(0.0, 60.0, 15.0, 45.0).forEachIndexed { i, angle -> named.add("photo-$i", "face-$i", pose(angle)) }
+        named.consolidateDuplicates(setOf("face-0", "face-1"))
+        assertEquals(2, named.clusters.size)
+    }
 }

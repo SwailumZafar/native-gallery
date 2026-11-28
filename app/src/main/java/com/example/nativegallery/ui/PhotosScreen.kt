@@ -224,6 +224,10 @@ fun PhotosScreen(
         photoGridRowStarts(sections.map { it.value.size }, gridColumns)
     }
     PrefetchMediaGrid(filteredMediaItems, listState, gridColumns, prefetchRowStarts)
+    PreserveMediaRefreshAnchor(filteredMediaItems, prefetchRowStarts, listState,
+        Triple(gridColumns, selectedFilter, searchQuery)) { id ->
+        galleryPhotoListIndex(filteredMediaItems, id, gridColumns)
+    }
 
     val currentGridColumns by rememberUpdatedState(gridColumns)
     val currentOnGridColumnsChange by rememberUpdatedState(onGridColumnsChange)

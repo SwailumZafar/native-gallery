@@ -12,10 +12,13 @@ import java.util.concurrent.Executors
 
 object ThumbnailDiskCache {
     private const val DirectoryName = "gallery_thumbnails_v1"
+    private const val RecoveredVideoDirectoryName = "gallery_recovered_video_posters_v1"
     private const val MaxBytes = 192L * 1024L * 1024L
+    private const val RecoveredVideoMaxBytes = 32L * 1024L * 1024L
     private const val AccessTimeUpdateIntervalMillis = 6L * 60L * 60L * 1000L
     private const val MaxPendingWrites = 128
     private val writesSinceTrim = AtomicInteger(0)
+    private val recoveredVideoWritesSinceTrim = AtomicInteger(0)
     private val lock = Any()
     private data class PendingWrite(val bitmap: Bitmap, val overwrite: Boolean)
     private val pendingLock = Any()
@@ -55,6 +58,8 @@ object ThumbnailDiskCache {
             runCatching { cacheFile(context, cacheKey).delete() }
         }
     }
+
+    internal fun contains(context: Context, cacheKey: String): Boolean = cacheFile(context, cacheKey).isFile
 
     private fun enqueueWrite(
         context: Context,
@@ -122,8 +127,9 @@ object ThumbnailDiskCache {
             } else {
                 temporary.delete()
             }
-            if (writesSinceTrim.incrementAndGet() >= 32) {
-                writesSinceTrim.set(0)
+            val trimCounter = if (directory.name == RecoveredVideoDirectoryName) recoveredVideoWritesSinceTrim else writesSinceTrim
+            if (trimCounter.incrementAndGet() >= 32) {
+                trimCounter.set(0)
                 trim(directory)
             }
         }
@@ -139,15 +145,17 @@ object ThumbnailDiskCache {
             name[index * 2] = hex[value ushr 4]
             name[index * 2 + 1] = hex[value and 0x0f]
         }
-        return File(File(context.cacheDir, DirectoryName), "${String(name)}.webp")
+        val directory = if (cacheKey.startsWith("recovered-video-v1:")) RecoveredVideoDirectoryName else DirectoryName
+        return File(File(context.cacheDir, directory), "${String(name)}.webp")
     }
 
     private fun trim(directory: File) {
         val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
         var total = files.sumOf { it.length() }
-        if (total <= MaxBytes) return
+        val maxBytes = if (directory.name == RecoveredVideoDirectoryName) RecoveredVideoMaxBytes else MaxBytes
+        if (total <= maxBytes) return
         files.sortedBy { it.lastModified() }.forEach { file ->
-            if (total <= MaxBytes) return
+            if (total <= maxBytes) return
             val length = file.length()
             if (file.delete()) total -= length
         }

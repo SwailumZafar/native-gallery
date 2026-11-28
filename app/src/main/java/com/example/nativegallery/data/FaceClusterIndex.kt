@@ -2,7 +2,10 @@ package com.example.nativegallery.data
 
 /** Bounded appearance samples cover changes in pose without retaining another copy of every face. */
 internal class FaceClusterIndex {
-    companion object { const val POLICY_VERSION = 2 }
+    companion object {
+        const val POLICY_VERSION = 4
+        const val MIN_GROUP_PHOTOS = 2
+    }
     internal class Cluster(val key: String, photoId: String, embedding: FloatArray) {
         val photoIds = linkedSetOf(photoId)
         val coverKeys = linkedSetOf(key)
@@ -30,6 +33,26 @@ internal class FaceClusterIndex {
             centroid = normalizeFaceVector(sum)
             addSample(embedding)
             faceKey?.let { identityKeys += it; addCover(it) }
+        }
+
+        fun retainFaceKey(faceKey: String) {
+            identityKeys += faceKey
+            addCover(faceKey)
+        }
+
+        fun duplicateSimilarity(other: Cluster): Float {
+            if (photoIds.any { it in other.photoIds }) return Float.NEGATIVE_INFINITY
+            val similarity = normalizedFaceSimilarity(centroid, other.centroid)
+            if (similarity < 0.70f) return Float.NEGATIVE_INFINITY
+            var strongest = Float.NEGATIVE_INFINITY
+            for (sample in samples) {
+                for (otherSample in other.samples) {
+                    val score = normalizedFaceSimilarity(sample, otherSample)
+                    if (score < 0.5f) return Float.NEGATIVE_INFINITY
+                    strongest = maxOf(strongest, score)
+                }
+            }
+            return if (strongest >= 0.86f) similarity else Float.NEGATIVE_INFINITY
         }
 
         private fun addCover(faceKey: String) {
@@ -112,7 +135,14 @@ internal class FaceClusterIndex {
 
         for (i in 0 until mutableClusters.size) {
             val cluster = mutableClusters[i]
-            if (photoId in cluster.photoIds) continue
+            if (photoId in cluster.photoIds) {
+                // Repeated detections of the same face in one photo are one appearance.
+                if (cluster.score(embedding) >= 0.985f) {
+                    cluster.retainFaceKey(faceKey)
+                    return
+                }
+                continue
+            }
             val score = cluster.score(embedding)
             if (score >= 0.6f) {
                 if (bestCluster == null) {
@@ -182,6 +212,29 @@ internal class FaceClusterIndex {
                 winner.merge(candidate)
                 mutableClusters.remove(candidate)
             }
+        }
+    }
+
+    /** Consolidate supported, mutually closest groups once cached vectors are assembled. */
+    fun consolidateDuplicates(namedKeys: Set<String> = emptySet()) {
+        val groups = mutableClusters.filter { it.photoIds.size >= MIN_GROUP_PHOTOS }
+        val closest = IntArray(groups.size) { -1 }
+        val scores = FloatArray(groups.size) { Float.NEGATIVE_INFINITY }
+        for (left in groups.indices) {
+            for (right in left + 1 until groups.size) {
+                val first = groups[left]
+                val second = groups[right]
+                if (first.identityKeys.any { it in namedKeys } && second.identityKeys.any { it in namedKeys }) continue
+                val similarity = first.duplicateSimilarity(second)
+                if (similarity > scores[left]) { scores[left] = similarity; closest[left] = right }
+                if (similarity > scores[right]) { scores[right] = similarity; closest[right] = left }
+            }
+        }
+        for (left in groups.indices) {
+            val right = closest[left]
+            if (right <= left || closest[right] != left) continue
+            groups[left].merge(groups[right])
+            mutableClusters.remove(groups[right])
         }
     }
 }

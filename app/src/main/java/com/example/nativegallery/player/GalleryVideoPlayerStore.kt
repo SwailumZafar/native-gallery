@@ -28,7 +28,8 @@ internal class GalleryVideoPlayerStore : ViewModel() {
             galleryVideoRenderersFactory(context.applicationContext))
             .setMediaSourceFactory(galleryVideoMediaSourceFactory(context.applicationContext))
             .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 30_000, 1_500, 2_000)
+                // Local files need no network cushion before playback can begin.
+                .setBufferDurationsMs(5_000, 15_000, 250, 500)
                 // Keep the recent keyframe so reopening a clip can seek back without refilling.
                 .setBackBuffer(5_000, true).setPrioritizeTimeOverSizeThresholds(true).build())
             .build().also { player = it }

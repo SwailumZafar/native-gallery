@@ -6,6 +6,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveGridInteractionTest {
+    @org.junit.Test fun denseAlbumOpeningWarmsTheActualViewportWithinItsBudget() {
+        org.junit.Assert.assertEquals(48, albumOpeningWarmItemCount(5, 1264f, 2780f))
+        org.junit.Assert.assertEquals(21, albumOpeningWarmItemCount(3, 1264f, 2780f))
+        org.junit.Assert.assertEquals(18, albumOpeningWarmItemCount(3, 0f, 0f))
+    }
     private fun photo(id: String) = MediaItem(id, "camera", MediaType.Photo, id, "Today")
     @Test fun selectionScrollsInBothDirectionsAndStopsInTheMiddle() {
         assertTrue(selectionScrollStep(40f, 800f, 60f, 90f, 1f) < 0f)
