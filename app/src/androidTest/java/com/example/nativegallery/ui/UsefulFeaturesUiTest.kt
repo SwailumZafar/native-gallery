@@ -879,7 +879,7 @@ class UsefulFeaturesUiTest {
             repeat(4) { rule.mainClock.advanceTimeByFrame() }
             assertEquals(added.map { it.id }.toSet(), presentation!!.arriving)
             assertEquals(anchor, presentation!!.items[list.firstVisibleItemIndex].id)
-            rule.mainClock.advanceTimeBy(340)
+            rule.mainClock.advanceTimeBy(640)
             assertTrue(presentation!!.arriving.isEmpty())
             assertEquals(anchor, presentation!!.items[list.firstVisibleItemIndex].id)
         } finally { rule.mainClock.autoAdvance = true }

@@ -2,11 +2,62 @@ package com.example.nativegallery.ui
 
 import androidx.compose.runtime.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
 
 internal val LocalDepartingMediaIds = staticCompositionLocalOf<Set<String>> { emptySet() }
 internal val LocalArrivingMediaIds = staticCompositionLocalOf<Set<String>> { emptySet() }
+internal val LocalMediaRefreshMotion = staticCompositionLocalOf<MediaRefreshMotion?> { null }
+
+/** Only recent visible positions are retained; the library can contain tens of thousands of items. */
+internal class MediaRefreshMotion {
+    private val positions = LinkedHashMap<Any, Offset>()
+    fun record(key: Any, position: Offset): Offset? {
+        val previous = positions.remove(key)
+        positions[key] = position
+        if (positions.size > 512) positions.remove(positions.keys.first())
+        return previous
+    }
+}
+
+@Composable
+internal fun Modifier.animateMediaRefreshPlacement(key: Any): Modifier {
+    val registry = LocalMediaRefreshMotion.current ?: return this
+    val refreshing = rememberUpdatedState(LocalArrivingMediaIds.current.isNotEmpty())
+    val scrolling = com.example.nativegallery.ui.components.LocalGridScrolling.current
+    val translation = remember(key) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scope = rememberCoroutineScope()
+    val maxDistance = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    return this.onPlaced { coordinates ->
+        if (refreshing.value && !scrolling.value) {
+            val target = coordinates.positionInRoot()
+            val previous = registry.record(key, target)
+            val delta = previous?.minus(target) ?: Offset.Zero
+            if (delta != Offset.Zero && delta.getDistance() < maxDistance) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    translation.snapTo(delta)
+                    translation.animateTo(Offset.Zero, spring(dampingRatio = 0.92f, stiffness = 480f))
+                }
+            }
+        }
+    }.onGloballyPositioned { coordinates ->
+        if ((!refreshing.value || scrolling.value) && !translation.isRunning) registry.record(key, coordinates.positionInRoot())
+    }.graphicsLayer { translationX = translation.value.x; translationY = translation.value.y }
+}
 internal data class AnimatedMediaList(
     val items: List<MediaItem>,
     val departing: Set<String>,
@@ -37,7 +88,7 @@ internal fun rememberAnimatedMediaRemoval(incoming: List<MediaItem>, key: Any? =
             state = AnimatedMediaList(incoming, emptySet(), arriving)
         }
         if (arriving.isNotEmpty()) {
-            delay(if (removed.isEmpty()) 280 else 70)
+            delay(if (removed.isEmpty()) 520 else 310)
             state = AnimatedMediaList(incoming, emptySet())
         }
     }

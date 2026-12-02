@@ -1590,7 +1590,8 @@ private fun BasicAlbumRow(
                                 isVideo = album.hasVideoBadge,
                                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
                                 deferUncachedLoad = deferThumbnailLoads,
-                                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
+                                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
+                                animateImageChanges = true
                             )
                             AlbumContextMenu(
                                 album = album,
@@ -1677,7 +1678,8 @@ private fun AlbumListRow(
                 isVideo = album.hasVideoBadge,
                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
                 deferUncachedLoad = deferThumbnailLoads,
-                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
+                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
+                animateImageChanges = true
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2575,7 +2577,8 @@ private fun AlbumImageCard(
             isVideo = album.hasVideoBadge,
             cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
             deferUncachedLoad = deferThumbnailLoads,
-            animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current
+            animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
+            animateImageChanges = true
         )
         Box(
             modifier = Modifier

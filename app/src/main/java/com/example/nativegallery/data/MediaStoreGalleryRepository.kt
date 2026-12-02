@@ -187,18 +187,37 @@ class MediaStoreGalleryRepository(
         }
     }
 
-    override fun mergeLatestPage(
+    override fun loadArrivalPage(mediaKinds: Set<MediaKind>, limit: Int): GallerySnapshot {
+        if (mediaKinds.isEmpty() || limit <= 0) return GallerySnapshot(emptyList(), emptyList())
+        // A downloaded photo can have an old capture date. Retain the candidates by
+        // addition/modification time instead of trimming them back to capture-date order.
+        val added = queryMedia(mediaKinds, limit = limit, preferredSortColumns = arrayOf(
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED))
+        val modified = queryMedia(mediaKinds, limit = limit, preferredSortColumns = arrayOf(
+            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED))
+        val rows = groupBurstRows(normalizeBurstAlbumRows((added + modified).distinctBy { it.mediaItem.id }))
+        return GallerySnapshot(rows.map { it.mediaItem }, buildAlbums(rows))
+    }
+
+    override fun mergeLatestPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, latestPage: GallerySnapshot): GallerySnapshot =
+        mergePage(mediaKinds, baseSnapshot, latestPage, arrivalsOnly = false)
+
+    override fun mergeArrivalPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, arrivals: GallerySnapshot): GallerySnapshot =
+        mergePage(mediaKinds, baseSnapshot, arrivals, arrivalsOnly = true)
+
+    private fun mergePage(
         mediaKinds: Set<MediaKind>,
         baseSnapshot: GallerySnapshot?,
-        latestPage: GallerySnapshot
+        latestPage: GallerySnapshot,
+        arrivalsOnly: Boolean
     ): GallerySnapshot {
         if (
             baseSnapshot != null &&
-            !GallerySnapshotRefreshPolicy.latestPageHasChanges(
+            !(if (arrivalsOnly) GallerySnapshotRefreshPolicy.arrivalPageHasChanges(baseSnapshot, latestPage) else GallerySnapshotRefreshPolicy.latestPageHasChanges(
                 baseSnapshot = baseSnapshot,
                 latestPage = latestPage,
                 pageLimit = InitialGalleryPageSize
-            )
+            ))
         ) {
             return baseSnapshot
         }
@@ -222,6 +241,7 @@ class MediaStoreGalleryRepository(
         }
         synchronized(SnapshotLock) {
             if (baseSnapshot == null) CompleteSnapshots.remove(mediaKinds.toSet())
+            CachedProviderRevisions.remove(mediaKinds.toSet())
             CachedSnapshots[mediaKinds.toSet()] = mergedSnapshot
         }
         return mergedSnapshot

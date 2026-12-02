@@ -4,6 +4,12 @@ internal object GallerySnapshotRefreshPolicy {
     const val ResumeFullRefreshMaxAgeMillis = 5L * 60L * 1000L
     const val AppWriteObserverGraceMillis = 2_000L
 
+    fun arrivalPageHasChanges(baseSnapshot: GallerySnapshot?, arrivals: GallerySnapshot): Boolean {
+        val base = baseSnapshot ?: return arrivals.mediaItems.isNotEmpty()
+        val byId = base.mediaItems.associateBy { it.id }
+        return arrivals.mediaItems.any { byId[it.id] != it }
+    }
+
     fun shouldSuppressObserverFullRefresh(
         appWriteInFlight: Boolean,
         suppressionUntilMillis: Long,

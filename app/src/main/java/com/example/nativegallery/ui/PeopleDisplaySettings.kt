@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
+import com.example.nativegallery.ui.components.GalleryValueSlider
 
 // Give small photo counts enough room even in a library containing thousands of photos.
 internal fun peopleMinimumAt(position: Float, maximum: Int): Int =
@@ -59,8 +60,8 @@ internal fun PeopleMinimumPhotosCard(state: PeopleState, modifier: Modifier = Mo
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { step(-1) }, enabled = minimum > 1) { Icon(Icons.Default.Remove, "Fewer photos") }
-                Slider(position, { position = it }, Modifier.weight(1f).semantics { contentDescription = "Minimum photos per person" },
-                    onValueChangeFinished = { state.setMinimum(peopleMinimumAt(position, maximum)) })
+                GalleryValueSlider(position, { position = it }, Modifier.weight(1f).semantics { contentDescription = "Minimum photos per person" },
+                    onValueChangeFinished = { state.setMinimum(peopleMinimumAt(position, maximum)) },hapticValue={peopleMinimumAt(it,maximum)})
                 IconButton(onClick = { step(1) }, enabled = minimum < maximum) { Icon(Icons.Default.Add, "More photos") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

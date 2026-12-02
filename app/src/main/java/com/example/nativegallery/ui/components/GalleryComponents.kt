@@ -2,6 +2,8 @@
 
 package com.example.nativegallery.ui.components
 
+import com.example.nativegallery.ui.animateMediaRefreshPlacement
+
 import android.content.Context
 import android.content.ContentUris
 import android.graphics.Bitmap
@@ -569,15 +571,16 @@ fun MediaThumbnail(
     LaunchedEffect(departing) {
         if (departing) removal.animateTo(0f, tween(180)) else removal.snapTo(1f)
     }
-    Box(modifier = if (departing) visibleContainerModifier.graphicsLayer {
+    val positionedContainer = visibleContainerModifier.animateMediaRefreshPlacement(sharedElementKey ?: mediaItem.id)
+    Box(modifier = if (departing) positionedContainer.graphicsLayer {
         alpha = removal.value
         scaleX = 0.82f + removal.value * 0.18f
         scaleY = scaleX
-    } else if (arriving) visibleContainerModifier.graphicsLayer {
+    } else if (arriving) positionedContainer.graphicsLayer {
         alpha = entrance.value
         scaleX = 0.96f + entrance.value * 0.04f
         scaleY = scaleX
-    } else visibleContainerModifier) {
+    } else positionedContainer) {
         GalleryImage(
             imageRes = mediaItem.imageRes,
             imageUri = mediaItem.contentUri,
@@ -728,7 +731,8 @@ fun GalleryImage(
     previewContentScale: ContentScale? = null,
     sharpenThumbnail: Boolean = false,
     displayedBitmapKey: Any? = null,
-    animateImageOnLoad: Boolean = false
+    animateImageOnLoad: Boolean = false,
+    animateImageChanges: Boolean = false
 ) {
     var renderedSize by remember { mutableStateOf(IntSize.Zero) }
     val requestSize = if (sharpenThumbnail && isVideo) {
@@ -758,7 +762,10 @@ fun GalleryImage(
         cacheRevision = null
     ).bitmap
     val displayedBitmap = bitmap ?: fallbackBitmap
-    val animateReveal = remember(imageUri, cacheRevision) { animateImageOnLoad }
+    val replacement = if (animateImageChanges) rememberImageReplacement(imageUri, cacheRevision, displayedBitmap) else null
+    var revealRequested by remember(imageUri, cacheRevision) { mutableStateOf(animateImageOnLoad) }
+    if (animateImageOnLoad && !revealRequested) revealRequested = true
+    val animateReveal = revealRequested && replacement?.hadPrevious != true
     val revealModifier = if (animateReveal) {
         val available = displayedBitmap != null || imageRes != null
         val reveal = remember(imageUri, cacheRevision) {
@@ -788,6 +795,9 @@ fun GalleryImage(
         modifier = shapedModifier.background(backgroundColor).then(
             if (sharpenThumbnail) Modifier.onSizeChanged { renderedSize = it } else Modifier)
     ) {
+        replacement?.previous?.takeUnless { it.isRecycled }?.let { previous ->
+            Image(previous.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = contentScale, colorFilter = colorFilter)
+        }
         when {
             bitmap != null || fallbackBitmap != null -> {
                 val image = remember(bitmap, fallbackBitmap) { (bitmap ?: fallbackBitmap!!).asImageBitmap() }
@@ -817,11 +827,13 @@ fun GalleryImage(
                         contentScale = if (imageState.loadComplete) contentScale else previewContentScale ?: contentScale,
                         filterQuality = if (sharpenThumbnail) androidx.compose.ui.graphics.FilterQuality.Medium
                             else androidx.compose.ui.graphics.FilterQuality.Low,
-                        modifier = Modifier.fillMaxSize().then(revealModifier),
+                        modifier = Modifier.fillMaxSize().then(revealModifier).then(
+                            if (replacement?.hadPrevious == true) Modifier.graphicsLayer { alpha = replacement.progress.value } else Modifier),
                         colorFilter = colorFilter
                     )
                 }
             }
+            replacement?.previous != null -> Unit
             imageRes != null -> {
                 Image(
                     painter = painterResource(imageRes),

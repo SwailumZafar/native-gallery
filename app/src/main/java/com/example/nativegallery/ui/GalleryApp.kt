@@ -6,6 +6,7 @@ package com.example.nativegallery.ui
 import android.app.Activity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.nativegallery.ui.components.DisplayedBitmapCache
 import com.example.nativegallery.data.VideoPresentationGeometry
 import android.app.KeyguardManager
@@ -31,6 +32,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -531,6 +533,7 @@ fun GalleryApp(
     var pendingAlbumName by rememberSaveable { mutableStateOf<String?>(null) }
     var albumCreationSelectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingMediaItem by remember { mutableStateOf<MediaItem?>(null) }
+    var editorEntryBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val mediaAccess = mediaUiState.mediaAccess
     val mediaStoreSnapshot = mediaUiState.snapshot
     val mediaStoreDeletedItems = mediaUiState.trashedMedia
@@ -1012,6 +1015,9 @@ fun GalleryApp(
         visibleMedia.filter { favoriteMediaIds.contains(it.id) }
     }
     val hiddenAlbumCount = hideableAlbums.count { hiddenAlbumIds.contains(it.id) }
+    val lockableAlbums = remember(hideableAlbums, availableMedia, hiddenMediaIds) {
+        buildLockableAlbums(hideableAlbums, availableMedia, hiddenMediaIds)
+    }
     val hiddenAlbumItemCount = hiddenAlbumMedia.size
     val lockedItemCount = if (lockedSecurityUiState.isDecoy) privateHiddenMedia.count { it.id in decoyMediaIds } else privateHiddenMedia.size
     // Album covers and counts must use the same catalogue revision as their source rows.
@@ -1241,6 +1247,7 @@ fun GalleryApp(
 
     fun closePhotoEditor() {
         editingMediaItem = null
+        editorEntryBitmap = null
         val viewerSession = editorViewerSession
         editorViewerSession = null
         navigationViewModel.closeEditor()
@@ -1264,12 +1271,6 @@ fun GalleryApp(
     fun openHiddenItems() {
         selectedMediaIds = emptySet()
         navigationViewModel.openOverlay(GalleryDestination.HiddenItems)
-    }
-
-    fun openLockedMedia() {
-        selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.LockedMedia)
-        lockedSecurityViewModel.clearMessage()
     }
 
     fun closeLockedMedia() {
@@ -1434,6 +1435,12 @@ fun GalleryApp(
                 }
             }
         )
+    }
+
+    fun openLockedMedia() {
+        selectedMediaIds = emptySet()
+        lockedSecurityViewModel.clearMessage()
+        navigationViewModel.openOverlay(GalleryDestination.LockedMedia)
     }
 
     fun hideSelectedMedia() {
@@ -2595,6 +2602,9 @@ fun GalleryApp(
 
     fun editPhoto(mediaItem: MediaItem) {
         if (mediaItem.isVideo || mediaItem.contentUri == null) return
+        editorEntryBitmap = DisplayedBitmapCache.getForSource(mediaItem.contentUri, viewerSharedElementKey)
+            ?: DisplayedBitmapCache.get(mediaItem.contentUri)
+            ?: DisplayedBitmapCache.get(mediaItem.previewUri)
         navigationViewModel.openEditor()
         editorViewerSession = viewerMediaItem?.let { currentViewerItem ->
             ViewerSessionSnapshot(
@@ -2822,6 +2832,7 @@ fun GalleryApp(
         androidx.compose.runtime.CompositionLocalProvider(
             LocalDepartingMediaIds provides (animatedVisibleMedia.departing + animatedAlbumMedia.departing),
             LocalArrivingMediaIds provides (animatedVisibleMedia.arriving + animatedAlbumMedia.arriving),
+            LocalMediaRefreshMotion provides remember { MediaRefreshMotion() },
             LocalAlbumTransitionSources provides albumTransitionSources,
             com.example.nativegallery.ui.components.LocalGridScrolling provides gridScrolling
         ) {
@@ -3165,12 +3176,26 @@ fun GalleryApp(
                             }
 
                             }
+                            // The viewer closes as editing opens. Retain its actual photo
+                            // beneath the incoming editor until navigation is opaque.
+                            if (destinationTransition.targetState == GalleryDestination.PhotoEditor &&
+                                (destinationTransition.currentState != GalleryDestination.PhotoEditor || destinationTransition.isRunning)) {
+                                editorEntryBitmap?.takeUnless { it.isRecycled }?.let { bitmap ->
+                                    androidx.compose.foundation.Image(
+                                        bitmap.asImageBitmap(), null,
+                                        Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit
+                                    )
+                                }
+                            }
                             destinationTransition.AnimatedContent(
                                 modifier = Modifier.fillMaxSize(),
                                 transitionSpec = {
                                     val usesAlbumHero = initialState == GalleryDestination.AlbumDetail ||
                                         targetState == GalleryDestination.AlbumDetail
                                     when {
+                                        targetState == GalleryDestination.PhotoEditor && editorEntryBitmap != null -> {
+                                            fadeIn(tween(180)) togetherWith fadeOut(tween(100))
+                                        }
                                         usesAlbumHero -> {
                                             if (albumTransition != null) {
                                                 EnterTransition.None togetherWith ExitTransition.None
@@ -3224,7 +3249,16 @@ fun GalleryApp(
                                 },
                                 contentKey = { it }
                             ) { animatedDestination ->
-                                when (animatedDestination) {
+                                val openingEditorPhoto = editorEntryBitmap?.takeUnless { it.isRecycled }
+                                if (destinationTransition.targetState == GalleryDestination.PhotoEditor &&
+                                    animatedDestination != GalleryDestination.PhotoEditor && openingEditorPhoto != null) {
+                                    // Keep the viewer photo above outgoing private albums
+                                    // and tool pages throughout the editor crossfade.
+                                    androidx.compose.foundation.Image(
+                                        openingEditorPhoto.asImageBitmap(), null,
+                                        Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit
+                                    )
+                                } else when (animatedDestination) {
                             GalleryDestination.Main -> Spacer(Modifier.fillMaxSize())
                             GalleryDestination.AlbumDetail -> Spacer(Modifier.fillMaxSize())
                             GalleryDestination.HiddenItems -> HiddenItemsScreen(
@@ -3249,6 +3283,16 @@ fun GalleryApp(
                                 onPinCreated = lockedSecurityViewModel::createPin,
                                 onPinUnlock = lockedSecurityViewModel::unlockWithPin,
                                 onBiometricUnlock = ::requestHiddenBiometricUnlock,
+                                biometricEntryReady = transition.currentState == EnterExitState.Visible &&
+                                    transition.targetState == EnterExitState.Visible && !transition.isRunning,
+                                lockableAlbums = lockableAlbums,
+                                onLockAlbums = { albums ->
+                                    if (hiddenVaultUnlocked && !lockedSecurityUiState.isDecoy) {
+                                        val ids = albums.mapTo(hashSetOf()) { it.id }
+                                        val items = availableMedia.filter { it.albumId in ids && it.id !in hiddenMediaIds }
+                                        if (items.isNotEmpty()) pendingLockConfirmation = PendingLockConfirmation(mediaItems = items)
+                                    }
+                                },
                                 onUnhideSelected = { selectedItems ->
                                     val fullItemsById = lockedDisplayMedia.associateBy { it.id }
                                     requestLockedMediaRestore(selectedItems.map { fullItemsById[it.id] ?: it })
@@ -3388,6 +3432,7 @@ fun GalleryApp(
                                         mediaItem = mediaItem,
                                         repository = photoEditorRepository,
                                         useCompactLayout = adaptivePolicy.useCompactEditorLayout,
+                                        initialPreview = editorEntryBitmap,
                                         onBack = ::closePhotoEditor,
                                         onSaved = {
                                             mediaViewModel.requestFullRefresh()

@@ -12,6 +12,8 @@ import com.example.nativegallery.model.MediaType
 import com.example.nativegallery.model.RecentlyDeletedMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -20,10 +22,74 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Provider fixtures only: these tests never change the phone's real media. */
 @RunWith(AndroidJUnit4::class)
 class GalleryMutationRefreshTest {
+    @Test fun newArrivalsPublishBeforeASlowFullReconciliation():Unit = runBlocking {
+        val original=snapshot("old-photo")
+        val source=Source(original)
+        val model=withContext(Dispatchers.Main) {GalleryMediaViewModel(source,access)}
+        val gate=CountDownLatch(1)
+        try {
+            eventually {model.uiState.value.initialSyncComplete}
+            source.next=snapshot("new-photo","old-photo")
+            source.fullGate.set(gate)
+            val start=android.os.SystemClock.elapsedRealtime()
+            withContext(Dispatchers.Main) {model.onMediaStoreChanged()}
+            withTimeout(750) {while(model.uiState.value.snapshot?.mediaItems?.firstOrNull()?.id!="new-photo") delay(5)}
+            assertEquals(1L,gate.count)
+            assertTrue(source.pageQueries.get()>0)
+            android.util.Log.i("GalleryArrivalCheck","Recent photo published in ${android.os.SystemClock.elapsedRealtime()-start} ms before full reconciliation")
+        } finally {gate.countDown();withContext(Dispatchers.Main) {model.viewModelScope.cancel()}}
+    }
+    @Test fun aStaleFullQueryCannotBlinkANewlyPublishedArrivalAway():Unit = runBlocking {
+        val original=snapshot("old-photo")
+        val source=Source(original)
+        val model=withContext(Dispatchers.Main) {GalleryMediaViewModel(source,access)}
+        val gate=CountDownLatch(1)
+        try {
+            eventually {model.uiState.value.initialSyncComplete}
+            delay(80)
+            source.fullGate.set(gate)
+            withContext(Dispatchers.Main) {model.requestFullRefresh()}
+            eventually {source.fullBlocked.get()>0}
+            source.next=snapshot("new-photo","old-photo")
+            withContext(Dispatchers.Main) {model.onMediaStoreChanged()}
+            withTimeout(750) {while(model.uiState.value.snapshot?.mediaItems?.firstOrNull()?.id!="new-photo") delay(5)}
+            gate.countDown()
+            repeat(60) {assertEquals("new-photo",model.uiState.value.snapshot?.mediaItems?.firstOrNull()?.id);delay(10)}
+        } finally {gate.countDown();withContext(Dispatchers.Main) {model.viewModelScope.cancel()}}
+    }
+    @Test fun warmReopeningPublishesArrivalsBeforeItsFullCatalogueFinishes():Unit=runBlocking {
+        val source=Source(snapshot("old-photo"))
+        val model=withContext(Dispatchers.Main) {GalleryMediaViewModel(source,access)}
+        val gate=CountDownLatch(1)
+        try {
+            eventually {model.uiState.value.initialSyncComplete}
+            delay(100)
+            source.next=snapshot("new-photo","old-photo")
+            source.fullGate.set(gate)
+            withContext(Dispatchers.Main) {model.requestFullRefresh()}
+            withTimeout(750) {while(model.uiState.value.snapshot?.mediaItems?.firstOrNull()?.id!="new-photo") delay(5)}
+            assertEquals(1L,gate.count)
+        }finally {gate.countDown();withContext(Dispatchers.Main) {model.viewModelScope.cancel()}}
+    }
+    @Test fun repeatedProviderEventsDoNotCancelEveryArrivalBeforePublication():Unit=runBlocking {
+        val source=Source(snapshot("old-photo"))
+        val model=withContext(Dispatchers.Main) {GalleryMediaViewModel(source,access)}
+        try {
+            eventually {model.uiState.value.initialSyncComplete}
+            source.next=snapshot("new-photo","old-photo")
+            val notifications=launch {repeat(100) {withContext(Dispatchers.Main) {model.onMediaStoreChanged()};delay(10)}}
+            withTimeout(650) {while(model.uiState.value.snapshot?.mediaItems?.firstOrNull()?.id!="new-photo") delay(5)}
+            assertTrue("Arrivals must be published before the provider stops sending metadata events",notifications.isActive)
+            notifications.cancelAndJoin()
+        }finally {withContext(Dispatchers.Main) {model.viewModelScope.cancel()}}
+    }
     @Test fun aBatchKeepsItsStableSnapshotAndReconcilesOnceAfterTheOutermostWrite() = runBlocking {
         val original = snapshot("existing-video")
         val source = Source(original)
@@ -80,11 +146,15 @@ class GalleryMutationRefreshTest {
         val fullQueries = AtomicInteger()
         val pageQueries = AtomicInteger()
         val failuresRemaining = AtomicInteger()
+        val fullGate=AtomicReference<CountDownLatch?>(null)
+        val fullBlocked=AtomicInteger()
         override fun cachedGallery(mediaKinds: Set<MediaKind>) = cached
         override fun loadGallery(mediaKinds: Set<MediaKind>): GallerySnapshot {
             fullQueries.incrementAndGet()
             if (failuresRemaining.getAndSet(0) > 0) error("Provider is committing a media batch")
-            return next
+            val captured=next
+            fullGate.getAndSet(null)?.let {fullBlocked.incrementAndGet();check(it.await(5,TimeUnit.SECONDS))}
+            return captured
         }
         override fun loadGalleryPage(mediaKinds: Set<MediaKind>, limit: Int, offset: Int): GallerySnapshot {
             pageQueries.incrementAndGet()

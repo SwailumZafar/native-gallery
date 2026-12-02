@@ -14,5 +14,8 @@ interface GalleryMediaSource {
     fun loadGalleryUncached(mediaKinds: Set<MediaKind>): GallerySnapshot = loadGallery(mediaKinds)
     fun loadGalleryPage(mediaKinds: Set<MediaKind>, limit: Int, offset: Int = 0): GallerySnapshot
     fun mergeLatestPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, latestPage: GallerySnapshot): GallerySnapshot
+    fun loadArrivalPage(mediaKinds: Set<MediaKind>, limit: Int): GallerySnapshot = loadGalleryPage(mediaKinds, limit)
+    fun mergeArrivalPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, arrivals: GallerySnapshot): GallerySnapshot =
+        mergeLatestPage(mediaKinds, baseSnapshot, arrivals)
     fun loadTrashedMedia(mediaKinds: Set<MediaKind>): List<RecentlyDeletedMedia>
 }

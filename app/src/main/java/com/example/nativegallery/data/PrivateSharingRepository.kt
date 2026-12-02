@@ -195,11 +195,7 @@ internal fun renderPrivateCopy(source: Bitmap, regions: List<PrivacyRegion>, sol
             ceil(region.right * source.width).toInt().coerceIn(1, source.width), ceil(region.bottom * source.height).toInt().coerceIn(1, source.height))
         if (solid || region.kind != PrivacyMaskKind.Face) canvas.drawRect(box, cover)
         else {
-            val pixelated = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-            try {
-                Canvas(pixelated).drawBitmap(source, box, Rect(0, 0, 8, 8), Paint(Paint.FILTER_BITMAP_FLAG))
-                canvas.drawBitmap(pixelated, null, box, Paint().apply { isFilterBitmap = false })
-            } finally { pixelated.recycle() }
+            drawPixelatedRegion(canvas, source, box)
         }
     }
     return output

@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GallerySnapshotRefreshPolicyTest {
+    @Test fun arrivalPagesKeepNewDownloadsWithOldCaptureDatesAndSkipUnchangedCandidates() {
+        val original=media("current",1000L)
+        val olderDownload=media("imported",1L)
+        val base=GallerySnapshot(listOf(original),emptyList())
+        assertTrue(GallerySnapshotRefreshPolicy.arrivalPageHasChanges(base,GallerySnapshot(listOf(olderDownload,original),emptyList())))
+        assertFalse(GallerySnapshotRefreshPolicy.arrivalPageHasChanges(base,GallerySnapshot(listOf(original),emptyList())))
+        assertTrue(GallerySnapshotRefreshPolicy.arrivalPageHasChanges(base,GallerySnapshot(listOf(original.copy(title="Changed")),emptyList())))
+    }
     @Test
     fun unchangedLatestPageSkipsMergeWork() {
         val items = listOf(media("new", 20L), media("old", 10L))

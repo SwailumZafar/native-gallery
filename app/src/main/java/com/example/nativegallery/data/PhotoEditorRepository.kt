@@ -4,21 +4,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.Path
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import com.example.nativegallery.model.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.ceil
-import kotlin.math.floor
+import kotlinx.coroutines.ensureActive
 import kotlin.math.max
 import kotlin.math.min
 
@@ -38,7 +31,18 @@ data class NormalizedEditPoint(val x: Float, val y: Float)
 data class PhotoEditStroke(
     val points: List<NormalizedEditPoint>,
     val color: Int = android.graphics.Color.RED,
-    val widthFraction: Float = 0.008f
+    val widthFraction: Float = 0.008f,
+    val kind: PhotoMarkupKind = PhotoMarkupKind.Pen,
+    val text: String = "",
+    val strength: Float = 1f
+)
+
+enum class PhotoMarkupKind { Pen, Arrow, Rectangle, Ellipse, Text, Blur, Pixelate }
+
+data class PhotoAdjustments(
+    val exposure: Float = 0f, val brightness: Float = 0f, val contrast: Float = 0f,
+    val highlights: Float = 0f, val shadows: Float = 0f, val saturation: Float = 0f,
+    val warmth: Float = 0f, val sharpness: Float = 0f
 )
 
 data class NormalizedCropRect(
@@ -96,11 +100,22 @@ data class PhotoEditRecipe(
     val rotationDegrees: Int = 0,
     val cropRect: NormalizedCropRect? = null,
     val filter: PhotoEditFilter = PhotoEditFilter.Original,
-    val strokes: List<PhotoEditStroke> = emptyList()
+    val strokes: List<PhotoEditStroke> = emptyList(),
+    val adjustments: PhotoAdjustments = PhotoAdjustments(),
+    val filterStrength: Float = 1f,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val straightenDegrees: Float = 0f,
+    val perspectiveHorizontal: Float = 0f,
+    val perspectiveVertical: Float = 0f
 )
 
 class PhotoEditorRepository(context: Context) {
     private val appContext = context.applicationContext
+
+    internal suspend fun loadPreview(mediaItem: MediaItem): Bitmap? = withContext(Dispatchers.IO) {
+        mediaItem.contentUri?.let { decodeBitmap(it, 1024) }
+    }
 
     suspend fun saveEditedCopy(
         mediaItem: MediaItem,
@@ -108,35 +123,27 @@ class PhotoEditorRepository(context: Context) {
     ): Uri? = withContext(Dispatchers.IO) {
         val sourceUri = mediaItem.contentUri ?: return@withContext null
         val decoded = decodeBitmap(sourceUri) ?: return@withContext null
-        var working = decoded
-
-        fun replaceWorking(next: Bitmap) {
-            if (next !== working && !working.isRecycled) working.recycle()
-            working = next
-        }
-
         return@withContext try {
-            replaceWorking(rotateBitmap(working, recipe.rotationDegrees))
-            recipe.cropRect?.let { cropRect ->
-                replaceWorking(cropBitmap(working, cropRect))
-            }
-            replaceWorking(applyFilter(working, recipe.filter))
-            replaceWorking(applyMarkup(working, recipe.strokes))
-            insertEditedBitmap(working, mediaItem.title)
+            val renderer = PhotoEditRenderer(decoded)
+            val workContext = kotlin.coroutines.coroutineContext
+            try {
+                val rendered = renderer.render(recipe) { workContext.ensureActive() }
+                try { insertEditedBitmap(rendered, mediaItem.title) } finally { rendered.recycle() }
+            } finally { renderer.close() }
         } finally {
-            if (!working.isRecycled) working.recycle()
+            decoded.recycle()
         }
     }
 
-    private fun decodeBitmap(uri: Uri): Bitmap? {
+    private fun decodeBitmap(uri: Uri, maxSide: Int = MaxEditSide): Bitmap? {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(appContext.contentResolver, uri)
                 ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val largestSide = max(info.size.width, info.size.height)
-                    if (largestSide > MaxEditSide) {
-                        val scale = MaxEditSide.toFloat() / largestSide
+                    if (largestSide > maxSide) {
+                        val scale = maxSide.toFloat() / largestSide
                         decoder.setTargetSize(
                             (info.size.width * scale).toInt().coerceAtLeast(1),
                             (info.size.height * scale).toInt().coerceAtLeast(1)
@@ -147,10 +154,10 @@ class PhotoEditorRepository(context: Context) {
                 val bitmap = appContext.contentResolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)
                     ?: return null
                 val largestSide = max(bitmap.width, bitmap.height)
-                if (largestSide <= MaxEditSide) {
+                if (largestSide <= maxSide) {
                     bitmap
                 } else {
-                    val scale = MaxEditSide.toFloat() / largestSide
+                    val scale = maxSide.toFloat() / largestSide
                     val scaled = Bitmap.createScaledBitmap(
                         bitmap,
                         (bitmap.width * scale).toInt().coerceAtLeast(1),
@@ -162,102 +169,6 @@ class PhotoEditorRepository(context: Context) {
                 }
             }
         }.getOrNull()
-    }
-
-    private fun cropBitmap(bitmap: Bitmap, cropRect: NormalizedCropRect): Bitmap {
-        val safe = cropRect.sanitized()
-        if (safe.isFullFrame()) return bitmap
-        val left = floor(safe.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
-        val top = floor(safe.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
-        val right = ceil(safe.right * bitmap.width).toInt().coerceIn(left + 1, bitmap.width)
-        val bottom = ceil(safe.bottom * bitmap.height).toInt().coerceIn(top + 1, bitmap.height)
-        return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
-    }
-
-    private fun rotateBitmap(bitmap: Bitmap, degrees: Int): Bitmap {
-        val normalized = ((degrees % 360) + 360) % 360
-        if (normalized == 0) return bitmap
-        val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
-
-    private fun applyFilter(bitmap: Bitmap, filter: PhotoEditFilter): Bitmap {
-        if (filter == PhotoEditFilter.Original) return bitmap
-        val colorMatrix = when (filter) {
-            PhotoEditFilter.Original -> ColorMatrix()
-            PhotoEditFilter.Vivid -> ColorMatrix().apply { setSaturation(1.28f) }
-            PhotoEditFilter.Mono -> ColorMatrix().apply { setSaturation(0f) }
-            PhotoEditFilter.Noir -> ColorMatrix(
-                floatArrayOf(
-                    0.28f, 0.93f, 0.09f, 0f, -18f,
-                    0.28f, 0.93f, 0.09f, 0f, -18f,
-                    0.28f, 0.93f, 0.09f, 0f, -18f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            PhotoEditFilter.Warm -> ColorMatrix(
-                floatArrayOf(
-                    1.08f, 0f, 0f, 0f, 8f,
-                    0f, 1.02f, 0f, 0f, 2f,
-                    0f, 0f, 0.90f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            PhotoEditFilter.Cool -> ColorMatrix(
-                floatArrayOf(
-                    0.92f, 0f, 0f, 0f, 0f,
-                    0f, 1.00f, 0f, 0f, 0f,
-                    0f, 0f, 1.10f, 0f, 6f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            PhotoEditFilter.Sepia -> ColorMatrix(
-                floatArrayOf(
-                    0.393f, 0.769f, 0.189f, 0f, 0f,
-                    0.349f, 0.686f, 0.168f, 0f, 0f,
-                    0.272f, 0.534f, 0.131f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            PhotoEditFilter.Fade -> ColorMatrix(
-                floatArrayOf(
-                    0.88f, 0f, 0f, 0f, 16f,
-                    0f, 0.88f, 0f, 0f, 16f,
-                    0f, 0f, 0.88f, 0f, 16f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-        }
-        return Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also { output ->
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                colorFilter = ColorMatrixColorFilter(colorMatrix)
-            }
-            Canvas(output).drawBitmap(bitmap, 0f, 0f, paint)
-        }
-    }
-
-    private fun applyMarkup(bitmap: Bitmap, strokes: List<PhotoEditStroke>): Bitmap {
-        if (strokes.isEmpty()) return bitmap
-        return bitmap.copy(Bitmap.Config.ARGB_8888, true).also { output ->
-            val canvas = Canvas(output)
-            strokes.forEach { stroke ->
-                if (stroke.points.size < 2) return@forEach
-                val path = Path()
-                val first = stroke.points.first()
-                path.moveTo(first.x * output.width, first.y * output.height)
-                stroke.points.drop(1).forEach { point ->
-                    path.lineTo(point.x * output.width, point.y * output.height)
-                }
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = stroke.color
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                    strokeWidth = max(output.width, output.height) * stroke.widthFraction
-                }
-                canvas.drawPath(path, paint)
-            }
-        }
     }
 
     private fun insertEditedBitmap(bitmap: Bitmap, sourceTitle: String): Uri? {

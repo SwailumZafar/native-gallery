@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -130,7 +132,11 @@ fun LockedMediaScreen(
     onRecovery: (String, String) -> Unit = { _, _ -> },
     onDeviceRecovery: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
-    onAddDecoySelected: (List<MediaItem>) -> Unit = {}
+    onAddDecoySelected: (List<MediaItem>) -> Unit = {},
+    autoLaunchBiometric: Boolean = true,
+    biometricEntryReady: Boolean = true,
+    lockableAlbums: List<com.example.nativegallery.model.Album> = emptyList(),
+    onLockAlbums: (List<com.example.nativegallery.model.Album>) -> Unit = {}
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var selectedMediaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -145,6 +151,8 @@ fun LockedMediaScreen(
     val pinchScaleAnim = remember { Animatable(1f) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val mediaIds = remember(lockedMediaItems) { lockedMediaItems.map { it.id }.toSet() }
+    var showAlbumPicker by remember { mutableStateOf(false) }
+    LaunchedEffect(isUnlocked) { if (!isUnlocked) showAlbumPicker = false }
     val gridRows = remember(lockedMediaItems, activeGridColumns) {
         lockedMediaItems.chunked(activeGridColumns)
     }
@@ -153,9 +161,18 @@ fun LockedMediaScreen(
         selectedMediaIds = emptySet()
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasDecoyPin && !requiresRecovery && lockoutRemainingMillis <= 0 && shouldAutoLaunchLockedMediaBiometric(isUnlocked, hasPin, biometricAvailable)) {
-            onBiometricUnlock()
+    var entryPromptShown by remember { mutableStateOf(false) }
+    val requestBiometric by rememberUpdatedState(onBiometricUnlock)
+    val launchBiometric = {
+        entryPromptShown = true
+        requestBiometric()
+    }
+    LaunchedEffect(autoLaunchBiometric, biometricEntryReady, isUnlocked, hasPin, biometricAvailable, requiresRecovery, lockoutRemainingMillis) {
+        if (autoLaunchBiometric && biometricEntryReady && !entryPromptShown &&
+            shouldPromptOnLockedMediaEntry(isUnlocked, hasPin, biometricAvailable, requiresRecovery, lockoutRemainingMillis)) {
+            // Let the menu's final opening frame draw before Android places the prompt over it.
+            androidx.compose.runtime.withFrameNanos { }
+            if (!entryPromptShown) launchBiometric()
         }
     }
     LaunchedEffect(mediaIds) {
@@ -302,7 +319,7 @@ fun LockedMediaScreen(
                             authInProgress = authInProgress,
                             onPinCreated = onPinCreated,
                             onPinUnlock = onPinUnlock,
-                            onBiometricUnlock = onBiometricUnlock,
+                            onBiometricUnlock = launchBiometric,
                             credentialKind = credentialKind, requiresRecovery = requiresRecovery,
                             hasRecovery = hasRecovery, recoveryPrompt = recoveryPrompt,
                             remainingMillis = lockoutRemainingMillis, onRecovery = onRecovery, onDeviceRecovery = onDeviceRecovery,
@@ -337,6 +354,12 @@ fun LockedMediaScreen(
                                             Text("Unlock method, recovery and decoy access", style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                FilledTonalButton(onClick = { showAlbumPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Filled.Add, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Lock albums")
                                 }
                                 Spacer(Modifier.height(16.dp))
                             }
@@ -425,6 +448,12 @@ fun LockedMediaScreen(
                     onDeleteSelected(selectedItems)
                 },
             )
+        }
+        if (isUnlocked && !isDecoy && showAlbumPicker) {
+            LockedAlbumPicker(lockableAlbums, onDismiss = { showAlbumPicker = false }, onLock = { albums ->
+                showAlbumPicker = false
+                onLockAlbums(albums)
+            })
         }
     }
 }
