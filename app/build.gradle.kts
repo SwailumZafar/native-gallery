@@ -36,9 +36,11 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 60
-        versionName = "0.9.57"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 62
+        versionName = "0.9.59"
+        testInstrumentationRunner = if (providers.gradleProperty("videoEditorReleaseSmoke").orNull == "true")
+            "com.example.nativegallery.ui.VideoEditorReleaseInstrumentation"
+        else "androidx.test.runner.AndroidJUnitRunner"
         targetDeviceAbi?.let { abi -> ndk { abiFilters += abi } }
 
         vectorDrawables {
@@ -118,6 +120,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
+    implementation("androidx.media3:media3-transformer:1.10.1")
+    implementation("androidx.media3:media3-effect:1.10.1")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("org.opencv:opencv:4.12.0")

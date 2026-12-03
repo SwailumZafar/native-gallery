@@ -39,6 +39,10 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -1246,8 +1250,7 @@ fun GalleryApp(
     }
 
     fun closePhotoEditor() {
-        editingMediaItem = null
-        editorEntryBitmap = null
+        // Retain the outgoing editor and its poster until navigation finishes fading.
         val viewerSession = editorViewerSession
         editorViewerSession = null
         navigationViewModel.closeEditor()
@@ -2601,7 +2604,7 @@ fun GalleryApp(
     }
 
     fun editPhoto(mediaItem: MediaItem) {
-        if (mediaItem.isVideo || mediaItem.contentUri == null) return
+        if (mediaItem.contentUri == null) return
         editorEntryBitmap = DisplayedBitmapCache.getForSource(mediaItem.contentUri, viewerSharedElementKey)
             ?: DisplayedBitmapCache.get(mediaItem.contentUri)
             ?: DisplayedBitmapCache.get(mediaItem.previewUri)
@@ -2897,6 +2900,13 @@ fun GalleryApp(
                             // Retain the real tab pages across folder/overlay visits. Recreating all
                             // three grids on every return competes with the closing hero animation.
                             val destinationTransition = updateTransition(destination, label = "gallery navigation")
+                            LaunchedEffect(destinationTransition.currentState, destinationTransition.targetState, destinationTransition.isRunning) {
+                                if (!destinationTransition.isRunning && destinationTransition.currentState != GalleryDestination.PhotoEditor &&
+                                    destinationTransition.targetState != GalleryDestination.PhotoEditor) {
+                                    editingMediaItem = null
+                                    editorEntryBitmap = null
+                                }
+                            }
                             val albumNavigation = destinationTransition.currentState == GalleryDestination.AlbumDetail ||
                                 destinationTransition.targetState == GalleryDestination.AlbumDetail
                             val useAlbumHero = albumNavigation && albumTransition != null
@@ -3428,6 +3438,15 @@ fun GalleryApp(
                             }
                             GalleryDestination.PhotoEditor -> {
                                 editingMediaItem?.let { mediaItem ->
+                                    if (mediaItem.isVideo) VideoEditorScreen(
+                                        mediaItem = mediaItem,
+                                        initialPreview = editorEntryBitmap,
+                                        onBack = ::closePhotoEditor,
+                                        onSaved = {
+                                            mediaViewModel.requestFullRefresh()
+                                            closePhotoEditor()
+                                        }
+                                    ) else
                                     PhotoEditorScreen(
                                         mediaItem = mediaItem,
                                         repository = photoEditorRepository,
@@ -5056,7 +5075,7 @@ private fun cleanupFileSize(bytes: Long): String {
 private const val LargeMediaThresholdBytes = 25L * 1024L * 1024L
 
 @Composable
-private fun UnifiedMenuIndexCard(
+internal fun UnifiedMenuIndexCard(
     progress: UnifiedScanProgress,
     backgroundEnabled: Boolean,
     peopleEnabled: Boolean,
@@ -5110,10 +5129,7 @@ private fun UnifiedMenuIndexCard(
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, borderColor)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -5133,7 +5149,12 @@ private fun UnifiedMenuIndexCard(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                if (showDetails && (hasTotal || progress.scanning || progress.paused)) {
+                AnimatedVisibility(
+                    visible = showDetails && (hasTotal || progress.scanning || progress.paused),
+                    enter = fadeIn(tween(180)) + expandHorizontally(tween(280, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(100)) + shrinkHorizontally(tween(240, easing = FastOutSlowInEasing)),
+                    label = "library percentage"
+                ) {
                     ScanPercentagePill(
                         count = progress.indexedCount,
                         total = progress.totalCount,
@@ -5142,10 +5163,31 @@ private fun UnifiedMenuIndexCard(
                         failedCount = progress.failedCount
                     )
                 }
-                if (complete) TextButton({ expanded = !expanded }) { Text(if (expanded) "Hide" else "Details") }
+                if (complete) TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.widthIn(min = 80.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = expanded,
+                        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
+                        label = "library details label"
+                    ) { isExpanded -> Text(if (isExpanded) "Hide" else "Details") }
+                }
             }
 
-            if (showDetails) {
+            AnimatedVisibility(
+                visible = showDetails,
+                enter = expandVertically(tween(300, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
+                    fadeIn(tween(180, delayMillis = 40)),
+                exit = shrinkVertically(tween(240, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) +
+                    fadeOut(tween(120)),
+                label = "library details"
+            ) {
+            // Keep the gap inside the animated content so the rows below never jump.
+            Column(
+                modifier = Modifier.padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             if (hasTotal || progress.scanning || progress.paused) {
                 ScanProgressTrack(
                     active = progress.scanning,
@@ -5226,6 +5268,7 @@ private fun UnifiedMenuIndexCard(
                 backgroundEnabled = backgroundEnabled,
                 complete = complete
             )
+            }
             }
         }
     }

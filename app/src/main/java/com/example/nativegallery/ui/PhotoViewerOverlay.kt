@@ -1388,9 +1388,9 @@ private fun ViewerActionBar(
             )
             ViewerActionButton(
                 icon = Icons.Outlined.Edit,
-                contentDescription = "Edit photo",
+                contentDescription = if (isPhoto) "Edit photo" else "Edit video",
                 label = "Edit",
-                enabled = isPhoto,
+                enabled = true,
                 modifier = Modifier.weight(1f),
                 onClick = onEdit
             )

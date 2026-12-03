@@ -15,45 +15,45 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.decodeUsefulPhoto
 import com.example.nativegallery.model.MediaItem
-import com.example.nativegallery.ui.components.DisplayedBitmapCache
-import com.example.nativegallery.ui.components.GalleryImage
-import com.example.nativegallery.ui.components.GalleryScreenHeader
-import com.example.nativegallery.ui.components.ImageLoadQuality
-import com.example.nativegallery.ui.components.MediaThumbnail
-import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
+import com.example.nativegallery.ui.components.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -72,7 +72,7 @@ private enum class CollageBackdrop(val label: String, val color: Color, val isDa
 }
 
 private enum class CollageAspect(val label: String, val ratio: Float) {
-    Square("1:1", 1f), Portrait("4:5", 0.8f), Story("9:16", 9f / 16f), Landscape("4:3", 4f / 3f)
+    Square("1:1", 1f), Portrait("4:5", .8f), Story("9:16", 9f / 16f), Landscape("4:3", 4f / 3f)
 }
 
 @Composable
@@ -93,12 +93,20 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
     var spacing by rememberSaveable { mutableFloatStateOf(8f) }
     var radius by rememberSaveable { mutableFloatStateOf(12f) }
     var fillPhotos by rememberSaveable { mutableStateOf(true) }
-    var panel by rememberSaveable { mutableStateOf("Layouts") }
+    var panel by rememberSaveable { mutableStateOf(CollagePanel.Layouts) }
     var exportEdge by rememberSaveable { mutableIntStateOf(2400) }
     var saving by remember { mutableStateOf(false) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val pickerPositions = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val pickerPositions = rememberSaveableStateHolder()
+    val gapInteraction = remember { MutableInteractionSource() }
+    val cornerInteraction = remember { MutableInteractionSource() }
+    val gapDragged by gapInteraction.collectIsDraggedAsState()
+    val gapPressed by gapInteraction.collectIsPressedAsState()
+    val cornerDragged by cornerInteraction.collectIsDraggedAsState()
+    val cornerPressed by cornerInteraction.collectIsPressedAsState()
+    val manipulating = gapDragged || gapPressed || cornerDragged || cornerPressed
+    val displayedBackdrop by animateColorAsState(backdrop.color, tween(220), label = "collage-backdrop")
 
     AnimatedFeatureDialog(onDismiss = { savedUri?.let(onSaved); onDismiss() }) { close ->
         fun back() {
@@ -112,127 +120,181 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
                     if (replacementIndex >= 0) "Choose a replacement for frame ${replacementIndex + 1}" else "Choose 2 to 9 photos · ${photos.size} selected"
                 } else "${photos.size} photos · Tap two frames to swap",
                 trailingContent = {
-                    if (!choosing) TextButton({ replacementIndex = -1; choosing = true }, enabled = !saving) { Text("Edit photos") }
+                    AnimatedVisibility(!choosing, enter = fadeIn(tween(160)) + expandHorizontally(tween(220)),
+                        exit = fadeOut(tween(100)) + shrinkHorizontally(tween(180))) {
+                        CollageAction("Edit photos", enabled = !saving, modifier = Modifier.padding(end = 12.dp), icon = Icons.Filled.AddPhotoAlternate) {
+                            replacementIndex = -1; choosing = true
+                        }
+                    }
                 })
-            if (choosing) {
-                pickerPositions.SaveableStateProvider("collage-picker") {
-                    FeaturePhotoPicker(selectable, selectedIds.toSet(), { item ->
-                        if (replacementIndex in selectedIds.indices) {
-                            val updated = selectedIds.toMutableList()
-                            val other = updated.indexOf(item.id)
-                            if (other >= 0) updated[other] = updated[replacementIndex]
-                            updated[replacementIndex] = item.id
-                            selectedIds = updated
-                            replacementIndex = -1; focusedIndex = -1; choosing = false
-                        } else {
-                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else
-                                if (selectedIds.size < 9) selectedIds + item.id else selectedIds
+            AnimatedContent(choosing, Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                transitionSpec = {
+                    (fadeIn(tween(200, 30)) + slideInVertically(tween(250, easing = FastOutSlowInEasing)) { it / 30 }) togetherWith
+                        (fadeOut(tween(130)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 40 })
+                }, label = "collage-picker-workspace") { picking ->
+                if (picking) {
+                    Column(Modifier.fillMaxSize()) {
+                        pickerPositions.SaveableStateProvider("collage-picker") {
+                            FeaturePhotoPicker(selectable, selectedIds.toSet(), { item ->
+                                if (replacementIndex in selectedIds.indices) {
+                                    val updated = selectedIds.toMutableList()
+                                    val other = updated.indexOf(item.id)
+                                    if (other >= 0) updated[other] = updated[replacementIndex]
+                                    updated[replacementIndex] = item.id
+                                    selectedIds = updated; replacementIndex = -1; focusedIndex = -1; choosing = false
+                                } else selectedIds = if (item.id in selectedIds) selectedIds - item.id else
+                                    if (selectedIds.size < 9) selectedIds + item.id else selectedIds
+                            }, Modifier.weight(1f).testTag("collage-picker"))
                         }
-                    }, Modifier.weight(1f).testTag("collage-picker"))
-                }
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${photos.size} / 9 selected", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                    if (selectedIds.isNotEmpty()) TextButton({ selectedIds = emptyList() }) { Text("Clear") }
-                    Button({ choosing = false; focusedIndex = -1 }, enabled = photos.size >= 2) { Text("Create collage") }
-                }
-            } else {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center) {
-                    val targetWidth = minOf(maxWidth, maxHeight * aspect.ratio)
-                    val canvasWidth by animateDpAsState(targetWidth, spring(dampingRatio = 0.95f, stiffness = 500f), label = "collage-width")
-                    val canvasHeight by animateDpAsState(targetWidth / aspect.ratio, spring(dampingRatio = 0.95f, stiffness = 500f), label = "collage-height")
-                    Surface(Modifier.size(canvasWidth, canvasHeight).testTag("collage-canvas"), color = backdrop.color,
-                        shape = RoundedCornerShape(12.dp), shadowElevation = 4.dp) {
-                        CollagePreview(photos, template, backdrop, spacing, radius, fillPhotos, focusedIndex) { index ->
-                            if (focusedIndex >= 0 && focusedIndex != index) {
-                                val updated = selectedIds.toMutableList()
-                                val old = updated[focusedIndex]; updated[focusedIndex] = updated[index]; updated[index] = old
-                                selectedIds = updated; focusedIndex = -1
-                            } else focusedIndex = if (focusedIndex == index) -1 else index
+                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AnimatedContent(photos.size, Modifier.weight(1f), transitionSpec = {
+                                fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                            }, label = "collage-photo-count") { count ->
+                                Text("$count / 9 selected", style = MaterialTheme.typography.labelLarge)
+                            }
+                            CollageAction("Clear", enabled = selectedIds.isNotEmpty()) { selectedIds = emptyList() }
+                            CollageAction("Create collage", enabled = photos.size >= 2, primary = true) { choosing = false; focusedIndex = -1 }
                         }
                     }
-                }
-                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (tab in listOf("Layouts", "Style", "Photos")) FilterChip(panel == tab, { panel = tab },
-                                { Text(tab) }, modifier = Modifier.weight(1f))
-                        }
-                        when (panel) {
-                            "Layouts" -> {
-                                LazyRow(Modifier.testTag("collage-layouts"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    itemsIndexed(CollageTemplate.entries, key = { _, it -> it.name }) { _, layout ->
-                                        LayoutChoice(layout, photos.size, template == layout) { template = layout }
+                } else {
+                    val controls: @Composable () -> Unit = {
+                        Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("collage-controls"), shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Column(Modifier.padding(8.dp)) {
+                                CollagePanelTabs(panel, !saving) { panel = it }
+                                Spacer(Modifier.height(6.dp))
+                                // The viewport stays the same size between tabs, preserving the preview.
+                                AnimatedContent(panel, Modifier.fillMaxWidth().height(if (LocalDensity.current.fontScale > 1.25f) 244.dp else 212.dp).clipToBounds(),
+                                    transitionSpec = {
+                                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                        (fadeIn(tween(180, 30)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { direction * it / 18 }) togetherWith
+                                            (fadeOut(tween(120)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -direction * it / 24 })
+                                    }, label = "collage-settings-panel") { active ->
+                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        when (active) {
+                                            CollagePanel.Layouts -> {
+                                                Text("Composition", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                LazyRow(Modifier.testTag("collage-layouts"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    itemsIndexed(CollageTemplate.entries, key = { _, it -> it.name }) { _, layout ->
+                                                        LayoutChoice(layout, photos.size, template == layout, !saving) { template = layout }
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                Text("Canvas format", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    CollageAspect.entries.forEach { option ->
+                                                        CollageChoice(option.label, aspect == option, { aspect = option }, enabled = !saving)
+                                                    }
+                                                }
+                                            }
+                                            CollagePanel.Style -> {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text("Background", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    AnimatedContent(backdrop.label, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+                                                        label = "collage-backdrop-name") { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                                                }
+                                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("collage-backdrops"), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    CollageBackdrop.entries.forEach { color ->
+                                                        CollageSwatch(color.label, color.color, backdrop == color, !saving) { backdrop = color }
+                                                    }
+                                                }
+                                                CollageStyleSlider("Gap", Icons.Filled.SpaceBar, spacing, 0f..18f, gapInteraction, !saving) { spacing = it }
+                                                CollageStyleSlider("Corners", Icons.Filled.RoundedCorner, radius, 0f..24f, cornerInteraction, !saving) { radius = it }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    CollageChoice("Fill frames", fillPhotos, { fillPhotos = true }, enabled = !saving)
+                                                    CollageChoice("Fit full photos", !fillPhotos, { fillPhotos = false }, enabled = !saving)
+                                                }
+                                            }
+                                            CollagePanel.Photos -> {
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    itemsIndexed(photos, key = { _, it -> it.id }) { index, photo ->
+                                                        MediaThumbnail(photo, Modifier.size(54.dp).animateItem(), selected = focusedIndex == index,
+                                                            onClick = { if (!saving) focusedIndex = if (focusedIndex == index) -1 else index })
+                                                    }
+                                                }
+                                                AnimatedContent(focusedIndex, transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
+                                                    label = "collage-focused-photo") { index ->
+                                                    Text(if (index >= 0) "Frame ${index + 1} selected" else "Choose a frame to replace or remove",
+                                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    CollageAction("Replace", !saving && focusedIndex in photos.indices, Modifier.weight(1f), Icons.Filled.SwapHoriz) {
+                                                        replacementIndex = focusedIndex; choosing = true
+                                                    }
+                                                    CollageAction("Remove", !saving && focusedIndex in photos.indices && photos.size > 2, Modifier.weight(1f)) {
+                                                        selectedIds = selectedIds.filterIndexed { index, _ -> index != focusedIndex }; focusedIndex = -1
+                                                    }
+                                                    CollageAction("Shuffle", !saving, Modifier.weight(1f), Icons.Filled.Shuffle) {
+                                                        selectedIds = selectedIds.shuffled(); focusedIndex = -1
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                Text("Output size", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    listOf(1600, 2400, 3200).forEach { edge -> CollageChoice("$edge px", exportEdge == edge, { exportEdge = edge }, enabled = !saving) }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for (option in CollageAspect.entries) FilterChip(aspect == option, { aspect = option }, { Text(option.label) })
+                            }
+                        }
+                    }
+                    val save: @Composable () -> Unit = {
+                        AnimatedVisibility(message != null, enter = fadeIn(tween(160)) + expandVertically(tween(220)),
+                            exit = fadeOut(tween(100)) + shrinkVertically(tween(180))) {
+                            Text(message.orEmpty(), Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        val interaction = remember { MutableInteractionSource() }
+                        Button(onClick = {
+                            if (!saving) {
+                                saving = true; message = null
+                                val snapshot = photos.toList()
+                                scope.launch {
+                                    try {
+                                        savedUri = renderAndSaveCollage(context, snapshot, template, backdrop.color.toArgb(), backdrop.isDark,
+                                            spacing / 320f, radius / 320f, aspect.ratio, fillPhotos, exportEdge)
+                                        if (savedUri != null) close() else message = "Could not save this collage. Please try again."
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { message = "A photo could not be opened. Replace it and try again." }
+                                    finally { saving = false }
                                 }
                             }
-                            "Style" -> {
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    for (color in CollageBackdrop.entries) Surface(
-                                        Modifier.size(36.dp).semantics { contentDescription = "Backdrop ${color.label}" }.clickable { backdrop = color },
-                                        shape = CircleShape, color = color.color,
-                                        border = BorderStroke(if (backdrop == color) 3.dp else 1.dp,
-                                            if (backdrop == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {}
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Gap", style = MaterialTheme.typography.labelSmall)
-                                    Slider(spacing, { spacing = it }, valueRange = 0f..18f, modifier = Modifier.weight(1f))
-                                    Text("Corners", style = MaterialTheme.typography.labelSmall)
-                                    Slider(radius, { radius = it }, valueRange = 0f..24f, modifier = Modifier.weight(1f))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(fillPhotos, { fillPhotos = true }, { Text("Fill frames") })
-                                    FilterChip(!fillPhotos, { fillPhotos = false }, { Text("Fit full photos") })
-                                }
-                            }
-                            else -> {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    itemsIndexed(photos, key = { _, it -> it.id }) { index, photo ->
-                                        MediaThumbnail(photo, Modifier.size(50.dp), selected = focusedIndex == index,
-                                            onClick = { focusedIndex = if (focusedIndex == index) -1 else index })
-                                    }
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton({ replacementIndex = focusedIndex; choosing = true }, enabled = focusedIndex in photos.indices) { Text("Replace") }
-                                    TextButton({ selectedIds = selectedIds.filterIndexed { index, _ -> index != focusedIndex }; focusedIndex = -1 },
-                                        enabled = focusedIndex in photos.indices && photos.size > 2) { Text("Remove") }
-                                    TextButton({ selectedIds = selectedIds.shuffled(); focusedIndex = -1 }) { Text("Shuffle") }
-                                }
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for (edge in listOf(1600, 2400, 3200)) FilterChip(exportEdge == edge, { exportEdge = edge }, { Text("$edge px") })
+                        }, enabled = !saving && photos.size >= 2, interactionSource = interaction,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 48.dp).solarScale(interaction, .98f, !saving),
+                            shape = RoundedCornerShape(14.dp)) {
+                            AnimatedContent(saving to exportEdge, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) }, label = "collage-save-state") { (busy, edge) ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    else Icon(Icons.Filled.SaveAlt, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (busy) "Saving collage…" else "Save collage · $edge px")
                                 }
                             }
                         }
                     }
-                }
-                message?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall) }
-                Button(onClick = {
-                    if (!saving) {
-                        saving = true; message = null
-                        val snapshot = photos.toList()
-                        scope.launch {
-                            try {
-                                savedUri = renderAndSaveCollage(context, snapshot, template, backdrop.color.toArgb(), backdrop.isDark,
-                                    spacing / 320f, radius / 320f, aspect.ratio, fillPhotos, exportEdge)
-                                if (savedUri != null) close() else message = "Could not save this collage. Please try again."
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { message = "A photo could not be opened. Replace it and try again." }
-                            finally { saving = false }
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val controlsWidth = minOf(360.dp, maxWidth * .45f)
+                        val canvas: @Composable (Modifier) -> Unit = { modifier ->
+                            CollageCanvas(photos, template, aspect.ratio, backdrop, displayedBackdrop, spacing, radius, fillPhotos,
+                                focusedIndex, manipulating, !saving, modifier) { index ->
+                                if (focusedIndex >= 0 && focusedIndex != index) {
+                                    val updated = selectedIds.toMutableList()
+                                    val old = updated[focusedIndex]; updated[focusedIndex] = updated[index]; updated[index] = old
+                                    selectedIds = updated; focusedIndex = -1
+                                } else focusedIndex = if (focusedIndex == index) -1 else index
+                            }
+                        }
+                        if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
+                            canvas(Modifier.weight(1f).fillMaxHeight())
+                            Column(Modifier.width(controlsWidth).fillMaxHeight().verticalScroll(rememberScrollState())) { controls(); save() }
+                        } else Column(Modifier.fillMaxSize()) {
+                            canvas(Modifier.weight(1f).fillMaxWidth()); controls(); save()
                         }
                     }
-                }, enabled = !saving && photos.size >= 2, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(14.dp)) {
-                    if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    else Icon(Icons.Filled.SaveAlt, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (saving) "Saving collage…" else "Save collage · $exportEdge px")
                 }
             }
         }
@@ -240,57 +302,95 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
 }
 
 @Composable
-private fun LayoutChoice(template: CollageTemplate, count: Int, selected: Boolean, onClick: () -> Unit) {
+private fun LayoutChoice(template: CollageTemplate, count: Int, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.width(76.dp).clickable(onClick = onClick).semantics { contentDescription = "Layout ${template.label}" },
-        shape = RoundedCornerShape(12.dp), color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-        border = if (selected) BorderStroke(1.5.dp, colors.primary) else null) {
-        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val interaction = remember { MutableInteractionSource() }
+    val background by animateColorAsState(if (selected) colors.primaryContainer else colors.surfaceContainerHigh, tween(180), label = "collage-layout-background")
+    val tint by animateColorAsState(if (selected) colors.primary else colors.onSurfaceVariant.copy(alpha = .5f), tween(180), label = "collage-layout-ink")
+    val outline by animateColorAsState(if (selected) colors.primary.copy(alpha = .7f) else colors.outlineVariant.copy(alpha = .35f), tween(180), label = "collage-layout-outline")
+    Surface(Modifier.width(80.dp).solarScale(interaction, .95f, enabled), shape = RoundedCornerShape(12.dp), color = background,
+        border = BorderStroke(1.dp, outline)) {
+        Column(Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, interactionSource = interaction,
+            indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .semantics { contentDescription = "Layout ${template.label}" }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             ComposeCanvas(Modifier.fillMaxWidth().height(42.dp)) {
                 collageSlots(count, template, size.width, size.height, 1f, 2f).forEach { slot ->
-                    drawRoundRect(if (selected) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f),
-                        androidx.compose.ui.geometry.Offset(slot.left, slot.top),
-                        androidx.compose.ui.geometry.Size(slot.width, slot.height),
-                        androidx.compose.ui.geometry.CornerRadius(2f))
+                    drawRoundRect(tint, androidx.compose.ui.geometry.Offset(slot.left, slot.top),
+                        androidx.compose.ui.geometry.Size(slot.width, slot.height), androidx.compose.ui.geometry.CornerRadius(2f))
                 }
             }
+            Spacer(Modifier.height(4.dp))
             Text(template.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun CollagePreview(photos: List<MediaItem>, template: CollageTemplate, backdrop: CollageBackdrop,
-    spacing: Float, radius: Float, fillPhotos: Boolean, focusedIndex: Int, onTap: (Int) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val slots = remember(photos.size, template, maxWidth, maxHeight, spacing) {
-            val gap = maxWidth.value * spacing / 320f
-            collageSlots(photos.size, template, maxWidth.value, maxHeight.value, gap + maxWidth.value * 0.015f, gap)
+private fun CollageCanvas(photos: List<MediaItem>, template: CollageTemplate, aspect: Float, backdrop: CollageBackdrop,
+    background: Color, spacing: Float, radius: Float, fillPhotos: Boolean, focused: Int, manipulating: Boolean,
+    enabled: Boolean, modifier: Modifier, onTap: (Int) -> Unit) {
+    BoxWithConstraints(modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        val ratio by animateFloatAsState(aspect, spring(.95f, 480f), label = "collage-aspect")
+        val width = minOf(maxWidth, maxHeight * ratio)
+        Surface(Modifier.size(width, width / ratio).testTag("collage-canvas"), color = background,
+            shape = RoundedCornerShape(12.dp), shadowElevation = 4.dp) {
+            CollagePreview(photos, template, aspect, backdrop, background, spacing, radius, fillPhotos, focused, manipulating, enabled, onTap)
         }
-        photos.forEachIndexed { index, photo -> key(photo.id) {
-            val slot = slots[index]
-            val left = animateDpAsState(slot.left.dp, spring(dampingRatio = 0.9f, stiffness = 500f), label = "frame-left")
-            val top = animateDpAsState(slot.top.dp, spring(dampingRatio = 0.9f, stiffness = 500f), label = "frame-top")
-            val width by animateDpAsState(slot.width.dp, spring(dampingRatio = 0.9f, stiffness = 500f), label = "frame-width")
-            val height by animateDpAsState(slot.height.dp, spring(dampingRatio = 0.9f, stiffness = 500f), label = "frame-height")
-            val frameColor = if (backdrop.isDark) Color(0xFF1F2128) else Color.White
-            val corner = (maxWidth.value * radius / 320f).dp
-            Surface(Modifier.offset { IntOffset(left.value.roundToPx(), top.value.roundToPx()) }.size(width, height)
-                .testTag("collage-frame-${index + 1}").clickable { onTap(index) },
-                shape = RoundedCornerShape(corner), color = if (template == CollageTemplate.Polaroid) frameColor else backdrop.color,
-                border = if (focusedIndex == index) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null) {
-                val polaroid = template == CollageTemplate.Polaroid
-                val inset = if (polaroid) (maxWidth.value * (spacing / 640f + 0.006f)).dp else 0.dp
+    }
+}
+
+@Composable
+private fun CollagePreview(photos: List<MediaItem>, template: CollageTemplate, aspect: Float, backdrop: CollageBackdrop,
+    background: Color, spacing: Float, radius: Float, fillPhotos: Boolean, focusedIndex: Int, manipulating: Boolean,
+    enabled: Boolean, onTap: (Int) -> Unit) {
+    // Animate normalized frames independently of the canvas size, avoiding cascaded size springs.
+    val slots = remember(photos.size, template, aspect, spacing) {
+        val height = 320f / aspect
+        collageSlots(photos.size, template, 320f, height, spacing + 4.8f, spacing).map {
+            Rect(it.left / 320f, it.top / height, it.right / 320f, it.bottom / height)
+        }
+    }
+    val retained = rememberAnimatedMediaRemoval(photos)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        retained.items.forEach { photo -> key(photo.id) {
+            val index = photos.indexOfFirst { it.id == photo.id }
+            val lastSlot = remember { mutableStateOf(slots.getOrElse(index.coerceAtLeast(0)) { Rect.Zero }) }
+            val target = slots.getOrNull(index) ?: lastSlot.value
+            SideEffect { if (index >= 0) lastSlot.value = target }
+            val slot by animateRectAsState(target, if (manipulating) snap() else spring(.95f, 480f), label = "collage-frame-position")
+            val reveal = remember { Animatable(if (photo.id in retained.arriving) 0f else 1f) }
+            val removed = photo.id in retained.departing
+            LaunchedEffect(removed) { reveal.animateTo(if (removed) 0f else 1f, tween(200)) }
+            val corner by animateFloatAsState(radius, if (manipulating) snap() else tween(180), label = "collage-corner")
+            val polaroid by animateFloatAsState(if (template == CollageTemplate.Polaroid) 1f else 0f, tween(240), label = "collage-polaroid")
+            val cardColor by animateColorAsState(if (backdrop.isDark) Color(0xFF1F2128) else Color.White, tween(220), label = "collage-card-color")
+            val captionColor by animateColorAsState(if (backdrop.isDark) Color.White.copy(alpha = .7f) else Color.Black.copy(alpha = .65f),
+                tween(200), label = "collage-caption-color")
+            val focusColor by animateColorAsState(if (index == focusedIndex && index >= 0) MaterialTheme.colorScheme.primary else Color.Transparent,
+                tween(150), label = "collage-frame-focus")
+            val frameWidth = maxWidth * slot.width.coerceAtLeast(.001f)
+            val frameHeight = maxHeight * slot.height.coerceAtLeast(.001f)
+            val shape = RoundedCornerShape(maxWidth * (corner / 320f))
+            Surface(Modifier.offset { IntOffset((maxWidth * slot.left).roundToPx(), (maxHeight * slot.top).roundToPx()) }
+                .size(frameWidth, frameHeight).graphicsLayer { alpha = reveal.value; scaleX = .96f + .04f * reveal.value; scaleY = scaleX }
+                .testTag("collage-frame-${index + 1}")
+                .then(if (removed) Modifier.clearAndSetSemantics { } else Modifier)
+                .bouncyClickable(enabled = enabled && index >= 0, pressedScale = .985f) { onTap(index) },
+                shape = shape, color = androidx.compose.ui.graphics.lerp(background, cardColor, polaroid), border = BorderStroke(2.dp, focusColor)) {
+                val inset = maxWidth * ((spacing / 640f + .006f) * polaroid)
+                val imageCorner = maxWidth * (corner / 320f * (1f - .5f * polaroid))
                 Column(Modifier.fillMaxSize().padding(inset)) {
-                    GalleryImage(photo.imageRes, photo.contentUri, "Collage photo ${index + 1}", Modifier.fillMaxWidth().weight(1f),
-                        cornerRadius = if (polaroid) corner / 2 else corner,
-                        contentScale = if (fillPhotos) ContentScale.Crop else ContentScale.Fit,
-                        thumbnailSize = 1024, loadQuality = ImageLoadQuality.HighQuality,
-                        backgroundColor = if (polaroid) frameColor else backdrop.color, fallbackImageUri = photo.previewUri,
-                        cacheRevision = mediaThumbnailCacheRevision(photo), initialBitmap = DisplayedBitmapCache.get(photo.contentUri))
-                    if (polaroid) Box(Modifier.fillMaxWidth().height(height * 0.14f), contentAlignment = Alignment.CenterStart) {
+                    Crossfade(fillPhotos, Modifier.fillMaxWidth().weight(1f), animationSpec = tween(220), label = "collage-photo-fit") { fill ->
+                        GalleryImage(photo.imageRes, photo.contentUri, "Collage photo ${index + 1}", Modifier.fillMaxSize(),
+                            cornerRadius = imageCorner, contentScale = if (fill) ContentScale.Crop else ContentScale.Fit,
+                            thumbnailSize = 1024, loadQuality = ImageLoadQuality.HighQuality,
+                            backgroundColor = androidx.compose.ui.graphics.lerp(background, cardColor, polaroid), fallbackImageUri = photo.previewUri,
+                            cacheRevision = mediaThumbnailCacheRevision(photo), initialBitmap = DisplayedBitmapCache.get(photo.contentUri))
+                    }
+                    Box(Modifier.fillMaxWidth().height(frameHeight * (.14f * polaroid)).clipToBounds().graphicsLayer { alpha = polaroid },
+                        contentAlignment = Alignment.CenterStart) {
                         Text(photo.dateLabel.ifBlank { "Memory" }, style = MaterialTheme.typography.labelSmall,
-                            color = if (backdrop.isDark) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.65f), maxLines = 1)
+                            color = captionColor, maxLines = 1)
                     }
                 }
             }

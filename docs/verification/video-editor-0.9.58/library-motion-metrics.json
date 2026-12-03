@@ -1,0 +1,20 @@
+{
+  "device": "RMX3852",
+  "date": "2026-12-03",
+  "version": "0.9.58",
+  "apkSha256": "13D6506706652A030B24FE03FCB90B1A04204A2F2019331A092AD8C2AA059EC5",
+  "scope": "Optimized app Menu Library expansion and collapse, with accessibility inspection between actions",
+  "source": "Android dumpsys gfxinfo after resetting the app frame counters",
+  "framesRendered": 108,
+  "deadlineMissedFrames": 2,
+  "jankyFramesPercent": 1.85,
+  "medianFrameMs": 7,
+  "p95FrameMs": 14,
+  "p99FrameMs": 31,
+  "followingHeadingTopPx": {
+    "collapsed": 860,
+    "expanded": 1403,
+    "collapsedAgain": 860
+  },
+  "limits": "One scripted interaction window on one phone; not a guarantee for every workload or device. Controlled-clock device testing separately verifies intermediate positions and interrupted reversal."
+}

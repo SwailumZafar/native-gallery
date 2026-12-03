@@ -1,0 +1,5 @@
+java.lang.AssertionError: Could not adjust Gap
+	at com.example.nativegallery.ui.VideoEditorReleaseInstrumentation.setSlider(VideoEditorReleaseInstrumentation.java:141)
+	at com.example.nativegallery.ui.VideoEditorReleaseInstrumentation.verifyCollage(VideoEditorReleaseInstrumentation.java:179)
+	at com.example.nativegallery.ui.VideoEditorReleaseInstrumentation.onStart(VideoEditorReleaseInstrumentation.java:275)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2628)

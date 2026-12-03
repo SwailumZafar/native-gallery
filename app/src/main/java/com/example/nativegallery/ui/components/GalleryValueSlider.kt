@@ -28,8 +28,9 @@ import kotlin.math.roundToInt
 @Composable
 fun GalleryValueSlider(value:Float,onValueChange:(Float)->Unit,modifier:Modifier=Modifier,
     valueRange:ClosedFloatingPointRange<Float> = 0f..1f,onValueChangeFinished:()->Unit={},enabled:Boolean=true,
-    hapticValue:((Float)->Int)?=null) {
-    val interaction=remember {MutableInteractionSource()}
+    hapticValue:((Float)->Int)?=null,interactionSource:MutableInteractionSource?=null) {
+    val defaultInteraction=remember {MutableInteractionSource()}
+    val interaction=interactionSource ?: defaultInteraction
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if(dragged || pressed) 1.12f else 1f,spring(dampingRatio=.9f,stiffness=600f),label="slider-handle")

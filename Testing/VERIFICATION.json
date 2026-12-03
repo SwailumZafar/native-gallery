@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-03",
+  "timezone": "Asia/Karachi",
+  "device": "RMX3852",
+  "androidApi": 35,
+  "app": {
+    "package": "com.swailumzafar.nativegallery",
+    "versionCode": 62,
+    "version": "0.9.59",
+    "optimized": true
+  },
+  "checks": {
+    "unitTests": 320,
+    "lintErrors": 0,
+    "lintWarnings": 18,
+    "videoDistinctCases": 19,
+    "collageDeviceCases": 3,
+    "collagePackagedLandscape": {
+      "p95Ms": 10.342641,
+      "verifiedPhotos": 4,
+      "passed": true,
+      "height": 1200,
+      "width": 1600,
+      "frames": 559,
+      "originalHashesUnchanged": true
+    },
+    "videoPackaged": {
+      "height": 320,
+      "width": 320,
+      "originalHashUnchanged": true,
+      "passed": true,
+      "durationMs": 6033
+    }
+  },
+  "artifacts": [
+    {
+      "file": "0.9.59/Gallery-0.9.59-debug.apk",
+      "sha256": "FB8BEC33326EE8E2ED75990A100CAD2AB55F1855384C7ECDEFCF403A895C853F"
+    },
+    {
+      "file": "0.9.59/Gallery-0.9.59-optimized.apk",
+      "sha256": "90F06735C8B303524C9CC74F475CC552BB30561392EFE7E3A45E760998DC75B4"
+    },
+    {
+      "file": "0.9.59/Gallery-0.9.59-packaged-tests.apk",
+      "sha256": "526BE2DE44A71CE17903A7D51470CBC3D569963761BFB19D5CDA07555D03BFE8"
+    },
+    {
+      "file": "0.9.59/Gallery-0.9.59-ui-tests.apk",
+      "sha256": "5B6456F36E864A0DABDE94A1374CE760C2EAF2BA419246C264FE8E2BC207A1C6"
+    }
+  ],
+  "preserved": [
+    "Source tests",
+    "Fixture assets",
+    "Matching app and test APKs",
+    "Screenshots and sample export",
+    "Run-Checks.ps1",
+    "Installed test helper"
+  ],
+  "limits": "Generated media on one physical phone. Nineteen distinct video cases passed, with import and Gallery entry rerun separately. Frame timing covers the recorded Collage interaction window."
+}

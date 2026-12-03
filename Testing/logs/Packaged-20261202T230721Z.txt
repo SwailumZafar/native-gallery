@@ -1,0 +1,2 @@
+OK (optimized crop/filter/export): 320x320, 6033 ms; original unchanged
+OK (optimized Collage Studio in landscape): 1600x1200; four photos, style sliders, fit mode and background verified; originals unchanged; frames=559, p95Ms=10.342641

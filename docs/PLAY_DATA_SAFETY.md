@@ -49,6 +49,7 @@ Sources:
 | `WRITE_EXTERNAL_STORAGE` (Android 8–9 only) | Complete user-requested legacy media moves and deletion. |
 | `MANAGE_MEDIA` (Android 12+) | Optional special access that can reduce repeated system confirmations for media changes; the user enables it in Android Settings and the gallery retains the normal confirmation fallback. |
 | `USE_BIOMETRIC` | Let Android authenticate the user before vault access. |
+| `RECORD_AUDIO` | Optional, user-started voiceover recording in the video editor; audio is processed locally and included only in the user's edited copy. |
 
 Media modification and deletion use Android's system-controlled MediaStore
 confirmation flow where required. `MANAGE_MEDIA` is not ordinary photo-library

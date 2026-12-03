@@ -1,6 +1,6 @@
 # Luma Nook Privacy Policy
 
-Effective date: July 30, 2026
+Effective date: December 2, 2026
 
 Luma Nook is designed to organize and protect photos and videos primarily
 on your Android device. The application does not require an account and does
@@ -21,6 +21,12 @@ representations are stored in app-private storage excluded from backups. They
 are not uploaded. Hidden albums and locked media are excluded from People;
 their cached face records are removed when the library index refreshes.
 Use "Turn off People and clear face data" in Albums to delete this local index.
+
+Video editing, object tracking, imported music, and voiceover processing run on
+the device. The microphone is used only when you start recording a voiceover.
+Recordings and unfinished exports are held in app-private temporary storage;
+saved edits and frames are written as new files in shared media storage. The
+editor does not send video, music, or microphone audio to a cloud service.
 
 Locked-media files and the information required to manage them are stored in
 the app's private storage and protected using Android Keystore-backed
@@ -66,6 +72,8 @@ media created by another app. On supported Android versions, you may optionally
 enable Android's special media-management access to reduce repeated confirmation
 screens; disabling it preserves the normal system confirmation flow. Biometric
 permission is used only when you enable biometric vault access.
+Microphone permission is optional and is requested when you choose to record
+a video voiceover. Other editing tools work without microphone access.
 
 You can revoke permissions at any time in Android Settings. Some gallery
 features will stop working when the related permission is revoked.
