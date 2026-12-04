@@ -107,7 +107,7 @@ internal fun rememberGridThumbnailDetail(
     return bitmap
 }
 
-private suspend fun decodeGridThumbnail(context: Context, uri: Uri, width: Int, height: Int): Bitmap? =
+internal suspend fun decodeGridThumbnail(context: Context, uri: Uri, width: Int, height: Int): Bitmap? =
     withContext(gridDetailDispatcher) {
         val budget = (Runtime.getRuntime().maxMemory() / 128L).coerceIn(750_000L, 2_000_000L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

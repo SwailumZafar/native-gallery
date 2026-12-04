@@ -13,16 +13,45 @@ Open PowerShell in this repository:
 .\Testing\Run-Checks.ps1 -Check Collage
 .\Testing\Run-Checks.ps1 -Check All
 .\Testing\Run-Checks.ps1 -Check Packaged
+.\Testing\Run-Checks.ps1 -Check Resume -Device 'PHONE_IP:PORT'
+.\Testing\Run-Checks.ps1 -Check Launch -Device 'PHONE_IP:PORT'
+.\Testing\Run-Checks.ps1 -Check Intro -Device 'PHONE_IP:PORT'
+.\Testing\Run-Checks.ps1 -Check Interaction -Device 'PHONE_IP:PORT'
 ```
 
 The script selects the single connected ADB device and reuses exact APK hash
 matches already installed. If there is more than one connected device,
 pass `-Device` with its exact identifier from `adb devices -l`.
+If another development tool owns a separate ADB server, pass its port explicitly,
+for example `-AdbPort 5038 -Device '30e49129'`. The script does not stop that server.
 
 `Video`, `Collage`, and `All` install the matching debug APK and standard test
 helper. `Packaged` installs the optimized APK and SDK-only helper and exercises
 video crop/filter/export plus Collage Studio in landscape. Installs preserve
 app data; the script does not uninstall Gallery or the helper.
+
+`Intro` uses 0.9.61 and includes a deliberate main-thread stall while the intro
+continues rendering on its own surface. `Launch` now uses the 0.9.61 optimized
+app and SDK-only helper to measure the intro's actual presentation intervals.
+`Interaction` adds vault source hiding/restoration, resume quiet-window scheduling,
+retained thumbnail quality and provider-reconciliation checks (19 device cases).
+The 0.9.60 artifacts are retained; pass `-Version 0.9.60` to repeat that version.
+
+`Resume` uses the saved 0.9.60 debug app and helper. It checks retained image
+visibility through metadata changes, consistent tall-photo crops, the iris frames,
+a real task background/foreground cycle with a new generated photo, the updated
+album cover on return, and existing thumbnail performance checks. `Launch` uses
+the selected optimized app with the SDK-only launch helper. It saves actual
+display frames and measures intro surface presentation intervals. For a read-only inspection
+of an existing album, add `-InspectAlbum 'Album name' -InspectTitle 'filename.jpg'`.
+Existing Video/Collage checks retain their 0.9.59 defaults; `-Version` overrides it.
+Actual phone captures stay local because album covers can contain personal media.
+Use `-NoCapture` with `Launch` to measure intro pacing without screenshot or
+mid-animation accessibility-inspector overhead.
+
+To rebuild the launch helper after the standard helper has been saved, run
+`./gradlew.bat :app:assembleDebugAndroidTest -PgalleryLaunchSmoke=true -PtargetDeviceAbi=arm64-v8a`
+and save its APK as `Testing/0.9.61/Gallery-0.9.61-launch-tests.apk`.
 
 Unlock the phone and approve any normal Realme installation prompt. Files has
 its own App Lock; unlock it when testing music and additional-video import.

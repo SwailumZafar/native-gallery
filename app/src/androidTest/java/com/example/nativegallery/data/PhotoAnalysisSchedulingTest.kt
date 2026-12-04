@@ -20,6 +20,30 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class PhotoAnalysisSchedulingTest {
+    @Test fun returningToTheUiRestartsTheQuietWindowBeforeAnalysis(): Unit = runBlocking {
+        PhotoAnalysisWork.setUiVisible(false)
+        PhotoAnalysisWork.setInteractionBusy(false)
+        PhotoAnalysisWork.setTouching(false)
+        PhotoAnalysisWork.setDocumentsScrolling(false)
+        delay(400)
+        try {
+            PhotoAnalysisWork.setUiVisible(true)
+            val analysis=async { PhotoAnalysisWork.awaitUiIdle() }
+            delay(250)
+            assertFalse("Resume must leave room for the first interaction",analysis.isCompleted)
+            PhotoAnalysisWork.setTouching(true)
+            delay(900)
+            assertFalse("Touch must continue to pause analysis",analysis.isCompleted)
+            PhotoAnalysisWork.setTouching(false)
+            val released=SystemClock.elapsedRealtime()
+            withTimeout(2500) {analysis.await()}
+            assertTrue("Analysis resumes only after the foreground settles",SystemClock.elapsedRealtime()-released>=950)
+        } finally {
+            PhotoAnalysisWork.setTouching(false)
+            PhotoAnalysisWork.setUiVisible(false)
+        }
+    }
+
     @Test fun touchAndDocumentFlingBlockBothScannersUntilSettled(): Unit = runBlocking {
         PhotoAnalysisWork.setPeopleAllowed(true)
         PhotoAnalysisWork.setInteractionBusy(false)

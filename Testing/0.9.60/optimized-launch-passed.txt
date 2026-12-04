@@ -1,0 +1,3 @@
+Performing Streamed Install
+Success
+OK (Gallery launch/aperture/Albums/warm return): frames=259, p95Ms=26.645679; captures retained in externalFiles/launch-verification

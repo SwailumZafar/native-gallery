@@ -1,0 +1,14 @@
+{
+  "version": "0.9.61",
+  "versionCode": 64,
+  "unitTestsPassed": 323,
+  "interactionDeviceTestsPassed": 19,
+  "introDurationMs": 2100,
+  "introPostedFrames": 232,
+  "introP95IntervalMs": 15.730625,
+  "introMaxIntervalMs": 44.153021,
+  "scrollBeforeResumeP95Ms": 12,
+  "scrollAfter45SecondResumeP95Ms": 13,
+  "scrollAfterCriticalTrimP95Ms": 11,
+  "optimizedInstalledSha256": "41B87D006EF65AB6FF37E2D54EF77262C115A2F8B7A441DCF003AF96B214B67D"
+}

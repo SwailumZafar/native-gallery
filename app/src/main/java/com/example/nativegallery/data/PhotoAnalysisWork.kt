@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Analysis never shares the UI/thumbnail worker pool, and yields at photo boundaries. */
 internal object PhotoAnalysisWork {
     private const val QUIET_WINDOW_MS = 350L
+    private const val FOREGROUND_QUIET_WINDOW_MS = 1000L
     private val WORKER_POOL_SIZE = Runtime.getRuntime().availableProcessors().coerceIn(4, 6)
 
     private fun workerThreadFactory(namePrefix: String, priority: Int, numbered: Boolean = true): ThreadFactory {
@@ -72,8 +73,12 @@ internal object PhotoAnalysisWork {
     @Volatile private var uiVisible = false
 
     fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        quietSince = safeElapsedRealtimeMs()
         uiVisible = visible
     }
+
+    private fun quietWindowMillis(): Long = if (uiVisible) FOREGROUND_QUIET_WINDOW_MS else QUIET_WINDOW_MS
 
     @Volatile
     private var quietSince = safeElapsedRealtimeMs() - QUIET_WINDOW_MS
@@ -107,18 +112,18 @@ internal object PhotoAnalysisWork {
             // Steady-state scans take a zero-allocation volatile fast path.
             if (idle.value && !touching.value && !documentsScrolling.value &&
                 (!needsPeople || peopleAllowed.value) &&
-                safeElapsedRealtimeMs() - quietSince >= QUIET_WINDOW_MS
+                safeElapsedRealtimeMs() - quietSince >= quietWindowMillis()
             ) {
                 return
             }
             combine(peopleAllowed, idle, touching, documentsScrolling) { allowed, settled, pressed, scrolling ->
                 (!needsPeople || allowed) && settled && !pressed && !scrolling
             }.first { it }
-            val remaining = QUIET_WINDOW_MS - (safeElapsedRealtimeMs() - quietSince)
+            val remaining = quietWindowMillis() - (safeElapsedRealtimeMs() - quietSince)
             if (remaining > 0L) delay(remaining)
             if (idle.value && !touching.value && !documentsScrolling.value &&
                 (!needsPeople || peopleAllowed.value) &&
-                safeElapsedRealtimeMs() - quietSince >= QUIET_WINDOW_MS
+                safeElapsedRealtimeMs() - quietSince >= quietWindowMillis()
             ) {
                 return
             }

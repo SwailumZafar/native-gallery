@@ -1,0 +1,44 @@
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryResumePreviewDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=1
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.GalleryResumePreviewDeviceTest:
+INSTRUMENTATION_STATUS: test=aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryResumePreviewDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=1
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Loaded image must stay visible when the pending file metadata settles: Color(0.0, 0.0, 0.0, 1.0, sRGB IEC61966-2.1)
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange$assertVisible(GalleryResumePreviewDeviceTest.kt:40)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange(GalleryResumePreviewDeviceTest.kt:44)
+
+INSTRUMENTATION_STATUS: stream=
+Error in aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange(com.example.nativegallery.ui.GalleryResumePreviewDeviceTest):
+java.lang.AssertionError: Loaded image must stay visible when the pending file metadata settles: Color(0.0, 0.0, 0.0, 1.0, sRGB IEC61966-2.1)
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange$assertVisible(GalleryResumePreviewDeviceTest.kt:40)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange(GalleryResumePreviewDeviceTest.kt:44)
+
+INSTRUMENTATION_STATUS: test=aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_RESULT: stream=
+
+Time: 1.281
+There was 1 failure:
+1) aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange(com.example.nativegallery.ui.GalleryResumePreviewDeviceTest)
+java.lang.AssertionError: Loaded image must stay visible when the pending file metadata settles: Color(0.0, 0.0, 0.0, 1.0, sRGB IEC61966-2.1)
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange$assertVisible(GalleryResumePreviewDeviceTest.kt:40)
+	at com.example.nativegallery.ui.GalleryResumePreviewDeviceTest.aRetainedArrivalStaysVisibleWhenItsRevisionAndUriChange(GalleryResumePreviewDeviceTest.kt:44)
+
+FAILURES!!!
+Tests run: 1,  Failures: 1
+
+
+INSTRUMENTATION_CODE: -1

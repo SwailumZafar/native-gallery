@@ -36,11 +36,15 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
-        versionName = "0.9.59"
-        testInstrumentationRunner = if (providers.gradleProperty("videoEditorReleaseSmoke").orNull == "true")
-            "com.example.nativegallery.ui.VideoEditorReleaseInstrumentation"
-        else "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 64
+        versionName = "0.9.61"
+        testInstrumentationRunner = when {
+            providers.gradleProperty("galleryLaunchSmoke").orNull == "true" ->
+                "com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation"
+            providers.gradleProperty("videoEditorReleaseSmoke").orNull == "true" ->
+                "com.example.nativegallery.ui.VideoEditorReleaseInstrumentation"
+            else -> "androidx.test.runner.AndroidJUnitRunner"
+        }
         targetDeviceAbi?.let { abi -> ndk { abiFilters += abi } }
 
         vectorDrawables {

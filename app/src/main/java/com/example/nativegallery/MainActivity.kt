@@ -2,6 +2,7 @@ package com.example.nativegallery
 
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
@@ -9,10 +10,12 @@ import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -32,6 +37,7 @@ import com.example.nativegallery.data.GallerySettings
 import com.example.nativegallery.data.GallerySettingsRepository
 import com.example.nativegallery.data.GalleryThemeMode
 import com.example.nativegallery.ui.GalleryApp
+import com.example.nativegallery.ui.PhotoLaneIntro
 import com.example.nativegallery.ui.components.VideoThumbnailDecoderHost
 import com.example.nativegallery.ui.theme.GalleryTheme
 import kotlinx.coroutines.flow.first
@@ -50,7 +56,14 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        val freshLauncher = savedInstanceState == null &&
+            intent.action == Intent.ACTION_MAIN &&
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         setContent {
+            var introVisible by remember { mutableStateOf(freshLauncher) }
+            var galleryStarted by remember { mutableStateOf(!freshLauncher) }
+            var initialGalleryReady by remember { mutableStateOf(false) }
+            BackHandler(enabled = introVisible) { }
             val settingsRepository = remember { GallerySettingsRepository(this) }
             var gallerySettings by remember { mutableStateOf(settingsRepository.initialSettings()) }
             val systemInDarkTheme = isSystemInDarkTheme()
@@ -98,8 +111,8 @@ class MainActivity : ComponentActivity() {
 
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !renderedDarkTheme
-                    isAppearanceLightNavigationBars = !renderedDarkTheme
+                    isAppearanceLightStatusBars = !introVisible && !renderedDarkTheme
+                    isAppearanceLightNavigationBars = !introVisible && !renderedDarkTheme
                 }
             }
 
@@ -110,6 +123,7 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(Color(0xFF0B0D16))
                     .drawWithContent {
                         if (themeSnapshotPending) {
                             previousThemeFrame.record {
@@ -127,13 +141,26 @@ class MainActivity : ComponentActivity() {
                         }
                     }
             ) {
-                VideoThumbnailDecoderHost(themeChanging = themeTransitionActive)
-                GalleryTheme(darkTheme = renderedDarkTheme, palette = renderedPalette) {
-                    GalleryApp(
-                        settings = gallerySettings,
-                        onInitialPresentationReady = ::setGalleryPresentationReady,
-                        onSettingsChange = onGallerySettingsChange
-                    )
+                if (galleryStarted) {
+                Box(Modifier.fillMaxSize().then(if (introVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
+                    VideoThumbnailDecoderHost(themeChanging = themeTransitionActive)
+                    GalleryTheme(darkTheme = renderedDarkTheme, palette = renderedPalette) {
+                        GalleryApp(
+                            settings = gallerySettings,
+                            startInAlbums = freshLauncher,
+                            onInitialPresentationReady = { ready ->
+                                setGalleryPresentationReady(ready)
+                                initialGalleryReady = ready
+                            },
+                            onSettingsChange = onGallerySettingsChange
+                        )
+                    }
+                }
+                }
+                if (introVisible) {
+                    PhotoLaneIntro(ready = initialGalleryReady,
+                        onFirstFrame = { galleryStarted = true },
+                        onFinished = { introVisible = false })
                 }
             }
         }
@@ -170,6 +197,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyPerformanceMode(performanceModeEnabled)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.postOnAnimation {
+            if (isFinishing || isDestroyed || !window.decorView.hasWindowFocus()) return@postOnAnimation
+            // OEM Recents transitions can replace the surface after onResume. Reassert
+            // the preference once the focused window is drawable, respecting the setting.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && performanceModeEnabled) {
+                requestFrameRate(window.decorView, 0f)
+            }
+            applyPerformanceMode(performanceModeEnabled)
+        }
     }
 
     private fun applyPerformanceMode(enabled: Boolean) {

@@ -280,7 +280,10 @@ internal fun thumbnailCacheIdentityUri(
     isVideo: Boolean,
     cacheRevision: String?
 ): Uri {
-    if (!isVideo) return uri
+    // Photo providers may hand out cropped/embedded previews. Version the new original-
+    // geometry posters too, and never reuse pixels from a pending file's older revision.
+    if (!isVideo) return if (cacheRevision == null) uri else
+        uri.buildUpon().fragment("photo-preview-v2:$cacheRevision").build()
     return uri.buildUpon()
         .fragment("$VideoPosterCacheVersion:${cacheRevision.orEmpty()}")
         .build()
@@ -750,7 +753,12 @@ fun GalleryImage(
     )
     val detailBitmap = rememberGridThumbnailDetail(imageUri, cacheRevision, renderedSize.width, renderedSize.height,
         enabled = sharpenThumbnail && !isVideo && !cachedOnly && contentScale == ContentScale.Crop)
-    val bitmap = detailBitmap ?: imageState.bitmap ?: initialBitmap?.takeUnless { it.isRecycled }
+    val resolvedBitmap = detailBitmap ?: imageState.bitmap ?: initialBitmap?.takeUnless { it.isRecycled }
+    var retainedBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
+    if (resolvedBitmap != null && retainedBitmap !== resolvedBitmap) retainedBitmap = resolvedBitmap
+    // A provider revision starts a fresh cache request, not a fresh visual tile. Keep the
+    // last good pixels for this URI while its completed-file metadata is being reconciled.
+    val bitmap = resolvedBitmap ?: retainedBitmap?.takeUnless { it.isRecycled }
     val fallbackBitmap = rememberContentUriBitmap(
         imageUri = fallbackImageUri?.takeUnless { it == imageUri },
         thumbnailSize = min(thumbnailSize, 512),
@@ -763,15 +771,15 @@ fun GalleryImage(
     ).bitmap
     val displayedBitmap = bitmap ?: fallbackBitmap
     val replacement = if (animateImageChanges) rememberImageReplacement(imageUri, cacheRevision, displayedBitmap) else null
-    var revealRequested by remember(imageUri, cacheRevision) { mutableStateOf(animateImageOnLoad) }
+    var revealRequested by remember(imageUri) { mutableStateOf(animateImageOnLoad) }
     if (animateImageOnLoad && !revealRequested) revealRequested = true
     val animateReveal = revealRequested && replacement?.hadPrevious != true
     val revealModifier = if (animateReveal) {
         val available = displayedBitmap != null || imageRes != null
-        val reveal = remember(imageUri, cacheRevision) {
+        val reveal = remember(imageUri) {
             androidx.compose.animation.core.Animatable(0f)
         }
-        LaunchedEffect(available) {
+        LaunchedEffect(reveal, available) {
             if (available) reveal.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 480f))
             else reveal.snapTo(0f)
         }
@@ -1445,7 +1453,7 @@ private fun sampleSizeFor(width: Int, height: Int, maxSide: Int): Int {
     return sampleSize
 }
 
-private fun loadThumbnail(
+internal fun loadThumbnail(
     context: Context,
     imageUri: Uri,
     thumbnailSize: Int,
@@ -1454,6 +1462,11 @@ private fun loadThumbnail(
 ): Bitmap? {
     val resolver = context.contentResolver
     val videoSource = isVideo
+    if (!videoSource) {
+        // Use the same oriented original as the detail pass. OEM loadThumbnail crops can
+        // differ from it, making tall photos visibly reframe when the sharper image arrives.
+        loadHighQualityBitmap(context, imageUri, thumbnailSize)?.let { return it }
+    }
     val platformThumbnail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         runCatching {
             resolver.loadThumbnail(imageUri, Size(thumbnailSize, thumbnailSize), null)

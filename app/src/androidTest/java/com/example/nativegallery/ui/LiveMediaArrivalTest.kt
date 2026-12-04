@@ -64,8 +64,8 @@ class LiveMediaArrivalTest {
         val original = (0..5).map { index -> MediaItem("moving-$index", "fixture", MediaType.Photo, "Photo $index", "",
             contentUri = Uri.parse("content://arrival/moving-${System.nanoTime()}-$index")) }
         val added = original.first().copy(id = "added", title = "Added", contentUri = Uri.parse("content://arrival/added-${System.nanoTime()}"))
-        original.forEachIndexed { index, item -> seed(item.contentUri!!, if (index == 0) android.graphics.Color.RED else android.graphics.Color.GREEN, 384) }
-        seed(added.contentUri!!, android.graphics.Color.BLUE, 384)
+        original.forEachIndexed { index, item -> seed(mediaThumbnailCacheUri(item)!!, if (index == 0) android.graphics.Color.RED else android.graphics.Color.GREEN, 384) }
+        seed(mediaThumbnailCacheUri(added)!!, android.graphics.Color.BLUE, 384)
         var incoming by mutableStateOf(original)
         try {
             rule.setContent { GalleryTheme {
@@ -91,7 +91,7 @@ class LiveMediaArrivalTest {
             assertEquals(Color.Blue, finished[finished.width / 6, finished.width / 6])
         } finally {
             rule.mainClock.autoAdvance = true
-            (original + added).forEach { ThumbnailMemoryCache.remove(ThumbnailMemoryCache.key(it.contentUri!!, 384)) }
+            (original + added).forEach { ThumbnailMemoryCache.remove(ThumbnailMemoryCache.key(mediaThumbnailCacheUri(it)!!, 384)) }
         }
     }
 }

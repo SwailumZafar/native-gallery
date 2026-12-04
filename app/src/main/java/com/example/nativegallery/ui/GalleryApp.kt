@@ -390,6 +390,7 @@ private val GalleryMediaBoundsTransform = BoundsTransform { _, _ ->
 @Composable
 fun GalleryApp(
     settings: GallerySettings,
+    startInAlbums: Boolean = false,
     onInitialPresentationReady: (Boolean) -> Unit = {},
     onSettingsChange: (GallerySettings) -> Unit
 ) {
@@ -422,7 +423,7 @@ fun GalleryApp(
     val mediaUiState by mediaViewModel.uiState.collectAsStateWithLifecycle()
     val navigationRepository = remember(context) { GalleryNavigationRepository(context) }
     val navigationViewModel: GalleryNavigationViewModel = viewModel(
-        factory = remember(navigationRepository) { GalleryNavigationViewModelFactory(navigationRepository) }
+        factory = remember(navigationRepository) { GalleryNavigationViewModelFactory(navigationRepository, startInAlbums) }
     )
     val navigationUiState by navigationViewModel.uiState.collectAsStateWithLifecycle()
     val viewerSessionViewModel: GalleryViewerSessionViewModel = viewModel()
@@ -618,7 +619,16 @@ fun GalleryApp(
     }
     LaunchedEffect(anyTransitionActive, viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState, photosListState, albumsListState, albumDetailListState) {
         snapshotFlow {
-            val moving = anyTransitionActive || mainPagerState.isScrollInProgress
+            val gridMoving = !viewerVisible && when (destination) {
+                GalleryDestination.Main -> when (selectedTab) {
+                    GalleryTab.Photos -> photosListState.isScrollInProgress
+                    GalleryTab.Albums -> albumsListState.isScrollInProgress
+                    else -> false
+                }
+                GalleryDestination.AlbumDetail -> albumDetailListState.isScrollInProgress
+                else -> false
+            }
+            val moving = anyTransitionActive || mainPagerState.isScrollInProgress || gridMoving
             moving to (viewerVisible || moving || photosListState.isScrollInProgress ||
                 albumsListState.isScrollInProgress || albumDetailListState.isScrollInProgress)
         }.collect { (moving, blockVideoDecoder) ->
@@ -1604,7 +1614,7 @@ fun GalleryApp(
         }
     }
 
-    fun closeAlbumDetail() {
+    fun finishCloseAlbumDetail() {
         val currentTransition = albumTransition
         if (currentTransition != null && currentTransition.mode == AlbumTransitionMode.Closing) {
             return
@@ -1658,6 +1668,26 @@ fun GalleryApp(
             albumTransitionAwaitingDestinationKey = -1
         }
         navigationViewModel.closeAlbumDetail()
+    }
+
+    fun closeAlbumDetail() {
+        if (albumTransition != null) {
+            finishCloseAlbumDetail()
+            return
+        }
+        if (albumClosePreparing) return
+        albumClosePreparing = true
+        prefetchScope.launch {
+            try {
+                // The retained Albums layer is normally culled behind the detail page.
+                // Submit its current cover and layout before capturing the return hero,
+                // including after new media arrives while the task is in Recents.
+                repeat(2) { withFrameNanos { } }
+                finishCloseAlbumDetail()
+            } finally {
+                albumClosePreparing = false
+            }
+        }
     }
 
     LaunchedEffect(destination, selectedAlbumId, visibleAlbumIds, selectedAlbum?.id, areAlbumsLoading, peopleState.loaded, peopleState.enabled) {
@@ -2929,7 +2959,7 @@ fun GalleryApp(
                             Box(
                                 modifier = Modifier.fillMaxSize()
                                     .graphicsLayer {
-                                        alpha = mainAlpha.value
+                                        alpha = if (albumClosePreparing) 1f else mainAlpha.value
                                         translationX = mainOffset.value * size.width / if (albumNavigation) 8f else 10f
                                     }
                                     .then(
@@ -3284,6 +3314,9 @@ fun GalleryApp(
                             )
                             GalleryDestination.LockedMedia -> LockedMediaScreen(
                                 lockedMediaItems = lockedGridMedia,
+                                activeMediaId = mediaOpenTransition?.takeIf { it.actionMode == ViewerActionMode.Locked }?.mediaItem?.id
+                                    ?: mediaCloseTransition?.mediaItem?.id?.takeIf { viewerActionMode == ViewerActionMode.Locked }
+                                    ?: viewerMediaItem?.id?.takeIf { viewerVisible && viewerActionMode == ViewerActionMode.Locked },
                                 isUnlocked = hiddenVaultUnlocked,
                                 hasPin = hasHiddenPin,
                                 biometricAvailable = biometricAvailable,

@@ -120,6 +120,7 @@ fun LockedMediaScreen(
     onDeleteSelected: (List<MediaItem>) -> Unit,
     onOpenMedia: (MediaItem, Rect, Int) -> Unit,
     contentPadding: PaddingValues,
+    activeMediaId: String? = null,
     gridColumns: Int = 4,
     credentialKind: com.example.nativegallery.data.VaultCredentialKind = com.example.nativegallery.data.VaultCredentialKind.Pin,
     isDecoy: Boolean = false,
@@ -387,6 +388,7 @@ fun LockedMediaScreen(
                     ) { rowItems ->
                         LockedMediaGridRow(
                             mediaItems = rowItems,
+                            activeMediaId = activeMediaId,
                             columns = activeGridColumns,
                             selectedMediaIds = selectedMediaIds,
                             onMediaBoundsChanged = { mediaItem, bounds -> tileBounds[mediaItem.id] = bounds },
@@ -647,12 +649,13 @@ private fun LockedMediaEmpty() {
 }
 
 @Composable
-private fun LockedMediaGridRow(
+internal fun LockedMediaGridRow(
     mediaItems: List<MediaItem>,
     selectedMediaIds: Set<String>,
     onMediaBoundsChanged: (MediaItem, Rect) -> Unit,
     onMediaLongClick: (MediaItem) -> Unit,
     onMediaClick: (MediaItem, Rect) -> Unit,
+    activeMediaId: String? = null,
     columns: Int = 4,
     spacing: androidx.compose.ui.unit.Dp = 1.dp
 ) {
@@ -670,6 +673,7 @@ private fun LockedMediaGridRow(
                     modifier = Modifier.size(cellSize),
                     cornerRadius = 0.dp,
                     selected = mediaItem.id in selectedMediaIds,
+                    isSharedElementSourceHidden = mediaItem.id == activeMediaId,
                     onBoundsChanged = { bounds ->
                         itemBounds.value = bounds
                         onMediaBoundsChanged(mediaItem, bounds)

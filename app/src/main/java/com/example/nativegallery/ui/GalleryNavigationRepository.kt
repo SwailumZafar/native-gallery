@@ -29,8 +29,13 @@ internal class GalleryNavigationRepository(context: Context) {
     }
 }
 
-internal class GalleryNavigationViewModelFactory(private val repository: GalleryNavigationRepository) : ViewModelProvider.Factory {
+internal class GalleryNavigationViewModelFactory(
+    private val repository: GalleryNavigationRepository,
+    private val startInAlbums: Boolean = false
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
-        GalleryNavigationViewModel(extras.createSavedStateHandle(), repository.load(), repository::save) as T
+        GalleryNavigationViewModel(extras.createSavedStateHandle(),
+            if (startInAlbums) GalleryLocation(GalleryDestination.Main, GalleryTab.Albums, null) else repository.load(),
+            repository::save) as T
 }

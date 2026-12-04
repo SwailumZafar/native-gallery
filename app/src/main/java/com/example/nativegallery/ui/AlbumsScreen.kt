@@ -1583,7 +1583,7 @@ private fun BasicAlbumRow(
                                         albumBounds.value = bounds
                                         onAlbumBoundsChanged(album, bounds)
                                     }
-                                    .albumTransitionSource(album.id, activeTransitionAlbumId),
+                                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri),
                                 cornerRadius = if (columns >= 4) 14.dp else 18.dp,
                                 thumbnailSize = 384,
                                 animatedPlaceholder = false,
@@ -1671,7 +1671,7 @@ private fun AlbumListRow(
                         albumBounds.value = bounds
                         onAlbumBoundsChanged(album, bounds)
                     }
-                    .albumTransitionSource(album.id, activeTransitionAlbumId),
+                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri),
                 cornerRadius = 12.dp,
                 thumbnailSize = 256,
                 animatedPlaceholder = false,
@@ -2563,7 +2563,7 @@ private fun AlbumImageCard(
             // Pickup already lifts the whole card. Shrinking only this inner layer
             // exposes a square cover inside the fixed rounded frame.
             .bouncyClickable(pressedScale = 1f) { onAlbumClick(album, albumBounds.value) }
-            .albumTransitionSource(album.id, activeTransitionAlbumId)
+            .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri)
     ) {
         GalleryImage(
             sharpenThumbnail = true,

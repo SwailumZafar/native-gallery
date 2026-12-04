@@ -38,11 +38,12 @@ internal val LocalAlbumTransitionSources = staticCompositionLocalOf<AlbumTransit
 @Composable
 internal fun Modifier.albumTransitionSource(
     albumId: String,
-    activeAlbumId: State<String?>?
+    activeAlbumId: State<String?>?,
+    contentKey: Any? = null
 ): Modifier {
     val sources = LocalAlbumTransitionSources.current ?: return this
     val layer = rememberGraphicsLayer()
-    val source = remember(layer) { AlbumTransitionSource(layer) }
+    val source = remember(layer, contentKey) { AlbumTransitionSource(layer) }
     DisposableEffect(sources, albumId, source) {
         onDispose { sources.remove(albumId, source) }
     }
