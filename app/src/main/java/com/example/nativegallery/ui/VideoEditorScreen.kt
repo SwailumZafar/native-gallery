@@ -57,6 +57,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import com.example.nativegallery.ui.components.GalleryValueSlider
+import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -439,8 +441,14 @@ internal fun VideoEditorWorkspace(initial: VideoEditClip, repository: VideoEdito
                                         Text(active.title.uppercase(Locale.US),fontSize=10.sp,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                         if(active==VideoTool.Trim)Box {
                                             VideoAction(onClick={clipMenu=true}){Text("Clip ${clipIndex+1}/${project.clips.size}");Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(14.dp))}
-                                            DropdownMenu(expanded=clipMenu,onDismissRequest={clipMenu=false}) {
-                                                project.clips.forEachIndexed{index,item->DropdownMenuItem(text={Text("${index+1}. ${item.title.take(30)}")},onClick={clipMenu=false;state.finish();selectedClip=index;seek(project.clipOffsetMs(index))})}
+                                            PremiumDropdownMenu(expanded=clipMenu,onDismissRequest={clipMenu=false}) {
+                                                project.clips.forEachIndexed{index,item->
+                                                    PremiumDropdownMenuItem(
+                                                        text={Text("${index+1}. ${item.title.take(30)}")},
+                                                        trailingIcon=if(index==clipIndex) {{ Icon(Icons.Default.Check, null) }} else null,
+                                                        onClick={clipMenu=false;state.finish();selectedClip=index;seek(project.clipOffsetMs(index))}
+                                                    )
+                                                }
                                             }
                                         }
                                         Spacer(Modifier.weight(1f))

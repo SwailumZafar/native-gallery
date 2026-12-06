@@ -4,6 +4,7 @@ package com.example.nativegallery.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -26,7 +29,9 @@ import com.example.nativegallery.data.ManualPlace
 import com.example.nativegallery.data.ManualPlacesRepository
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.Album
+import com.example.nativegallery.ui.components.GalleryMotion
 import com.example.nativegallery.ui.components.GalleryScreenHeader
+import com.example.nativegallery.ui.components.MotionSpecs
 import com.example.nativegallery.ui.components.SearchPill
 import com.example.nativegallery.ui.components.MediaThumbnail
 import kotlinx.coroutines.CancellationException
@@ -56,6 +61,7 @@ internal fun ManualPlaceEditor(
         }.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
     var albumId by rememberSaveable(place?.id) { mutableStateOf<String?>(null) }
+    var showSelectedOnly by rememberSaveable(place?.id) { mutableStateOf(false) }
     var choosingAlbum by remember { mutableStateOf(false) }
     var albumQuery by remember { mutableStateOf("") }
     val albumSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -68,7 +74,12 @@ internal fun ManualPlaceEditor(
     val albumPhotos = currentAlbum?.photos ?: photos
     val allowed = remember(photos) { photos.mapTo(hashSetOf()) { it.id } }
     val selectedCount = selected.count { it in allowed }
-    val filtered = remember(albumPhotos, query) { albumPhotos.filter { query.isBlank() || it.title.contains(query, true) || it.dateLabel.contains(query, true) } }
+    val filtered = remember(albumPhotos, query, showSelectedOnly, selected) {
+        albumPhotos.filter {
+            (!showSelectedOnly || it.id in selected) &&
+                (query.isBlank() || it.title.contains(query, true) || it.dateLabel.contains(query, true))
+        }
+    }
     AnimatedFeatureDialog(onDismiss) { close ->
         BackHandler(enabled = saving) { }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().testTag("manual-place-editor")
@@ -102,8 +113,21 @@ internal fun ManualPlaceEditor(
                 }
             }
             SearchPill(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), "Find photos by name or date", query, onQueryChange = { query = it })
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("$selectedCount selected", Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.labelLarge)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$selectedCount selected", style = MaterialTheme.typography.labelLarge)
+                    if (selectedCount > 0 || showSelectedOnly) {
+                        FilterChip(
+                            selected = showSelectedOnly,
+                            onClick = { showSelectedOnly = !showSelectedOnly },
+                            label = { Text("In this place") }
+                        )
+                    }
+                }
                 if (place != null) TextButton({ removing = true }, enabled = !saving) { Text("Remove place", color = MaterialTheme.colorScheme.error) }
             }
             error?.let { Text(it, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
@@ -137,15 +161,66 @@ internal fun ManualPlaceEditor(
             }
         }
         preview?.let { photo ->
-            val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
-            BackHandler { entrance.targetState = false }
+            val entrance = remember(photo.id) { MutableTransitionState(false).apply { targetState = true } }
+            val dismissProgress = remember(photo.id) { Animatable(0f) }
+            var closingFromOffset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+            var closingFromScale by remember(photo.id) { mutableFloatStateOf(1f) }
+            var closingFromAlpha by remember(photo.id) { mutableFloatStateOf(1f) }
+            var closingWithMotion by remember(photo.id) { mutableStateOf(false) }
+
+            fun startSmoothClose(offset: Offset = Offset.Zero, scale: Float = 1f, alpha: Float = 1f) {
+                if (closingWithMotion || !entrance.targetState) return
+                if (offset != Offset.Zero || scale < 0.99f) {
+                    closingFromOffset = offset
+                    closingFromScale = scale
+                    closingFromAlpha = alpha
+                    closingWithMotion = true
+                } else {
+                    entrance.targetState = false
+                }
+            }
+
+            BackHandler { startSmoothClose() }
+            LaunchedEffect(closingWithMotion) {
+                if (closingWithMotion) {
+                    dismissProgress.animateTo(1f, tween(GalleryMotion.ViewerHeroCloseMillis))
+                    preview = null
+                }
+            }
             LaunchedEffect(entrance.isIdle, entrance.targetState) {
                 if (entrance.isIdle && !entrance.targetState) preview = null
             }
-            AnimatedVisibility(entrance, enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = .97f),
-                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .98f)) {
-                PhotoViewerOverlay(filtered, photo, true, onClose = { _, _, _ -> entrance.targetState = false },
-                    onDelete = { _, _ -> }, readOnly = true)
+            AnimatedVisibility(
+                visibleState = entrance,
+                enter = fadeIn(tween(190)) + scaleIn(MotionSpecs.AppleSpringSnappy, initialScale = .94f),
+                exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = .94f)
+            ) {
+                val p = dismissProgress.value
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (closingWithMotion) {
+                                val lerpOut = 1f - p
+                                translationX = closingFromOffset.x + closingFromOffset.x * 0.25f * p
+                                translationY = closingFromOffset.y + 180f * p
+                                val s = closingFromScale * (1f - 0.14f * p)
+                                scaleX = s
+                                scaleY = s
+                                alpha = (closingFromAlpha * lerpOut).coerceIn(0f, 1f)
+                            }
+                        }
+                ) {
+                    PhotoViewerOverlay(
+                        mediaItems = filtered,
+                        mediaItem = photo,
+                        visible = true,
+                        onClose = { off, sc, alp -> startSmoothClose(off, sc, alp) },
+                        onCloseWithMotion = { off, sc, alp, _, _, _ -> startSmoothClose(off, sc, alp) },
+                        onDelete = { _, _ -> },
+                        readOnly = true
+                    )
+                }
             }
         }
         if (removing) AlertDialog(onDismissRequest = { if (!saving) removing = false },

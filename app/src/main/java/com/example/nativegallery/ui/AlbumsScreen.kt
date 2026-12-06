@@ -137,7 +137,9 @@ import com.example.nativegallery.ui.components.GalleryFastScroller
 import com.example.nativegallery.ui.components.HeaderActionButton
 import com.example.nativegallery.ui.components.GalleryMotion
 import com.example.nativegallery.ui.components.GalleryScreenHeader
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import com.example.nativegallery.ui.components.PremiumOverflowButton
 import com.example.nativegallery.ui.components.MediaThumbnail
@@ -746,6 +748,13 @@ fun AlbumsScreen(
                                 overflowExpanded = false
                             }
                         )
+                        PremiumDropdownMenuItem(text = { Text("New smart album") },
+                            leadingIcon = { Icon(Icons.Filled.Add, null) },
+                            onClick = { overflowExpanded = false; onCreateSmartAlbum() })
+                        PremiumDropdownMenuItem(text = { Text("Manage smart albums") },
+                            leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                            onClick = { overflowExpanded = false; showSmartAlbums = true })
+                        PremiumDropdownDivider()
                         PremiumDropdownMenuItem(
                             text = { Text("Settings") },
                             leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
@@ -754,12 +763,6 @@ fun AlbumsScreen(
                                 onOpenSettings()
                             }
                         )
-                        PremiumDropdownMenuItem(text = { Text("New smart album") },
-                            leadingIcon = { Icon(Icons.Filled.Add, null) },
-                            onClick = { overflowExpanded = false; onCreateSmartAlbum() })
-                        PremiumDropdownMenuItem(text = { Text("Manage smart albums") },
-                            leadingIcon = { Icon(Icons.Filled.Settings, null) },
-                            onClick = { overflowExpanded = false; showSmartAlbums = true })
                     }
                 }
             }
@@ -1278,9 +1281,9 @@ private fun AlbumLayoutMenu(layoutMode: AlbumLayoutMode, expanded: Boolean, onDi
         ) {
             AlbumLayoutChoices.forEach { (mode, label, desc) ->
                 PremiumDropdownMenuItem(
-                    modifier = Modifier.padding(horizontal = 6.dp).background(
-                        if (layoutMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent,
-                        RoundedCornerShape(14.dp)),
+                    modifier = Modifier.background(
+                        if (layoutMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                        RoundedCornerShape(12.dp)),
                     text = {
                         Column {
                             Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -2125,9 +2128,11 @@ private fun AlbumDetailHeader(
                         }
                     )
                     if (onHideAlbum != null && !album.isAllPhotos) {
+                        PremiumDropdownDivider()
                         PremiumDropdownMenuItem(
                             text = { Text("Hide album") },
                             leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null) },
+                            destructive = true,
                             onClick = {
                                 menuExpanded = false
                                 onHideAlbum()
@@ -2768,10 +2773,12 @@ private fun AlbumContextMenu(
                     interaction.onPinToggle(album)
                 }
             )
+            PremiumDropdownDivider()
             PremiumDropdownMenuItem(
                 text = { Text(if (album.isSmart) "Remove smart album" else "Delete album") },
                 leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                 enabled = interaction.canDelete(album),
+                destructive = true,
                 onClick = { interaction.onDeleteRequest(album) }
             )
         }
@@ -2821,7 +2828,9 @@ private fun AlbumDetailSortMode.label(): String {
 
 private fun hiddenItemsPillLabel(hiddenAlbumCount: Int, hiddenItemCount: Int): String {
     return if (hiddenAlbumCount > 0) {
-        "%1$,d albums, %2$,d items hidden".format(hiddenAlbumCount, hiddenItemCount)
+        val albumNoun = if (hiddenAlbumCount == 1) "album" else "albums"
+        val itemNoun = if (hiddenItemCount == 1) "item" else "items"
+        "%1$,d $albumNoun, %2$,d $itemNoun hidden".format(hiddenAlbumCount, hiddenItemCount)
     } else {
         "Choose albums to hide"
     }
@@ -2829,7 +2838,8 @@ private fun hiddenItemsPillLabel(hiddenAlbumCount: Int, hiddenItemCount: Int): S
 
 private fun lockedMediaPillLabel(lockedItemCount: Int): String {
     return if (lockedItemCount > 0) {
-        "%1$,d locked photos and videos".format(lockedItemCount)
+        val noun = if (lockedItemCount == 1) "locked item" else "locked photos and videos"
+        "%1$,d $noun".format(lockedItemCount)
     } else {
         "PIN, face, or fingerprint protected"
     }

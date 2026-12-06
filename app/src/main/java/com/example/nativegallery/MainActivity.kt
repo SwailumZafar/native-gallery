@@ -3,16 +3,19 @@ package com.example.nativegallery
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
+import android.provider.Settings
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
@@ -28,11 +31,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.nativegallery.data.AppLauncherIconController
 import com.example.nativegallery.data.GallerySettings
 import com.example.nativegallery.data.GallerySettingsRepository
 import com.example.nativegallery.data.GalleryThemeMode
@@ -53,25 +61,31 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        val settingsRepository = GallerySettingsRepository(this)
+        val initialSettingsSnapshot = settingsRepository.initialSettings()
         val freshLauncher = savedInstanceState == null &&
             intent.action == Intent.ACTION_MAIN &&
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
-        if (savedInstanceState == null && !freshLauncher) {
-            // Fresh launches open directly into the dark intro surface; only non-intro cold starts wait for the gallery snapshot.
+        val playIntro = freshLauncher && initialSettingsSnapshot.showLaunchIntro
+        if (savedInstanceState == null && !playIntro) {
+            // Fresh launches open directly into the intro surface; non-intro cold starts wait for the gallery snapshot.
             installDirectLaunchGate()
         }
         setContent {
-            var introVisible by remember { mutableStateOf(freshLauncher) }
-            var galleryStarted by remember { mutableStateOf(!freshLauncher) }
+            var introVisible by remember { mutableStateOf(playIntro) }
+            var galleryStarted by remember { mutableStateOf(!playIntro) }
+            var introApertureOpening by remember { mutableStateOf(!playIntro) }
             var initialGalleryReady by remember { mutableStateOf(false) }
             BackHandler(enabled = introVisible) { }
-            val settingsRepository = remember { GallerySettingsRepository(this) }
-            var gallerySettings by remember { mutableStateOf(settingsRepository.initialSettings()) }
+            var gallerySettings by remember { mutableStateOf(initialSettingsSnapshot) }
             val systemInDarkTheme = isSystemInDarkTheme()
             val darkTheme = when (gallerySettings.themeMode) {
                 GalleryThemeMode.System -> systemInDarkTheme
                 GalleryThemeMode.Light -> false
                 GalleryThemeMode.Dark -> true
+            }
+            val reducedMotion = remember {
+                Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
             }
             var renderedDarkTheme by remember { mutableStateOf(darkTheme) }
             var renderedPalette by remember { mutableStateOf(gallerySettings.palette) }
@@ -86,6 +100,18 @@ class MainActivity : ComponentActivity() {
                         gallerySettings = settingsRepository.save(nextSettings)
                     }
                 }
+
+            val latestDarkTheme by androidx.compose.runtime.rememberUpdatedState(darkTheme)
+            val lifecycleOwner = LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP) {
+                        AppLauncherIconController.syncLauncherIcon(this@MainActivity, latestDarkTheme)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             LaunchedEffect(darkTheme, gallerySettings.palette) {
                 if (renderedDarkTheme == darkTheme && renderedPalette == gallerySettings.palette) return@LaunchedEffect
@@ -112,8 +138,8 @@ class MainActivity : ComponentActivity() {
 
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !introVisible && !renderedDarkTheme
-                    isAppearanceLightNavigationBars = !introVisible && !renderedDarkTheme
+                    isAppearanceLightStatusBars = !renderedDarkTheme
+                    isAppearanceLightNavigationBars = !renderedDarkTheme
                 }
             }
 
@@ -121,10 +147,16 @@ class MainActivity : ComponentActivity() {
                 applyPerformanceMode(gallerySettings.performanceMode)
             }
 
+            val albumsRevealAlpha by animateFloatAsState(
+                targetValue = if (!playIntro || reducedMotion || introApertureOpening) 1f else 0.72f,
+                animationSpec = tween(durationMillis = 420, easing = ThemeCrossfadeEasing),
+                label = "intro-albums-reveal-alpha"
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF07080D))
+                    .background(if (renderedDarkTheme) Color(0xFF07080D) else Color(0xFFF5F7FC))
                     .drawWithContent {
                         if (themeSnapshotPending) {
                             previousThemeFrame.record {
@@ -143,7 +175,16 @@ class MainActivity : ComponentActivity() {
                     }
             ) {
                 if (galleryStarted) {
-                Box(Modifier.fillMaxSize().then(if (introVisible) Modifier.clearAndSetSemantics { } else Modifier)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (albumsRevealAlpha < 1f) {
+                                alpha = albumsRevealAlpha
+                            }
+                        }
+                        .then(if (introVisible) Modifier.clearAndSetSemantics { } else Modifier)
+                ) {
                     VideoThumbnailDecoderHost(themeChanging = themeTransitionActive)
                     GalleryTheme(darkTheme = renderedDarkTheme, palette = renderedPalette) {
                         GalleryApp(
@@ -159,9 +200,16 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 if (introVisible) {
-                    PhotoLaneIntro(ready = initialGalleryReady,
+                    PhotoLaneIntro(
+                        ready = initialGalleryReady,
+                        darkTheme = renderedDarkTheme,
                         onFirstFrame = { galleryStarted = true },
-                        onFinished = { introVisible = false })
+                        onApertureStart = { introApertureOpening = true },
+                        onFinished = {
+                            introApertureOpening = true
+                            introVisible = false
+                        }
+                    )
                 }
             }
         }

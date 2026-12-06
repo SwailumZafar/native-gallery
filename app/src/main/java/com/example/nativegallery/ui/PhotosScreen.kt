@@ -119,7 +119,9 @@ import com.example.nativegallery.ui.components.GalleryMotion
 import com.example.nativegallery.ui.components.GalleryFastScroller
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.MotionSpecs
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import com.example.nativegallery.ui.components.PremiumOverflowButton
 import com.example.nativegallery.ui.components.SearchPill
@@ -633,6 +635,7 @@ private fun PicturesHeader(
                                     onSelectAllVisible()
                                 }
                             )
+                            PremiumDropdownDivider()
                             PremiumDropdownMenuItem(
                                 text = { Text("Settings") },
                                 leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },

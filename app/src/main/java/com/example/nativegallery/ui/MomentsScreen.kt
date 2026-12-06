@@ -25,14 +25,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +47,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,13 +59,16 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.data.PhotoAnalysisWork
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import com.example.nativegallery.ui.components.PremiumOverflowButton
 
 @Composable
 internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBack: () -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, model: MomentsViewModel = viewModel(), viewerOpen: Boolean = false) {
+    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, model: MomentsViewModel = viewModel(), viewerOpen: Boolean = false,
+    onCreateCollage: ((List<MediaItem>) -> Unit)? = null) {
     val state by model.uiState.collectAsStateWithLifecycle()
     var storyVisible by rememberSaveable { mutableStateOf(false) }
     var storyId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -78,9 +85,18 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
     var highlights by rememberSaveable { mutableStateOf(true) }
     val card = state.cards.firstOrNull { it.id == selectedId }
         ?: state.flashbacks.firstOrNull { it.card.id == selectedId }?.card
+        ?: state.dailyStory?.takeIf { it.id == selectedId }
+        ?: state.spotlights.firstOrNull { it.id == selectedId }
     BackHandler(enabled = selectedId != null && !viewerOpen && !storyVisible) { selectedId = null }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 840.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .then(if (editorVisible) Modifier.clearAndSetSemantics { } else Modifier)
+        ) {
             GalleryScreenHeader(card?.name ?: "Moments", { if (selectedId != null) selectedId = null else onBack() },
                 subtitle = if (card == null) {
                     if (state.cards.isNotEmpty()) "${state.cards.size} moments · ${state.cards.count { it.saved }} saved"
@@ -103,6 +119,17 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                     FilterChip(highlights, { highlights = true }, { Text("Highlights") })
                     FilterChip(!highlights, { highlights = false }, { Text("All photos") })
                     Spacer(Modifier.weight(1f))
+                    val collagePhotos = remember(shown.id, shown.highlights, shown.media) {
+                        (shown.highlights.ifEmpty { shown.media }).filterNot { it.isVideo }.take(9)
+                    }
+                    if (onCreateCollage != null && collagePhotos.size >= 2) {
+                        FilledTonalIconButton(
+                            onClick = { onCreateCollage(collagePhotos) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.GridView, contentDescription = "Make collage", modifier = Modifier.size(18.dp))
+                        }
+                    }
                     FilledTonalButton(
                         onClick = { storyId = shown.id; storyVisible = true },
                         shape = RoundedCornerShape(12.dp),
@@ -162,6 +189,16 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                 val listState = rememberLazyListState()
                 LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                 LazyColumn(Modifier.weight(1f).testTag("moment-list"), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    state.dailyStory?.takeIf { filter != "Saved" }?.let { daily ->
+                        item(key = "story-of-the-day") {
+                            DailyStoryBanner(
+                                story = daily,
+                                onPlay = { storyId = daily.id; storyVisible = true },
+                                onOpenPhotos = { selectedId = daily.id; highlights = false },
+                                onSave = { editing = daily; editorVisible = true }
+                            )
+                        }
+                    }
                     if (state.flashbacks.isNotEmpty() && filter != "Saved") {
                         item(key = "on-this-day-header") {
                             Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
@@ -205,7 +242,37 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
                             }
                         }
                     }
-                    if (!state.loading && cards.isEmpty() && state.flashbacks.isEmpty()) item {
+                    if (state.spotlights.isNotEmpty() && filter != "Saved") {
+                        item(key = "curated-spotlights") {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        "Curated Reels",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp)
+                                ) {
+                                    items(state.spotlights, key = { it.id }) { reel ->
+                                        SpotlightReelCard(
+                                            reel = reel,
+                                            onClick = { storyId = reel.id; storyVisible = true },
+                                            onOpenPhotos = { selectedId = reel.id; highlights = true }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!state.loading && cards.isEmpty() && state.flashbacks.isEmpty() && state.dailyStory == null && state.spotlights.isEmpty()) item {
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -557,6 +624,8 @@ internal fun MomentsScreen(media: List<MediaItem>, favorites: Set<String>, onBac
     })
     val storyCard = state.cards.firstOrNull { it.id == storyId }
         ?: state.flashbacks.firstOrNull { it.card.id == storyId }?.card
+        ?: state.dailyStory?.takeIf { it.id == storyId }
+        ?: state.spotlights.firstOrNull { it.id == storyId }
     if (storyVisible && storyCard != null && !viewerOpen) {
         val allowed = remember(media) { media.associateBy { it.id } }
         MomentStory(storyCard.copy(media = storyCard.media.mapNotNull { allowed[it.id] }, highlights = storyCard.highlights.mapNotNull { allowed[it.id] }),
@@ -587,9 +656,11 @@ private fun MomentOptionsMenu(saved: Boolean, onEdit: () -> Unit, onRemove: () -
                 leadingIcon = { Icon(Icons.Filled.Edit, null) },
                 onClick = { expanded = false; onEdit() }
             )
+            PremiumDropdownDivider()
             PremiumDropdownMenuItem(
                 text = { Text(if (saved) "Remove from moments" else "Hide suggestion") },
                 leadingIcon = { Icon(if (saved) Icons.Filled.Delete else Icons.Filled.VisibilityOff, null) },
+                destructive = true,
                 onClick = { expanded = false; onRemove() }
             )
         }
@@ -681,6 +752,248 @@ private fun FlashbackCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyStoryBanner(
+    story: MomentCard,
+    onPlay: () -> Unit,
+    onOpenPhotos: () -> Unit,
+    onSave: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("story-of-the-day"),
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.42f)
+                .clickable(onClick = onPlay)
+        ) {
+            MediaThumbnail(
+                story.cover,
+                Modifier.fillMaxSize().clearAndSetSemantics { },
+                cornerRadius = 0.dp,
+                animateImageOnLoad = true
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.50f),
+                                Color.Black.copy(alpha = 0.08f),
+                                Color.Black.copy(alpha = 0.40f),
+                                Color.Black.copy(alpha = 0.92f)
+                            )
+                        )
+                    )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.WbSunny,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            "Story of the Day",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                    onClick = onSave
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Bookmark,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            "Save",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        story.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    if (story.note.isNotBlank()) {
+                        Text(
+                            story.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.28f)),
+                            onClick = onOpenPhotos
+                        ) {
+                            Text(
+                                "${story.media.size} photos · Browse",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(48.dp),
+                    onClick = onPlay
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play Story of the Day",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotlightReelCard(
+    reel: MomentCard,
+    onClick: () -> Unit,
+    onOpenPhotos: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .width(156.dp)
+            .aspectRatio(0.84f)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shadowElevation = 3.dp
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            MediaThumbnail(
+                reel.cover,
+                Modifier.fillMaxSize().clearAndSetSemantics { },
+                cornerRadius = 0.dp,
+                animateImageOnLoad = true
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.45f),
+                onClick = onOpenPhotos
+            ) {
+                Text(
+                    "Browse",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    reel.name,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    reel.note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1
+                )
             }
         }
     }

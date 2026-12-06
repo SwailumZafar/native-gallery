@@ -68,6 +68,7 @@ class DocumentPhotoRepository(context: Context) {
 
     suspend fun scan(
         mediaItems: List<MediaItem>,
+        forceRescan: Boolean = false,
         onProgress: (DocumentPhotoScanProgress) -> Unit
     ) = scanMutex.withLock {
         withContext(PhotoAnalysisWork.dispatcher) {
@@ -93,9 +94,15 @@ class DocumentPhotoRepository(context: Context) {
                 val usableRecord = when {
                     record == null -> null
                     record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis -> null
+                    forceRescan && record.category == null -> null
                     record.fingerprint == expectedFingerprint -> record
                     hasSameDocumentPhotoSource(record.fingerprint, expectedFingerprint) -> {
-                        record.upgradeClassifierPolicy(expectedFingerprint).also(upgradedRecords::add)
+                        if (record.category != null || record.recognizedText.isNotBlank()) {
+                            record.upgradeClassifierPolicy(expectedFingerprint).also(upgradedRecords::add)
+                        } else {
+                            // Version upgrade: re-check previously skipped items with the updated prefilter/classifier.
+                            null
+                        }
                     }
                     else -> null
                 }
@@ -474,7 +481,7 @@ class DocumentPhotoRepository(context: Context) {
         const val LEGACY_RECORD_PREFIX = "record_"
         const val LEGACY_INDEX_MIGRATION_KEY = "sqlite_index_migrated"
         const val LEGACY_FILE_BROWSER_REMOVAL_KEY = "file_browser_removed"
-        const val CLASSIFIER_VERSION = 4
+        const val CLASSIFIER_VERSION = 5
         const val MAX_ANALYSIS_EDGE = 1024
         const val SCAN_PARALLELISM = 4
         const val DATABASE_WRITE_BATCH_SIZE = 64
@@ -486,7 +493,8 @@ private val DOCUMENT_FILENAME_HINTS = arrayOf(
     "doc", "scan", "receipt", "invoice", "bill", "ticket", "form", "tax",
     "passport", "license", "licence", "card", "note", "contract", "statement",
     "prescription", "menu", "cert", "letter", "bank", "cheque", "check",
-    "cnic", "aadhaar", "aadhar", "slip", "memo", "pdf", "camscanner", "lens"
+    "cnic", "aadhaar", "aadhar", "slip", "memo", "pdf", "camscanner", "lens",
+    "whatsapp documents", "marksheet", "syllabus", "voucher", "challan", "scanner", "idcard", "id_card"
 )
 
 internal fun hasDocumentFilenameHint(item: MediaItem): Boolean {

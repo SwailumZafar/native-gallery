@@ -237,6 +237,7 @@ import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.ImageLoadQuality
 import com.example.nativegallery.ui.components.MediaAccessNotice
 import com.example.nativegallery.ui.components.MediaThumbnail
+import com.example.nativegallery.ui.components.ThumbnailDiskCache
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import com.example.nativegallery.ui.components.prefetchMediaThumbnails
 import com.example.nativegallery.ui.components.loadVideoDurationMillis
@@ -244,6 +245,8 @@ import com.example.nativegallery.ui.components.MotionSpecs
 import com.example.nativegallery.ui.components.solarTactile
 import com.example.nativegallery.ui.components.bouncyClickable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
@@ -582,6 +585,8 @@ fun GalleryApp(
     var viewerCloseInProgress by remember { mutableStateOf(false) }
     var viewerRevealMediaId by remember { mutableStateOf<String?>(null) }
     var transitionRootBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
+    var lockedTransitionHeld by remember { mutableStateOf(destination == GalleryDestination.LockedMedia) }
+    var overlayTransitionRunning by remember { mutableStateOf(false) }
     val anyTransitionActive = albumTransition != null ||
         albumClosePreparing ||
         pendingMediaOpenKey != null || mediaOpenTransition != null ||
@@ -617,25 +622,27 @@ fun GalleryApp(
     LaunchedEffect(analysisLifecycleState) {
         if (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED)) biometricAvailable = context.supportsBiometricPrompt()
     }
-    LaunchedEffect(anyTransitionActive, viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState, photosListState, albumsListState, albumDetailListState) {
+    LaunchedEffect(anyTransitionActive, viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState) {
         snapshotFlow {
-            val gridMoving = !viewerVisible && when (destination) {
-                GalleryDestination.Main -> when (selectedTab) {
-                    GalleryTab.Photos -> photosListState.isScrollInProgress
-                    GalleryTab.Albums -> albumsListState.isScrollInProgress
-                    else -> false
-                }
-                GalleryDestination.AlbumDetail -> albumDetailListState.isScrollInProgress
-                else -> false
-            }
-            val moving = anyTransitionActive || mainPagerState.isScrollInProgress || gridMoving
-            moving to (viewerVisible || moving || photosListState.isScrollInProgress ||
-                albumsListState.isScrollInProgress || albumDetailListState.isScrollInProgress)
-        }.collect { (moving, blockVideoDecoder) ->
-            com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(blockVideoDecoder)
+            val moving = anyTransitionActive || mainPagerState.isScrollInProgress
+            val blockVideoDecoder = viewerVisible || moving
+            val listScrolling = photosListState.isScrollInProgress ||
+                albumsListState.isScrollInProgress ||
+                albumDetailListState.isScrollInProgress ||
+                gridScrolling.value
+            listOf(moving, blockVideoDecoder, listScrolling)
+        }.collect { (moving, blockVideoDecoder, listScrolling) ->
+            com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(
+                blockVideoDecoder || listScrolling
+            )
             com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(
                 analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
-                    destination == GalleryDestination.Main && selectedTab == GalleryTab.Albums && !blockVideoDecoder)
+                    destination == GalleryDestination.Main &&
+                    selectedTab == GalleryTab.Albums &&
+                    !listScrolling
+            )
+            // Only pause grid thumbnail decodes for page/album/viewer transitions, never while
+            // dragging inside a photo/album grid (otherwise thumbnails stay blank until lift-off).
             com.example.nativegallery.ui.components.GalleryImageWorkScheduler.setNavigationMoving(moving)
             com.example.nativegallery.ui.components.VideoThumbnailDecoder.setInteractionBlocked(blockVideoDecoder)
         }
@@ -766,6 +773,7 @@ fun GalleryApp(
                         viewerSharedElementKey = null
                         viewerCloseInProgress = false
                     }
+                    ThumbnailMemoryCache.removeMatching { it.contains("com.swailumzafar.nativegallery.vault") }
                     prefetchScope.launch(Dispatchers.IO) { LockedMediaVaultProvider.clearSessionCache(context.applicationContext) }
                 }
                 if (event == Lifecycle.Event.ON_RESUME) {
@@ -798,11 +806,13 @@ fun GalleryApp(
         }
     }
 
-    LaunchedEffect(destination) {
+    LaunchedEffect(destination, lockedTransitionHeld) {
         mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted)
-        if (destination != GalleryDestination.LockedMedia) {
+        // Wait until the LockedMedia exit animation completes before flipping back to the PIN lock UI.
+        if (destination != GalleryDestination.LockedMedia && !lockedTransitionHeld) {
             lockedSecurityViewModel.lock()
             pendingLockedRestoreConfirmation = null
+            ThumbnailMemoryCache.removeMatching { it.contains("com.swailumzafar.nativegallery.vault") }
             withContext(Dispatchers.IO) {
                 LockedMediaVaultProvider.clearSessionCache(context.applicationContext)
             }
@@ -815,16 +825,13 @@ fun GalleryApp(
         }
     }
 
-    DisposableEffect(destination, hiddenVaultUnlocked, context) {
+    LaunchedEffect(lockedTransitionHeld, settings.hideAppPreviewInRecents, context) {
         val activity = context.findActivity()
-        val secureWindow = destination == GalleryDestination.LockedMedia
+        val secureWindow = lockedTransitionHeld || settings.hideAppPreviewInRecents
         if (secureWindow) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        onDispose {
-            if (secureWindow) {
-                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
     val emptySnapshot = remember { GallerySnapshot(emptyList(), emptyList()) }
@@ -1028,11 +1035,27 @@ fun GalleryApp(
     val favoriteMedia = remember(visibleMedia, favoriteMediaIds) {
         visibleMedia.filter { favoriteMediaIds.contains(it.id) }
     }
-    val hiddenAlbumCount = hideableAlbums.count { hiddenAlbumIds.contains(it.id) }
+    val allSmartAlbums = remember(smartAlbumRules, smartAlbumMedia) {
+        smartAlbumRules.map { rule ->
+            val items = smartAlbumMedia[rule.id].orEmpty()
+            val cover = items.firstOrNull()
+            Album(rule.id, rule.name, items.size, items.take(4).map { it.id }, cover?.imageRes,
+                cover?.contentUri, hasVideoBadge = cover?.isVideo == true, coverMediaItem = cover, isSmart = true)
+        }
+    }
+    LaunchedEffect(smartAlbumRules.map { it.id }) {
+        val savedHidden = hiddenRepository.initialHiddenAlbumIds()
+        smartAlbumRules.forEach { if (!hiddenStates.containsKey(it.id)) hiddenStates[it.id] = it.id in savedHidden }
+    }
+    val hiddenSmartItemCount = remember(allSmartAlbums, hiddenAlbumIds) {
+        allSmartAlbums.filter { it.id in hiddenAlbumIds }.sumOf { it.itemCount }
+    }
+    val hiddenAlbumCount = hideableAlbums.count { hiddenAlbumIds.contains(it.id) } +
+        allSmartAlbums.count { hiddenAlbumIds.contains(it.id) }
     val lockableAlbums = remember(hideableAlbums, availableMedia, hiddenMediaIds) {
         buildLockableAlbums(hideableAlbums, availableMedia, hiddenMediaIds)
     }
-    val hiddenAlbumItemCount = hiddenAlbumMedia.size
+    val hiddenAlbumItemCount = hiddenAlbumMedia.size + hiddenSmartItemCount
     val lockedItemCount = if (lockedSecurityUiState.isDecoy) privateHiddenMedia.count { it.id in decoyMediaIds } else privateHiddenMedia.size
     // Album covers and counts must use the same catalogue revision as their source rows.
     // The photo grid may briefly retain the previous rows for removal animations.
@@ -1045,18 +1068,6 @@ fun GalleryApp(
             visibleMedia = rawVisibleMedia,
             hiddenAlbumIds = hiddenAlbumIds
         )
-    }
-    val allSmartAlbums = remember(smartAlbumRules, smartAlbumMedia) {
-        smartAlbumRules.map { rule ->
-            val items = smartAlbumMedia[rule.id].orEmpty()
-            val cover = items.firstOrNull()
-            Album(rule.id, rule.name, items.size, items.take(4).map { it.id }, cover?.imageRes,
-                cover?.contentUri, hasVideoBadge = cover?.isVideo == true, coverMediaItem = cover, isSmart = true)
-        }
-    }
-    LaunchedEffect(smartAlbumRules.map { it.id }) {
-        val savedHidden = hiddenRepository.initialHiddenAlbumIds()
-        smartAlbumRules.forEach { if (!hiddenStates.containsKey(it.id)) hiddenStates[it.id] = it.id in savedHidden }
     }
     val visibleAlbums = remember(baseVisibleAlbums, favoriteMedia, allSmartAlbums, hiddenAlbumIds) {
         albumsWithFavorites(
@@ -1216,25 +1227,20 @@ fun GalleryApp(
         navigationViewModel.openTab(GalleryTab.Albums)
     }
 
-    fun openRecentlyDeleted() {
+    fun navigateToOverlay(target: GalleryDestination) {
+        if (destination != GalleryDestination.Main || overlayTransitionRunning) return
+        overlayTransitionRunning = true
         selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.RecentlyDeleted)
+        navigationViewModel.openOverlay(target)
     }
 
-    fun openCleanup() {
-        selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.Cleanup)
-    }
+    fun openRecentlyDeleted() = navigateToOverlay(GalleryDestination.RecentlyDeleted)
 
-    fun openDocuments() {
-        selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.Documents)
-    }
+    fun openCleanup() = navigateToOverlay(GalleryDestination.Cleanup)
 
-    fun openPlaces() {
-        selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.Places)
-    }
+    fun openDocuments() = navigateToOverlay(GalleryDestination.Documents)
+
+    fun openPlaces() = navigateToOverlay(GalleryDestination.Places)
 
 
     fun startAlbumCreator(albumName: String) {
@@ -1281,10 +1287,7 @@ fun GalleryApp(
         }
     }
 
-    fun openHiddenItems() {
-        selectedMediaIds = emptySet()
-        navigationViewModel.openOverlay(GalleryDestination.HiddenItems)
-    }
+    fun openHiddenItems() = navigateToOverlay(GalleryDestination.HiddenItems)
 
     fun closeLockedMedia() {
         val cancellation = hiddenBiometricCancellation
@@ -1304,14 +1307,34 @@ fun GalleryApp(
             } ?: mediaItem
         }
     }
-    LaunchedEffect(destination, hiddenVaultUnlocked, lockedGridMedia) {
+    LaunchedEffect(destination, hiddenVaultUnlocked, lockedDisplayMedia) {
         if (destination != GalleryDestination.LockedMedia || !hiddenVaultUnlocked) return@LaunchedEffect
-        // Paint encrypted previews first. Full originals decrypt on demand when opened.
+        // Decrypt the first viewport previews directly into memory in parallel so previews paint on frame 1
+        // without waiting on temporary file copies or ContentResolver binder hops.
+        val warmupItems = lockedDisplayMedia.take(24)
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                warmupItems.map { item ->
+                    async {
+                        val previewUri = item.previewUri ?: return@async
+                        val thumbKey = ThumbnailMemoryCache.key(previewUri, 384, ImageLoadQuality.Thumbnail)
+                        if (ThumbnailMemoryCache.get(thumbKey) != null) return@async
+                        val bmp = lockedVaultRepository.decryptPreviewBitmap(item) ?: return@async
+                        bmp.prepareToDraw()
+                        ThumbnailMemoryCache.pin(thumbKey, bmp)
+                        ThumbnailMemoryCache.pin(
+                            ThumbnailMemoryCache.key(previewUri, 384, ImageLoadQuality.HighQuality),
+                            bmp
+                        )
+                    }
+                }.awaitAll()
+            }
+        }
         prefetchMediaThumbnails(
             context = context.applicationContext,
             mediaItems = lockedGridMedia.filter { it.previewUri != null },
             thumbnailSizes = listOf(384),
-            maxItems = 20,
+            maxItems = 24,
             pinInMemory = true
         )
     }
@@ -1451,6 +1474,8 @@ fun GalleryApp(
     }
 
     fun openLockedMedia() {
+        if (destination != GalleryDestination.Main || overlayTransitionRunning) return
+        overlayTransitionRunning = true
         selectedMediaIds = emptySet()
         lockedSecurityViewModel.clearMessage()
         navigationViewModel.openOverlay(GalleryDestination.LockedMedia)
@@ -1799,8 +1824,8 @@ fun GalleryApp(
         sourceGridColumns: Int = 4
     ) {
         // The first request owns metadata loading, the opening spring and the viewer handoff.
-        if (pendingMediaOpenKey != null || mediaOpenTransition != null || viewerVisible ||
-            viewerCloseInProgress || mediaCloseTransition != null
+        if (overlayTransitionRunning || pendingMediaOpenKey != null || mediaOpenTransition != null ||
+            viewerVisible || viewerCloseInProgress || mediaCloseTransition != null
         ) return
         mediaOpenTransitionKey += 1
         val openKey = mediaOpenTransitionKey
@@ -2500,11 +2525,6 @@ fun GalleryApp(
         }
     }
 
-    fun requestMediaStoreDeleteConfirmation(action: PendingMediaStoreWriteAction) {
-        if (action.mediaItems.isEmpty()) return
-        pendingDeleteConfirmation = PendingDeleteConfirmation.MediaStore(action.copy(mediaItems = expandMediaBundles(action.mediaItems)))
-    }
-
     fun confirmPendingDelete(pending: PendingDeleteConfirmation) {
         pendingDeleteConfirmation = null
         when (pending) {
@@ -2542,6 +2562,20 @@ fun GalleryApp(
             is PendingDeleteConfirmation.VaultForever -> {
                 permanentlyDeleteVaultMediaItems(pending.mediaItems, pending.viewerDirection)
             }
+        }
+    }
+
+    fun requestMediaStoreDeleteConfirmation(action: PendingMediaStoreWriteAction) {
+        if (action.mediaItems.isEmpty()) return
+        val expanded = action.copy(mediaItems = expandMediaBundles(action.mediaItems))
+        val pending = PendingDeleteConfirmation.MediaStore(expanded)
+        if (!settings.confirmBeforeTrash &&
+            mediaManagementAccessStatus.isGranted &&
+            expanded.mode == MediaStoreWriteMode.Trash
+        ) {
+            confirmPendingDelete(pending)
+        } else {
+            pendingDeleteConfirmation = pending
         }
     }
 
@@ -2930,13 +2964,33 @@ fun GalleryApp(
                             // Retain the real tab pages across folder/overlay visits. Recreating all
                             // three grids on every return competes with the closing hero animation.
                             val destinationTransition = updateTransition(destination, label = "gallery navigation")
-                            LaunchedEffect(destinationTransition.currentState, destinationTransition.targetState, destinationTransition.isRunning) {
+                            val transitionActiveNow = destinationTransition.isRunning ||
+                                destinationTransition.currentState != destinationTransition.targetState
+                            SideEffect {
+                                overlayTransitionRunning = transitionActiveNow
+                            }
+                            LaunchedEffect(destination, destinationTransition.currentState, destinationTransition.targetState, destinationTransition.isRunning) {
+                                overlayTransitionRunning = destinationTransition.isRunning ||
+                                    destinationTransition.currentState != destinationTransition.targetState
+                                if (destination == GalleryDestination.LockedMedia ||
+                                    destinationTransition.currentState == GalleryDestination.LockedMedia ||
+                                    destinationTransition.targetState == GalleryDestination.LockedMedia
+                                ) {
+                                    lockedTransitionHeld = true
+                                } else if (!destinationTransition.isRunning) {
+                                    lockedTransitionHeld = false
+                                }
                                 if (!destinationTransition.isRunning && destinationTransition.currentState != GalleryDestination.PhotoEditor &&
                                     destinationTransition.targetState != GalleryDestination.PhotoEditor) {
                                     editingMediaItem = null
                                     editorEntryBitmap = null
                                 }
                             }
+                            val blockMainPointerInput by rememberUpdatedState(
+                                destination != GalleryDestination.Main ||
+                                    peopleGridOpen ||
+                                    transitionActiveNow
+                            )
                             val albumNavigation = destinationTransition.currentState == GalleryDestination.AlbumDetail ||
                                 destinationTransition.targetState == GalleryDestination.AlbumDetail
                             val useAlbumHero = albumNavigation && albumTransition != null
@@ -2967,16 +3021,18 @@ fun GalleryApp(
                                             Modifier.clearAndSetSemantics { }
                                         } else Modifier
                                     )
-                                    .pointerInput(destination, peopleGridOpen) {
-                                        if (destination != GalleryDestination.Main || peopleGridOpen) {
-                                            awaitPointerEventScope {
-                                                while (true) {
-                                                    awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                                        .changes.forEach { it.consume() }
+                                    .then(
+                                        if (blockMainPointerInput) {
+                                            Modifier.pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                                            .changes.forEach { it.consume() }
+                                                    }
                                                 }
                                             }
-                                        }
-                                    }
+                                        } else Modifier
+                                    )
                             ) {
                                 GalleryMainPane(
                                     useNavigationRail = adaptivePolicy.useNavigationRail,
@@ -3202,10 +3258,14 @@ fun GalleryApp(
                                                 onOpenLockedMedia = ::openLockedMedia,
                                                 onOpenRecentlyDeleted = ::openRecentlyDeleted,
                                                 onOpenDocuments = ::openDocuments,
-                                                onOpenMoments = { navigationViewModel.openOverlay(GalleryDestination.Moments) },
+                                                onOpenMoments = { navigateToOverlay(GalleryDestination.Moments) },
                                                 onOpenPlaces = ::openPlaces,
-                                                onOpenCollage = { collageInitialIds = emptyList(); collageVisible = true },
-                                                onOpenUsefulScreenshots = { navigationViewModel.openOverlay(GalleryDestination.UsefulScreenshots) },
+                                                onOpenCollage = {
+                                                    if (destination == GalleryDestination.Main && !overlayTransitionRunning) {
+                                                        collageInitialIds = emptyList(); collageVisible = true
+                                                    }
+                                                },
+                                                onOpenUsefulScreenshots = { navigateToOverlay(GalleryDestination.UsefulScreenshots) },
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onOpenCleanup = ::openCleanup
                                             )
@@ -3255,6 +3315,33 @@ fun GalleryApp(
                                                 )
                                             }
                                         }
+                                        targetState == GalleryDestination.LockedMedia || initialState == GalleryDestination.LockedMedia -> {
+                                            if (targetState == GalleryDestination.LockedMedia) {
+                                                (
+                                                    fadeIn(animationSpec = tween(220, delayMillis = 30)) +
+                                                        slideInHorizontally(
+                                                            animationSpec = MotionSpecs.AppleSpringSheetOffset,
+                                                            initialOffsetX = { it / 12 }
+                                                        )
+                                                ) togetherWith (
+                                                    fadeOut(animationSpec = tween(160))
+                                                )
+                                            } else {
+                                                (
+                                                    fadeIn(animationSpec = tween(200)) +
+                                                        slideInHorizontally(
+                                                            animationSpec = MotionSpecs.AppleSpringSheetOffset,
+                                                            initialOffsetX = { -it / 16 }
+                                                        )
+                                                ) togetherWith (
+                                                    fadeOut(animationSpec = tween(180)) +
+                                                        slideOutHorizontally(
+                                                            animationSpec = MotionSpecs.AppleSpringSheetOffset,
+                                                            targetOffsetX = { it / 8 }
+                                                        )
+                                                )
+                                            }
+                                        }
                                         targetState == GalleryDestination.Main -> {
                                             (
                                                 fadeIn(animationSpec = MotionSpecs.AppleSpringSnappy) +
@@ -3298,7 +3385,42 @@ fun GalleryApp(
                                         openingEditorPhoto.asImageBitmap(), null,
                                         Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit
                                     )
-                                } else when (animatedDestination) {
+                                } else {
+                                    val blockOverlayPointerInput by rememberUpdatedState(
+                                        animatedDestination != GalleryDestination.Main &&
+                                            animatedDestination != GalleryDestination.AlbumDetail &&
+                                            (destinationTransition.isRunning ||
+                                                destinationTransition.currentState != destinationTransition.targetState ||
+                                                animatedDestination != destination)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (animatedDestination != GalleryDestination.Main &&
+                                                    animatedDestination != GalleryDestination.AlbumDetail
+                                                ) {
+                                                    Modifier.pointerInput(animatedDestination) {
+                                                        awaitPointerEventScope {
+                                                            var consumingGesture = false
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                                                val anyPressed = event.changes.any { it.pressed }
+                                                                if (!consumingGesture && blockOverlayPointerInput && anyPressed) {
+                                                                    consumingGesture = true
+                                                                }
+                                                                if (consumingGesture || blockOverlayPointerInput) {
+                                                                    event.changes.forEach { it.consume() }
+                                                                }
+                                                                if (!anyPressed) {
+                                                                    consumingGesture = false
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } else Modifier
+                                            )
+                                    ) { when (animatedDestination) {
                             GalleryDestination.Main -> Spacer(Modifier.fillMaxSize())
                             GalleryDestination.AlbumDetail -> Spacer(Modifier.fillMaxSize())
                             GalleryDestination.HiddenItems -> HiddenItemsScreen(
@@ -3324,6 +3446,7 @@ fun GalleryApp(
                                 authInProgress = lockedSecurityUiState.operationInProgress,
                                 onBack = ::closeLockedMedia,
                                 onPinCreated = lockedSecurityViewModel::createPin,
+                                onVaultCreated = lockedSecurityViewModel::createVaultWithRecovery,
                                 onPinUnlock = lockedSecurityViewModel::unlockWithPin,
                                 onBiometricUnlock = ::requestHiddenBiometricUnlock,
                                 biometricEntryReady = transition.currentState == EnterExitState.Visible &&
@@ -3391,7 +3514,14 @@ fun GalleryApp(
                                 viewerOpen = viewerVisible || pendingMediaOpenKey != null || mediaOpenTransition != null || mediaCloseTransition != null,
                                 onBack = { returnFromOverlay(GalleryTab.Menu) },
                                 onOpenMedia = { item, items, bounds -> startViewerOpen(item, items, bounds,
-                                    sourceGridColumns = adaptivePolicy.utilityGridColumns) }
+                                    sourceGridColumns = adaptivePolicy.utilityGridColumns) },
+                                onCreateCollage = { items ->
+                                    val ids = items.filterNot { it.isVideo }.map { it.id }.distinct().take(9)
+                                    if (ids.size >= 2) {
+                                        collageInitialIds = ids
+                                        collageVisible = true
+                                    }
+                                }
                             )
                             GalleryDestination.UsefulScreenshots -> UsefulScreenshotsScreen(
                                 media = visibleMedia,
@@ -3514,6 +3644,14 @@ fun GalleryApp(
                             GalleryDestination.Places -> PlacesScreen(
                                 mediaItems = searchableMedia,
                                 albums = visibleAlbums,
+                                activeMediaId = mediaOpenTransition?.takeIf { it.sharedElementKeyPrefix == "place" }?.mediaItem?.id
+                                    ?: mediaCloseTransition?.mediaItem?.id
+                                    ?: viewerMediaItem?.id?.takeIf { viewerVisible && viewerSharedElementKeyPrefix == "place" },
+                                onMediaBoundsChanged = { item, bounds ->
+                                    if (destination == GalleryDestination.Places && bounds.isUsableTransitionBounds()) {
+                                        mediaTileBounds[item.id] = bounds
+                                    }
+                                },
                                 viewerOpen = viewerVisible || pendingMediaOpenKey != null || mediaOpenTransition != null || mediaCloseTransition != null,
                                 onBack = { returnFromOverlay(GalleryTab.Menu) },
                                 onOpenMedia = { mediaItem, mediaItems, bounds, columns ->
@@ -3521,12 +3659,16 @@ fun GalleryApp(
                                         mediaItem = mediaItem,
                                         mediaItems = mediaItems,
                                         bounds = bounds,
+                                        sharedElementKey = "place-media-${mediaItem.id}",
+                                        sharedElementKeyPrefix = "place",
                                         sourceGridColumns = columns
                                     )
                                 }
                             )
                         }
-                            }
+                        }
+                    }
+                    }
                     }
                 }
                 }
@@ -3709,6 +3851,9 @@ fun GalleryApp(
                     albumNameForMedia = { item -> albumNameById[item.albumId] },
                     autoplayVideos = settings.autoplayVideos,
                     startVideosMuted = settings.startVideosMuted,
+                    loopVideos = settings.loopVideos,
+                    keepScreenOn = settings.keepScreenOnInViewer,
+                    viewerMaxBrightness = settings.viewerMaxBrightness,
                     preferredPhotoDecodeSize = viewerPhotoDecodeSize,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
@@ -3779,6 +3924,7 @@ fun GalleryApp(
                 CollageMakerScreen(
                     availableMedia = visibleMedia,
                     initialSelection = initialSelection,
+                    albums = visibleAlbums,
                     onDismiss = { collageVisible = false },
                     onSaved = {
                         collageVisible = false
@@ -4249,6 +4395,9 @@ internal fun GallerySettingsSheet(
                     }
                 }
                 GallerySettingsGroup("Motion") {
+                    SettingsSwitchRow("Launch aperture animation", "Show the viewfinder shutter intro when opening Photo Lane",
+                        settings.showLaunchIntro,
+                        { onSettingsChange(settings.copy(showLaunchIntro = it)) })
                     SettingsSectionTitle("Folders")
                     SettingsSwitchRow("Spring animation", "Use spring motion when opening and closing albums",
                         settings.useClassicAlbumAnimation,
@@ -4263,11 +4412,29 @@ internal fun GallerySettingsSheet(
                             { onSettingsChange(settings.copy(viewerTransitionStyle = style)) })
                     }
                 }
-                GallerySettingsGroup("Video playback") {
+                GallerySettingsGroup("Video & viewer") {
                     SettingsSwitchRow("Autoplay videos", "Start the active video when it opens", settings.autoplayVideos,
                         { onSettingsChange(settings.copy(autoplayVideos = it)) })
                     SettingsSwitchRow("Start muted", "Open videos with volume at zero", settings.startVideosMuted,
                         { onSettingsChange(settings.copy(startVideosMuted = it)) })
+                    SettingsSwitchRow("Loop videos", "Automatically replay videos when they finish", settings.loopVideos,
+                        { onSettingsChange(settings.copy(loopVideos = it)) })
+                    SettingsSwitchRow("Keep screen awake", "Prevent screen timeout while viewing photos and videos",
+                        settings.keepScreenOnInViewer,
+                        { onSettingsChange(settings.copy(keepScreenOnInViewer = it)) })
+                    SettingsSwitchRow("Maximum viewer brightness", "Boost screen brightness while viewing full-screen media",
+                        settings.viewerMaxBrightness,
+                        { onSettingsChange(settings.copy(viewerMaxBrightness = it)) })
+                }
+                GallerySettingsGroup("Privacy & safety") {
+                    SettingsSwitchRow("Confirm before trashing",
+                        "Always ask for app confirmation before sending visible photos or videos to Trash",
+                        settings.confirmBeforeTrash,
+                        { onSettingsChange(settings.copy(confirmBeforeTrash = it)) })
+                    SettingsSwitchRow("Hide preview in Recents",
+                        "Mask app snapshots inside Android's recent apps switcher",
+                        settings.hideAppPreviewInRecents,
+                        { onSettingsChange(settings.copy(hideAppPreviewInRecents = it)) })
                 }
                 GallerySettingsGroup("People") {
                     SettingsSwitchRow("Group photos by face",
@@ -4334,11 +4501,74 @@ internal fun GallerySettingsSheet(
                     SettingsSwitchRow("Smooth mode", "Use the highest available refresh rate", settings.performanceMode,
                         { onSettingsChange(settings.copy(performanceMode = it)) })
                 }
+                GallerySettingsGroup("Storage & cache") {
+                    val settingsContext = LocalContext.current.applicationContext
+                    val cacheScope = rememberCoroutineScope()
+                    var diskCacheBytes by remember { mutableStateOf<Long?>(null) }
+                    LaunchedEffect(settingsContext) {
+                        diskCacheBytes = withContext(Dispatchers.IO) {
+                            ThumbnailDiskCache.totalCacheBytes(settingsContext)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Thumbnail cache",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = diskCacheBytes?.let { "${cleanupFileSize(it)} cached on device for instant scrolling" }
+                                    ?: "Measuring cached thumbnails…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            enabled = (diskCacheBytes ?: 0L) > 0L,
+                            onClick = {
+                                cacheScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        ThumbnailDiskCache.clearAll(settingsContext)
+                                    }
+                                    diskCacheBytes = withContext(Dispatchers.IO) {
+                                        ThumbnailDiskCache.totalCacheBytes(settingsContext)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Clear", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 if (mediaManagementAccessStatus.state == MediaManagementAccessState.Granted ||
                     mediaManagementAccessStatus.state == MediaManagementAccessState.Requestable) {
                     GallerySettingsGroup("Library access") {
                         MediaManagementSettingsRow(mediaManagementAccessStatus, onRequestMediaManagementAccess)
                     }
+                }
+                GallerySettingsGroup("About") {
+                    val aboutContext = LocalContext.current
+                    val versionName = remember(aboutContext) {
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            aboutContext.packageManager.getPackageInfo(aboutContext.packageName, 0).versionName
+                        }.getOrNull() ?: "1.0"
+                    }
+                    Text(
+                        text = "${stringResource(R.string.app_name)} · Version $versionName",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Private on-device gallery with adaptive dark/light icons, optical transitions, encrypted vault & smart discovery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -4713,7 +4943,7 @@ private fun GalleryMenuScreen(
                 GalleryMenuRow(
                     icon = Icons.Filled.Image,
                     label = "Useful screenshots",
-                    description = "Find text, tickets and receipts in screenshots",
+                    description = "Copy codes, open links, pin and search screenshots",
                     onClick = onOpenUsefulScreenshots,
                     showDivider = true
                 )
@@ -4823,289 +5053,6 @@ private fun GalleryMenuScreen(
         }
     }
 }
-
-@Composable
-private fun GalleryCleanupScreen(
-    mediaItems: List<MediaItem>,
-    maxContentWidth: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
-    onBack: () -> Unit,
-    onTrashMedia: (List<MediaItem>) -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit
-) {
-    val duplicateGroups = remember(mediaItems) { potentialDuplicateGroups(mediaItems) }
-    val largeMedia = remember(mediaItems) {
-        mediaItems
-            .filter { (it.fileSizeBytes ?: 0L) >= LargeMediaThresholdBytes }
-            .sortedByDescending { it.fileSizeBytes ?: 0L }
-            .take(40)
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val horizontalPadding = if (
-            maxContentWidth != androidx.compose.ui.unit.Dp.Unspecified && maxWidth > maxContentWidth
-        ) {
-            (maxWidth - maxContentWidth) / 2 + 22.dp
-        } else {
-            22.dp
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = horizontalPadding,
-                top = 48.dp,
-                end = horizontalPadding,
-                bottom = 40.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-        item(key = "cleanup_header") {
-            Column {
-                GalleryScreenHeader(
-                    title = "Cleanup",
-                    subtitle = "Review candidates before Android moves anything to trash.",
-                    onBack = onBack
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-        item(key = "duplicates_title") {
-            CleanupSectionHeader(
-                title = "Potential duplicates",
-                detail = if (duplicateGroups.isEmpty()) "No exact metadata matches found" else "${duplicateGroups.size} groups"
-            )
-        }
-        if (duplicateGroups.isEmpty()) {
-            item(key = "duplicates_empty") { CleanupEmptyCard("Your library does not have obvious duplicate candidates.") }
-        } else {
-            items(items = duplicateGroups, key = { group -> "duplicate-${group.first().id}" }) { group ->
-                DuplicateCleanupCard(
-                    group = group,
-                    onOpenMedia = { mediaItem, bounds -> onOpenMedia(mediaItem, group, bounds) },
-                    onTrashMedia = onTrashMedia
-                )
-            }
-        }
-        item(key = "large_title") {
-            Spacer(Modifier.height(8.dp))
-            CleanupSectionHeader(
-                title = "Large files",
-                detail = if (largeMedia.isEmpty()) "Nothing over 25 MB" else "${largeMedia.size} items over 25 MB"
-            )
-        }
-        if (largeMedia.isEmpty()) {
-            item(key = "large_empty") { CleanupEmptyCard("No unusually large photos or videos were found.") }
-        } else {
-            items(items = largeMedia, key = { mediaItem -> "large-${mediaItem.id}" }) { mediaItem ->
-                LargeCleanupCard(
-                    mediaItem = mediaItem,
-                    onOpenMedia = { bounds -> onOpenMedia(mediaItem, largeMedia, bounds) },
-                    onTrash = { onTrashMedia(listOf(mediaItem)) }
-                )
-            }
-        }
-        }
-    }
-}
-
-@Composable
-private fun CleanupSectionHeader(title: String, detail: String) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text(
-            text = title,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun CleanupEmptyCard(message: String) {
-    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) {
-        Text(
-            text = message,
-            modifier = Modifier.padding(18.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun CleanupActionCard(title: String, detail: String, actionLabel: String, onAction: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) {
-        Row(
-            modifier = Modifier.padding(start = 18.dp, top = 12.dp, end = 10.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-            }
-            TextButton(onClick = onAction) { Text(actionLabel) }
-        }
-    }
-}
-
-@Composable
-private fun DuplicateCleanupCard(
-    group: List<MediaItem>,
-    onOpenMedia: (MediaItem, Rect) -> Unit,
-    onTrashMedia: (List<MediaItem>) -> Unit
-) {
-    var keepMediaId by remember(group.map { it.id }) { mutableStateOf(group.first().id) }
-    val extras = group.filterNot { it.id == keepMediaId }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(22.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "${group.size} matching items",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "Tap a thumbnail to inspect it, then choose the copy to keep.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(group, key = { "cleanup-preview-${it.id}" }) { mediaItem ->
-                    Column(
-                        modifier = Modifier.width(104.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        MediaThumbnail(
-                            mediaItem = mediaItem,
-                            modifier = Modifier.size(96.dp),
-                            cornerRadius = 14.dp,
-                            selected = mediaItem.id == keepMediaId,
-                            onClickWithBounds = { bounds -> onOpenMedia(mediaItem, bounds) }
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(
-                                selected = mediaItem.id == keepMediaId,
-                                onClick = { keepMediaId = mediaItem.id }
-                            )
-                            Text("Keep", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${cleanupFileSize(group.sumOf { it.fileSizeBytes ?: 0L })} total",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(
-                    enabled = extras.isNotEmpty(),
-                    onClick = { onTrashMedia(extras) }
-                ) {
-                    Text("Trash ${extras.size}")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LargeCleanupCard(
-    mediaItem: MediaItem,
-    onOpenMedia: (Rect) -> Unit,
-    onTrash: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(22.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MediaThumbnail(
-                mediaItem = mediaItem,
-                modifier = Modifier.size(78.dp),
-                cornerRadius = 15.dp,
-                onClickWithBounds = onOpenMedia
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp)
-            ) {
-                Text(
-                    text = mediaItem.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Text(
-                    text = "${cleanupFileSize(mediaItem.fileSizeBytes ?: 0L)} ? ${if (mediaItem.isVideo) "Video" else "Photo"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            TextButton(onClick = onTrash) { Text("Trash") }
-        }
-    }
-}
-
-private data class DuplicateMediaSignature(
-    val size: Long,
-    val width: Int?,
-    val height: Int?,
-    val durationMillis: Long?,
-    val mimeType: String?,
-    val isVideo: Boolean
-)
-
-private fun potentialDuplicateGroups(mediaItems: List<MediaItem>): List<List<MediaItem>> {
-    return mediaItems
-        .filter { (it.fileSizeBytes ?: 0L) > 0L }
-        .groupBy { mediaItem ->
-            DuplicateMediaSignature(
-                size = mediaItem.fileSizeBytes ?: 0L,
-                width = mediaItem.width,
-                height = mediaItem.height,
-                durationMillis = mediaItem.durationMillis,
-                mimeType = mediaItem.mimeType,
-                isVideo = mediaItem.isVideo
-            )
-        }
-        .values
-        .filter { it.size > 1 }
-        .sortedByDescending { group -> group.drop(1).sumOf { it.fileSizeBytes ?: 0L } }
-}
-
-private fun cleanupFileSize(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val kilobytes = bytes / 1024.0
-    if (kilobytes < 1024.0) return String.format(Locale.getDefault(), "%.1f KB", kilobytes)
-    val megabytes = kilobytes / 1024.0
-    if (megabytes < 1024.0) return String.format(Locale.getDefault(), "%.1f MB", megabytes)
-    return String.format(Locale.getDefault(), "%.1f GB", megabytes / 1024.0)
-}
-
-private const val LargeMediaThresholdBytes = 25L * 1024L * 1024L
 
 @Composable
 internal fun UnifiedMenuIndexCard(

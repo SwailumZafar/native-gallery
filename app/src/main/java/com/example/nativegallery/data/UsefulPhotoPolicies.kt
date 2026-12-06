@@ -231,3 +231,64 @@ internal fun isSensitiveShareText(text: String): Boolean =
     SENSITIVE_EMAIL_REGEX.containsMatchIn(text) ||
         SENSITIVE_PHONE_REGEX.containsMatchIn(text) ||
         SENSITIVE_KEYWORD_REGEX.containsMatchIn(text)
+
+internal enum class ScreenshotQuickActionKind { Code, Link, Email, Phone }
+
+internal data class ScreenshotQuickAction(
+    val kind: ScreenshotQuickActionKind,
+    val label: String,
+    val value: String
+)
+
+private val SCREENSHOT_CODE_REGEX = Regex(
+    "\\b(?:otp|pin|code|verification(?:\\s+code)?|ref(?:erence)?|booking|pnr|order(?:\\s*(?:id|no|#))?|tracking(?:\\s*(?:id|no|#))?)(?:\\s+(?:code|number|no|id))?(?:\\s+(?:is|are))?\\s*[:#\\-]?\\s*([A-Z0-9-]{4,20})\\b",
+    RegexOption.IGNORE_CASE
+)
+private val SCREENSHOT_URL_REGEX = Regex("https?://[^\\s<>()\"']+", RegexOption.IGNORE_CASE)
+private val SCREENSHOT_HOST_REGEX = Regex("^https?://([^/?#]+)", RegexOption.IGNORE_CASE)
+private val SCREENSHOT_EMAIL_REGEX = Regex("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", RegexOption.IGNORE_CASE)
+private val SCREENSHOT_PHONE_REGEX = Regex("(?:\\+?\\d[\\d ()-]{6,}\\d)")
+
+internal fun extractScreenshotActions(text: String): List<ScreenshotQuickAction> {
+    if (text.isBlank()) return emptyList()
+    val actions = mutableListOf<ScreenshotQuickAction>()
+    val seen = hashSetOf<String>()
+
+    SCREENSHOT_CODE_REGEX.findAll(text).forEach { match ->
+        val candidate = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (candidate.length in 4..20 && candidate.any { it.isDigit() } && seen.add("code:$candidate")) {
+            actions += ScreenshotQuickAction(ScreenshotQuickActionKind.Code, "Copy code $candidate", candidate)
+        }
+    }
+    SCREENSHOT_URL_REGEX.findAll(text).forEach { match ->
+        val url = match.value.trimEnd('.', ',', ';', ')', ']')
+        if (url.length > 10 && seen.add("url:$url")) {
+            val host = SCREENSHOT_HOST_REGEX.find(url)?.groupValues?.getOrNull(1)
+                .orEmpty()
+                .removePrefix("www.")
+            val shortLabel = if (host.isNotBlank()) "Open $host" else "Open link"
+            actions += ScreenshotQuickAction(ScreenshotQuickActionKind.Link, shortLabel, url)
+        }
+    }
+    SCREENSHOT_EMAIL_REGEX.findAll(text).forEach { match ->
+        val email = match.value.trim()
+        if (seen.add("email:$email")) {
+            actions += ScreenshotQuickAction(ScreenshotQuickActionKind.Email, "Copy $email", email)
+        }
+    }
+    SCREENSHOT_PHONE_REGEX.findAll(text).forEach { match ->
+        val phone = match.value.trim()
+        val digits = phone.count { it.isDigit() }
+        if (digits in 7..15 && seen.add("phone:$phone")) {
+            actions += ScreenshotQuickAction(ScreenshotQuickActionKind.Phone, "Call $phone", phone)
+        }
+    }
+    return actions.take(4)
+}
+
+internal fun matchingTextSnippet(text: String, query: String): String? {
+    if (text.isBlank() || query.isBlank()) return null
+    return text.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.contains(query, ignoreCase = true) }
+}

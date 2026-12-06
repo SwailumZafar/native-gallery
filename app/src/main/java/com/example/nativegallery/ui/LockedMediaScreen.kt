@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
@@ -137,7 +138,8 @@ fun LockedMediaScreen(
     autoLaunchBiometric: Boolean = true,
     biometricEntryReady: Boolean = true,
     lockableAlbums: List<com.example.nativegallery.model.Album> = emptyList(),
-    onLockAlbums: (List<com.example.nativegallery.model.Album>) -> Unit = {}
+    onLockAlbums: (List<com.example.nativegallery.model.Album>) -> Unit = {},
+    onVaultCreated: ((String, String, String, String) -> Unit)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var selectedMediaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -292,10 +294,12 @@ fun LockedMediaScreen(
                     LockedMediaHeader(
                         lockedItemCount = lockedMediaItems.size,
                         isUnlocked = isUnlocked,
+                        showSettingsAction = isUnlocked && !isDecoy,
+                        onOpenSecurity = onOpenSecurity,
                         onBack = onBack
                     )
                 }
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(16.dp))
             }
 
             if (!isUnlocked) {
@@ -324,7 +328,8 @@ fun LockedMediaScreen(
                             credentialKind = credentialKind, requiresRecovery = requiresRecovery,
                             hasRecovery = hasRecovery, recoveryPrompt = recoveryPrompt,
                             remainingMillis = lockoutRemainingMillis, onRecovery = onRecovery, onDeviceRecovery = onDeviceRecovery,
-                            deviceRecoveryVerified = deviceRecoveryVerified, hasDecoyPin = hasDecoyPin
+                            deviceRecoveryVerified = deviceRecoveryVerified, hasDecoyPin = hasDecoyPin,
+                            onVaultCreated = onVaultCreated
                         )
                     }
                 }
@@ -343,29 +348,12 @@ fun LockedMediaScreen(
                                 }
                             }
                     ) {
-                        Column {
-                            if (!isDecoy) {
-                                Surface(onClick = onOpenSecurity, modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Filled.Security, contentDescription = null)
-                                        Spacer(Modifier.width(14.dp))
-                                        Column {
-                                            Text("Vault settings", style = MaterialTheme.typography.titleMedium)
-                                            Text("Unlock method, recovery and decoy access", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(16.dp))
-                                FilledTonalButton(onClick = { showAlbumPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Filled.Add, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Lock albums")
-                                }
-                                Spacer(Modifier.height(16.dp))
-                            }
-                            LockedMediaSummary(lockedItemCount = lockedMediaItems.size)
-                            Spacer(Modifier.height(24.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LockedMediaSummary(
+                                lockedItemCount = lockedMediaItems.size,
+                                showLockAlbums = !isDecoy,
+                                onLockAlbums = { showAlbumPicker = true }
+                            )
                             Text(
                                 text = "Private photos and videos",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -373,7 +361,7 @@ fun LockedMediaScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
 
                 if (lockedMediaItems.isEmpty()) {
@@ -470,26 +458,44 @@ internal fun shouldAutoLaunchLockedMediaBiometric(
 private fun LockedMediaHeader(
     lockedItemCount: Int,
     isUnlocked: Boolean,
+    showSettingsAction: Boolean,
+    onOpenSecurity: () -> Unit,
     onBack: () -> Unit
 ) {
     GalleryScreenHeader(
         title = "Locked media",
         onBack = onBack,
         trailingContent = {
-            Surface(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(20.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = lockedMediaBadgeLabel(lockedItemCount, isUnlocked),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(
+                        text = lockedMediaBadgeLabel(lockedItemCount, isUnlocked),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (showSettingsAction) {
+                    IconButton(onClick = onOpenSecurity) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Vault settings",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
             }
         }
     )
 }
+
+private enum class VaultSetupStep { CreatePin, ConfirmPin, RecoveryPhrase, ConfirmRecoveryPhrase }
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -499,30 +505,69 @@ internal fun LockedMediaAuthCard(
     credentialKind: com.example.nativegallery.data.VaultCredentialKind,
     requiresRecovery: Boolean, hasRecovery: Boolean, recoveryPrompt: String, remainingMillis: Long,
     onRecovery: (String, String) -> Unit, onDeviceRecovery: () -> Unit, deviceRecoveryVerified: Boolean,
-    hasDecoyPin: Boolean = false
+    hasDecoyPin: Boolean = false,
+    onVaultCreated: ((String, String, String, String) -> Unit)? = null
 ) {
     var secret by remember(hasPin, credentialKind) { mutableStateOf("") }
+    var setupStep by remember(hasPin) { mutableStateOf(VaultSetupStep.CreatePin) }
     var firstPin by remember(hasPin) { mutableStateOf("") }
-    var confirmingPin by remember(hasPin) { mutableStateOf(false) }
+    var confirmedPin by remember(hasPin) { mutableStateOf("") }
+    var firstRecovery by remember(hasPin) { mutableStateOf("") }
     var recovery by remember(requiresRecovery) { mutableStateOf("") }
     var recoveryCredentialStep by remember(requiresRecovery) { mutableStateOf(false) }
     var entryKind by remember(credentialKind) { mutableStateOf(credentialKind) }
     val ready = !authInProgress && remainingMillis <= 0
     val pinKind = com.example.nativegallery.data.VaultCredentialKind.Pin
-    val validEntry = com.example.nativegallery.data.validVaultCredential(if (hasPin) entryKind else pinKind, secret)
+    val recoveryKind = com.example.nativegallery.data.VaultCredentialKind.Password
+    val isRecoverySetupStep = !hasPin && (setupStep == VaultSetupStep.RecoveryPhrase || setupStep == VaultSetupStep.ConfirmRecoveryPhrase)
+    val setupFieldKind = if (isRecoverySetupStep) recoveryKind else pinKind
+    val validEntry = when {
+        hasPin -> com.example.nativegallery.data.validVaultCredential(entryKind, secret)
+        isRecoverySetupStep -> secret.length in 12..128 && secret.isNotBlank()
+        else -> com.example.nativegallery.data.validVaultCredential(pinKind, secret)
+    }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Icon(Icons.Filled.Lock, "Vault lock", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)
-                .combinedClickable(enabled = hasPin && hasDecoyPin && credentialKind != pinKind && ready,
-                    onClick = {}, onLongClick = { entryKind = if (entryKind == pinKind) credentialKind else pinKind; secret = "" }))
-            Text(if (requiresRecovery) "Recover vault access" else if (hasPin) "Unlock locked media"
-                else if (confirmingPin) "Confirm your PIN" else "Protect your media", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Lock, "Vault lock", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)
+                    .combinedClickable(enabled = hasPin && hasDecoyPin && credentialKind != pinKind && ready,
+                        onClick = {}, onLongClick = { entryKind = if (entryKind == pinKind) credentialKind else pinKind; secret = "" }))
+                if (!hasPin && !requiresRecovery && onVaultCreated != null) {
+                    val stepNumber = setupStep.ordinal + 1
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            text = "Step $stepNumber of 4",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+            Text(
+                text = when {
+                    requiresRecovery -> "Recover vault access"
+                    hasPin -> "Unlock locked media"
+                    setupStep == VaultSetupStep.ConfirmPin -> "Confirm your PIN"
+                    setupStep == VaultSetupStep.RecoveryPhrase -> "Set recovery phrase"
+                    setupStep == VaultSetupStep.ConfirmRecoveryPhrase -> "Confirm recovery phrase"
+                    else -> "Protect your media"
+                },
+                style = MaterialTheme.typography.headlineSmall
+            )
             if (requiresRecovery) {
                 Text("Your private media is protected after repeated incorrect attempts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (hasRecovery) {
                     if (!recoveryCredentialStep) {
                         Text("Enter your saved recovery phrase. You’ll also need your vault ${credentialKind.label()}.")
-                        VaultCredentialField(com.example.nativegallery.data.VaultCredentialKind.Password, recovery,
+                        VaultCredentialField(recoveryKind, recovery,
                             { recovery = it }, "Recovery phrase", ready)
                         Button(onClick = { recoveryCredentialStep = true; secret = "" },
                             enabled = ready && recovery.isNotBlank()) { Text("Continue") }
@@ -540,33 +585,107 @@ internal fun LockedMediaAuthCard(
                     } else Button(onClick = onDeviceRecovery, enabled = ready) { Text("Verify phone owner") }
                 }
             } else {
-                Text(if (hasPin) "Use your saved ${entryKind.label()} to continue."
-                    else if (confirmingPin) "Enter the same PIN again."
-                    else "Create a PIN to protect your private photos and videos. You can change the unlock method in Vault settings.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = when {
+                        hasPin -> "Use your saved ${entryKind.label()} to continue."
+                        setupStep == VaultSetupStep.ConfirmPin -> "Enter the same PIN again."
+                        setupStep == VaultSetupStep.RecoveryPhrase -> "Create a recovery phrase of 12–128 characters now and save a copy offline. It protects your vault if you ever get locked out."
+                        setupStep == VaultSetupStep.ConfirmRecoveryPhrase -> "Enter the same recovery phrase again to finish setting up your vault."
+                        else -> "Create a PIN to protect your private photos and videos. Next, you'll set a recovery phrase."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 fun submit() {
                     if (!ready || secret.isBlank()) return
-                    if (hasPin && !com.example.nativegallery.data.validVaultCredential(entryKind, secret)) return
-                    if (hasPin) onPinUnlock(secret)
-                    else if (confirmingPin && secret == firstPin) onPinCreated(firstPin, secret)
-                    else if (!confirmingPin && com.example.nativegallery.data.validVaultCredential(pinKind, secret)) {
-                        firstPin = secret; secret = ""; confirmingPin = true
+                    if (hasPin) {
+                        if (!com.example.nativegallery.data.validVaultCredential(entryKind, secret)) return
+                        onPinUnlock(secret)
+                        return
+                    }
+                    when (setupStep) {
+                        VaultSetupStep.CreatePin -> if (com.example.nativegallery.data.validVaultCredential(pinKind, secret)) {
+                            firstPin = secret; secret = ""; setupStep = VaultSetupStep.ConfirmPin
+                        }
+                        VaultSetupStep.ConfirmPin -> if (secret == firstPin) {
+                            if (onVaultCreated != null) {
+                                confirmedPin = secret
+                                secret = ""
+                                setupStep = VaultSetupStep.RecoveryPhrase
+                            } else {
+                                onPinCreated(firstPin, secret)
+                            }
+                        }
+                        VaultSetupStep.RecoveryPhrase -> if (secret.length in 12..128 && secret.isNotBlank()) {
+                            firstRecovery = secret; secret = ""; setupStep = VaultSetupStep.ConfirmRecoveryPhrase
+                        }
+                        VaultSetupStep.ConfirmRecoveryPhrase -> if (secret == firstRecovery) {
+                            onVaultCreated?.invoke(firstPin, confirmedPin, firstRecovery, secret)
+                        }
                     }
                 }
-                VaultCredentialField(if (hasPin) entryKind else pinKind, secret, { secret = it },
-                    if (hasPin) entryKind.label() else if (confirmingPin) "Confirm PIN" else "New PIN", ready, ::submit)
-                if (!hasPin && !confirmingPin) Text(pinKind.requirements(), style = MaterialTheme.typography.bodySmall,
+                VaultCredentialField(
+                    kind = if (hasPin) entryKind else setupFieldKind,
+                    value = secret,
+                    onValueChange = { secret = it },
+                    label = when {
+                        hasPin -> entryKind.label()
+                        setupStep == VaultSetupStep.ConfirmPin -> "Confirm PIN"
+                        setupStep == VaultSetupStep.RecoveryPhrase -> "Recovery phrase"
+                        setupStep == VaultSetupStep.ConfirmRecoveryPhrase -> "Confirm recovery phrase"
+                        else -> "New PIN"
+                    },
+                    enabled = ready,
+                    onSubmit = ::submit
+                )
+                if (!hasPin && setupStep == VaultSetupStep.CreatePin) Text(pinKind.requirements(), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (confirmingPin && secret.isNotEmpty() && firstPin != secret) Text("PINs don’t match yet.", color = MaterialTheme.colorScheme.error)
-                Button(onClick = ::submit, modifier = Modifier.fillMaxWidth(),
-                    enabled = ready && validEntry && (!confirmingPin || firstPin == secret)) {
+                if (!hasPin && setupStep == VaultSetupStep.RecoveryPhrase) Text("Use 12–128 characters.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!hasPin && setupStep == VaultSetupStep.ConfirmPin && secret.isNotEmpty() && firstPin != secret) {
+                    Text("PINs don’t match yet.", color = MaterialTheme.colorScheme.error)
+                }
+                if (!hasPin && setupStep == VaultSetupStep.ConfirmRecoveryPhrase && secret.isNotEmpty() && firstRecovery != secret) {
+                    Text("Recovery phrases don’t match yet.", color = MaterialTheme.colorScheme.error)
+                }
+                val confirmMatches = when (setupStep) {
+                    VaultSetupStep.ConfirmPin -> firstPin == secret
+                    VaultSetupStep.ConfirmRecoveryPhrase -> firstRecovery == secret
+                    else -> true
+                }
+                Button(
+                    onClick = ::submit,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = ready && validEntry && (hasPin || confirmMatches)
+                ) {
                     if (authInProgress) {
                         androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
                     }
-                    Text(if (authInProgress) "Verifying…" else if (hasPin) "Unlock" else if (confirmingPin) "Create PIN" else "Continue")
+                    Text(
+                        when {
+                            authInProgress -> "Verifying…"
+                            hasPin -> "Unlock"
+                            setupStep == VaultSetupStep.ConfirmPin && onVaultCreated == null -> "Create PIN"
+                            setupStep == VaultSetupStep.ConfirmRecoveryPhrase -> "Create vault"
+                            else -> "Continue"
+                        }
+                    )
                 }
-                if (confirmingPin) TextButton(onClick = { confirmingPin = false; firstPin = ""; secret = "" }, enabled = ready) { Text("Choose a different PIN") }
+                if (!hasPin && setupStep != VaultSetupStep.CreatePin) {
+                    TextButton(
+                        onClick = {
+                            when (setupStep) {
+                                VaultSetupStep.ConfirmPin -> { setupStep = VaultSetupStep.CreatePin; firstPin = ""; secret = "" }
+                                VaultSetupStep.RecoveryPhrase -> { setupStep = VaultSetupStep.ConfirmPin; secret = "" }
+                                VaultSetupStep.ConfirmRecoveryPhrase -> { setupStep = VaultSetupStep.RecoveryPhrase; firstRecovery = ""; secret = "" }
+                                VaultSetupStep.CreatePin -> Unit
+                            }
+                        },
+                        enabled = ready
+                    ) {
+                        Text(if (setupStep == VaultSetupStep.ConfirmPin) "Choose a different PIN" else "Back")
+                    }
+                }
                 if (hasPin && biometricAvailable) TextButton(onClick = onBiometricUnlock, enabled = ready) { Text("Use biometrics") }
             }
             if (remainingMillis > 0) Text("Try again in ${kotlin.math.ceil(remainingMillis / 1000.0).toInt()}s", color = MaterialTheme.colorScheme.error)
@@ -596,36 +715,53 @@ private fun LockedPinField(
 
 @Composable
 private fun LockedMediaSummary(
-    lockedItemCount: Int
+    lockedItemCount: Int,
+    showLockAlbums: Boolean = false,
+    onLockAlbums: () -> Unit = {}
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(26.dp)
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(22.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(26.dp)
-            )
-            Spacer(Modifier.width(14.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(10.dp).size(20.dp)
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = lockedMediaSummary(lockedItemCount),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Locked media stays hidden until this screen is unlocked.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Encrypted on this device",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (showLockAlbums) {
+                FilledTonalButton(
+                    onClick = onLockAlbums,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lock albums", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

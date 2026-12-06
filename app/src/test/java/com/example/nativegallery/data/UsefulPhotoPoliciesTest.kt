@@ -100,4 +100,27 @@ class UsefulPhotoPoliciesTest {
         assertTrue(isSensitiveShareText("Your OTP is 1234"))
         assertFalse(isSensitiveShareText("Enjoy the mountains and the lake"))
     }
+
+    @Test fun extractScreenshotActionsFindsCodesUrlsEmailsPhonesAndSnippets() {
+        val sample = "Your OTP code is 482910. Visit https://tickets.example.com/pass or email help@example.com or call +1 555 234 5678."
+        val actions = extractScreenshotActions(sample)
+        val kinds = actions.map { it.kind }.toSet()
+        assertTrue(ScreenshotQuickActionKind.Code in kinds)
+        assertTrue(ScreenshotQuickActionKind.Link in kinds)
+        assertTrue(ScreenshotQuickActionKind.Email in kinds)
+        assertTrue(ScreenshotQuickActionKind.Phone in kinds)
+        assertEquals("482910", actions.first { it.kind == ScreenshotQuickActionKind.Code }.value)
+        assertEquals("https://tickets.example.com/pass", actions.first { it.kind == ScreenshotQuickActionKind.Link }.value)
+        assertEquals("help@example.com", actions.first { it.kind == ScreenshotQuickActionKind.Email }.value)
+
+        assertTrue(extractScreenshotActions("Just a nice sunset over the ocean").isEmpty())
+        assertEquals("991827", extractScreenshotActions("OTP: 991827").first().value)
+        assertEquals("BK7741", extractScreenshotActions("Booking ref is BK7741").first().value)
+        assertEquals("4321", extractScreenshotActions("Pin #4321").first().value)
+
+        val snippet = matchingTextSnippet(sample, "482910")
+        assertNotNull(snippet)
+        assertTrue(snippet!!.contains("482910"))
+        assertNull(matchingTextSnippet(sample, "nonexistent_term"))
+    }
 }

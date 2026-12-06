@@ -14,7 +14,13 @@ data class GallerySettings(
     val performanceMode: Boolean = true,
     val useClassicAlbumAnimation: Boolean = false,
     val backgroundUnifiedScan: Boolean = true,
-    val albumLayoutMode: AlbumLayoutMode = AlbumLayoutMode.BigTiles
+    val albumLayoutMode: AlbumLayoutMode = AlbumLayoutMode.BigTiles,
+    val showLaunchIntro: Boolean = true,
+    val loopVideos: Boolean = true,
+    val keepScreenOnInViewer: Boolean = false,
+    val viewerMaxBrightness: Boolean = false,
+    val confirmBeforeTrash: Boolean = true,
+    val hideAppPreviewInRecents: Boolean = false
 )
 
 enum class GalleryThemeMode {
@@ -76,7 +82,13 @@ class GallerySettingsRepository(context: Context) {
             performanceMode = preferences.getBoolean(PERFORMANCE_MODE_KEY, true),
             useClassicAlbumAnimation = preferences.getBoolean(CLASSIC_ALBUM_ANIMATION_KEY, false),
             backgroundUnifiedScan = preferences.getBoolean(BACKGROUND_UNIFIED_SCAN_KEY, true),
-            albumLayoutMode = enumPreference(ALBUM_LAYOUT_MODE_KEY, AlbumLayoutMode.BigTiles)
+            albumLayoutMode = enumPreference(ALBUM_LAYOUT_MODE_KEY, AlbumLayoutMode.BigTiles),
+            showLaunchIntro = preferences.getBoolean(SHOW_LAUNCH_INTRO_KEY, true),
+            loopVideos = preferences.getBoolean(LOOP_VIDEOS_KEY, true),
+            keepScreenOnInViewer = preferences.getBoolean(KEEP_SCREEN_ON_IN_VIEWER_KEY, false),
+            viewerMaxBrightness = preferences.getBoolean(VIEWER_MAX_BRIGHTNESS_KEY, false),
+            confirmBeforeTrash = preferences.getBoolean(CONFIRM_BEFORE_TRASH_KEY, true),
+            hideAppPreviewInRecents = preferences.getBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, false)
         )
     }
 
@@ -93,6 +105,12 @@ class GallerySettingsRepository(context: Context) {
             .putBoolean(CLASSIC_ALBUM_ANIMATION_KEY, settings.useClassicAlbumAnimation)
             .putBoolean(BACKGROUND_UNIFIED_SCAN_KEY, settings.backgroundUnifiedScan)
             .putString(ALBUM_LAYOUT_MODE_KEY, settings.albumLayoutMode.name)
+            .putBoolean(SHOW_LAUNCH_INTRO_KEY, settings.showLaunchIntro)
+            .putBoolean(LOOP_VIDEOS_KEY, settings.loopVideos)
+            .putBoolean(KEEP_SCREEN_ON_IN_VIEWER_KEY, settings.keepScreenOnInViewer)
+            .putBoolean(VIEWER_MAX_BRIGHTNESS_KEY, settings.viewerMaxBrightness)
+            .putBoolean(CONFIRM_BEFORE_TRASH_KEY, settings.confirmBeforeTrash)
+            .putBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, settings.hideAppPreviewInRecents)
             .apply()
         return settings
     }
@@ -114,5 +132,11 @@ class GallerySettingsRepository(context: Context) {
         const val CLASSIC_ALBUM_ANIMATION_KEY = "classic_album_animation"
         const val BACKGROUND_UNIFIED_SCAN_KEY = "background_unified_scan"
         const val ALBUM_LAYOUT_MODE_KEY = "album_layout_mode"
+        const val SHOW_LAUNCH_INTRO_KEY = "show_launch_intro"
+        const val LOOP_VIDEOS_KEY = "loop_videos"
+        const val KEEP_SCREEN_ON_IN_VIEWER_KEY = "keep_screen_on_in_viewer"
+        const val VIEWER_MAX_BRIGHTNESS_KEY = "viewer_max_brightness"
+        const val CONFIRM_BEFORE_TRASH_KEY = "confirm_before_trash"
+        const val HIDE_APP_PREVIEW_IN_RECENTS_KEY = "hide_app_preview_in_recents"
     }
 }

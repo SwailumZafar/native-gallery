@@ -23,19 +23,36 @@ private val nonAlphaNumericRegex = Regex("""[^\p{L}\p{N}]+""")
 private val categoryKeywords = mapOf(
     DocumentPhotoCategory.BillsReceipts to setOf(
         "receipt", "invoice", "subtotal", "total", "tax", "amount", "balance",
-        "payment", "paid", "quantity", "price", "account", "bill", "due"
+        "payment", "paid", "quantity", "qty", "price", "account", "bill", "due",
+        "gst", "vat", "cgst", "sgst", "igst", "upi", "cash", "change", "merchant",
+        "discount", "grand total", "tax invoice", "cash memo", "utility", "billing",
+        "amount due", "net total", "order no", "ref no", "transaction", "rs", "inr",
+        "usd", "pkr", "aed", "eur", "card", "visa", "mastercard", "cheque"
     ),
     DocumentPhotoCategory.Menus to setOf(
-        "menu", "appetizer", "starter", "beverage", "dessert", "breakfast",
-        "lunch", "dinner", "special", "served", "restaurant"
+        "menu", "appetizer", "appetizers", "starter", "starters", "beverage",
+        "beverages", "dessert", "desserts", "breakfast", "lunch", "dinner",
+        "special", "specials", "served", "restaurant", "main course", "mains",
+        "drinks", "mocktails", "cocktails", "coffee", "biryani", "pizza", "pasta",
+        "burger", "sandwich", "salad", "soup", "platter", "thali", "combo",
+        "takeaway", "dine in", "veg", "non veg", "allergens", "chef"
     ),
     DocumentPhotoCategory.FormsLetters to setOf(
         "application", "applicant", "form", "signature", "address", "date of birth",
-        "telephone", "dear sir", "dear madam", "sincerely", "subject", "letter"
+        "dob", "telephone", "dear sir", "dear madam", "dear", "sincerely", "regards",
+        "subject", "letter", "passport", "license", "licence", "certificate",
+        "registration", "identity", "national id", "cnic", "aadhaar", "aadhar",
+        "pan", "prescription", "diagnosis", "patient", "hospital", "clinic",
+        "doctor", "rx", "agreement", "contract", "declaration", "notice", "issued",
+        "expiry", "valid thru", "authorized", "authorised"
     ),
     DocumentPhotoCategory.NotesTranscripts to setOf(
         "transcript", "notes", "lecture", "meeting", "minutes", "course",
-        "semester", "grade", "chapter", "assignment", "class"
+        "semester", "grade", "chapter", "assignment", "class", "syllabus",
+        "homework", "exam", "quiz", "marks", "score", "cgpa", "gpa", "credits",
+        "university", "college", "school", "institute", "student", "roll no",
+        "department", "faculty", "definition", "summary", "formula", "theorem",
+        "equation", "exercise", "agenda", "report card"
     )
 )
 
@@ -69,8 +86,14 @@ fun classifyDocumentPhoto(
     val hasStrongDocumentPhrase =
         containsKeyword("receipt") ||
             containsKeyword("invoice") ||
+            containsKeyword("tax invoice") ||
+            containsKeyword("cash memo") ||
+            containsKeyword("grand total") ||
+            containsKeyword("amount due") ||
             containsKeyword("application form") ||
+            containsKeyword("prescription") ||
             containsKeyword("academic transcript") ||
+            containsKeyword("report card") ||
             containsKeyword("meeting minutes") ||
             containsKeyword("lecture notes") ||
             containsKeyword("dear sir") ||
@@ -81,27 +104,33 @@ fun classifyDocumentPhoto(
     if (socialUiSignalCount >= 1 && keywordHitCount < 3 && !hasStrongDocumentPhrase) return null
     val hasDocumentStructure =
         (
-            meaningfulCharacterCount >= 140 &&
-                wordCount >= 22 &&
-                lineCount >= 6 &&
+            meaningfulCharacterCount >= 110 &&
+                wordCount >= 16 &&
+                lineCount >= 5 &&
                 blockCount >= 2
             ) ||
-            (meaningfulCharacterCount >= 220 && wordCount >= 32 && lineCount >= 5)
+            (meaningfulCharacterCount >= 160 && wordCount >= 24 && lineCount >= 4)
     val hasDocumentVocabulary =
-        (strongestScore >= 2 && meaningfulCharacterCount >= 36 && lineCount >= 3) ||
-            (keywordHitCount >= 3 && meaningfulCharacterCount >= 32 && lineCount >= 3) ||
-            (hasStrongDocumentPhrase && meaningfulCharacterCount >= 32 && lineCount >= 3)
+        (strongestScore >= 2 && meaningfulCharacterCount >= 26 && lineCount >= 2) ||
+            (keywordHitCount >= 3 && meaningfulCharacterCount >= 28 && lineCount >= 2) ||
+            (hasStrongDocumentPhrase && meaningfulCharacterCount >= 26 && lineCount >= 2)
 
     if (!hasDocumentStructure && !hasDocumentVocabulary) return null
 
     val strongPhraseCategory = when {
         containsKeyword("receipt") ||
             containsKeyword("invoice") ||
+            containsKeyword("tax invoice") ||
+            containsKeyword("cash memo") ||
+            containsKeyword("grand total") ||
+            containsKeyword("amount due") ||
             containsKeyword("subtotal") -> DocumentPhotoCategory.BillsReceipts
         containsKeyword("application form") ||
+            containsKeyword("prescription") ||
             containsKeyword("dear sir") ||
             containsKeyword("dear madam") -> DocumentPhotoCategory.FormsLetters
         containsKeyword("academic transcript") ||
+            containsKeyword("report card") ||
             containsKeyword("meeting minutes") ||
             containsKeyword("lecture notes") -> DocumentPhotoCategory.NotesTranscripts
         else -> null

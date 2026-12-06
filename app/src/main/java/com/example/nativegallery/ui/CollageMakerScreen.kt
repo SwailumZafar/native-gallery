@@ -20,15 +20,19 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -49,9 +54,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.decodeUsefulPhoto
+import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.*
 import kotlinx.coroutines.CancellationException
@@ -77,7 +85,7 @@ private enum class CollageAspect(val label: String, val ratio: Float) {
 
 @Composable
 fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<MediaItem> = emptyList(),
-    onDismiss: () -> Unit, onSaved: (Uri) -> Unit) {
+    onDismiss: () -> Unit, onSaved: (Uri) -> Unit, albums: List<Album> = emptyList()) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val selectable = remember(availableMedia) { availableMedia.filterNot { it.isVideo } }
@@ -85,6 +93,18 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
     val byId = remember(selectable, initialSelection) { (initialSelection + selectable).associateBy { it.id } }
     val photos = remember(selectedIds, byId) { selectedIds.mapNotNull(byId::get) }
     var choosing by rememberSaveable { mutableStateOf(selectedIds.size < 2) }
+    var selectedAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
+    var albumChooserOpen by rememberSaveable { mutableStateOf(false) }
+    val selectableByAlbum = remember(selectable) { selectable.groupBy { it.albumId } }
+    val photoAlbums = remember(albums, selectableByAlbum) {
+        albums.filter { !it.isAllPhotos && !it.isSmart && !selectableByAlbum[it.id].isNullOrEmpty() }
+    }
+    val activeAlbum = remember(photoAlbums, selectedAlbumId) {
+        photoAlbums.firstOrNull { it.id == selectedAlbumId }
+    }
+    val displayedSelectable = remember(selectable, selectableByAlbum, activeAlbum) {
+        if (activeAlbum == null) selectable else selectableByAlbum[activeAlbum.id].orEmpty()
+    }
     var replacementIndex by rememberSaveable { mutableIntStateOf(-1) }
     var focusedIndex by rememberSaveable { mutableIntStateOf(-1) }
     var template by rememberSaveable { mutableStateOf(CollageTemplate.Bento) }
@@ -110,7 +130,8 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
 
     AnimatedFeatureDialog(onDismiss = { savedUri?.let(onSaved); onDismiss() }) { close ->
         fun back() {
-            if (choosing && photos.size >= 2) { choosing = false; replacementIndex = -1 }
+            if (choosing && albumChooserOpen) albumChooserOpen = false
+            else if (choosing && photos.size >= 2) { choosing = false; replacementIndex = -1 }
             else close()
         }
         BackHandler(onBack = ::back)
@@ -134,17 +155,132 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
                 }, label = "collage-picker-workspace") { picking ->
                 if (picking) {
                     Column(Modifier.fillMaxSize()) {
-                        pickerPositions.SaveableStateProvider("collage-picker") {
-                            FeaturePhotoPicker(selectable, selectedIds.toSet(), { item ->
-                                if (replacementIndex in selectedIds.indices) {
-                                    val updated = selectedIds.toMutableList()
-                                    val other = updated.indexOf(item.id)
-                                    if (other >= 0) updated[other] = updated[replacementIndex]
-                                    updated[replacementIndex] = item.id
-                                    selectedIds = updated; replacementIndex = -1; focusedIndex = -1; choosing = false
-                                } else selectedIds = if (item.id in selectedIds) selectedIds - item.id else
-                                    if (selectedIds.size < 9) selectedIds + item.id else selectedIds
-                            }, Modifier.weight(1f).testTag("collage-picker"))
+                        if (photoAlbums.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    onClick = { albumChooserOpen = !albumChooserOpen },
+                                    modifier = Modifier.testTag("collage-album-selector"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (albumChooserOpen || activeAlbum != null) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (albumChooserOpen || activeAlbum != null) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        }
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PhotoAlbum,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (albumChooserOpen || activeAlbum != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                        )
+                                        Text(
+                                            activeAlbum?.name ?: "All albums",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (albumChooserOpen || activeAlbum != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                        Text(
+                                            "(${displayedSelectable.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (albumChooserOpen || activeAlbum != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        Icon(
+                                            if (albumChooserOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                            contentDescription = if (albumChooserOpen) "Close album list" else "Choose album",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = if (albumChooserOpen || activeAlbum != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                                if (activeAlbum != null) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            selectedAlbumId = null
+                                            albumChooserOpen = false
+                                        },
+                                        label = { Text("All photos") }
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedContent(
+                            targetState = albumChooserOpen,
+                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                            transitionSpec = {
+                                if (targetState) {
+                                    (fadeIn(tween(190)) + slideInVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { -it / 10 }) togetherWith
+                                        fadeOut(tween(130))
+                                } else {
+                                    fadeIn(tween(180)) togetherWith
+                                        (fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 12 })
+                                }
+                            },
+                            label = "collage-album-browser"
+                        ) { browsingAlbums ->
+                            if (browsingAlbums) {
+                                CollageAlbumChooserList(
+                                    albums = photoAlbums,
+                                    selectableByAlbum = selectableByAlbum,
+                                    allSelectable = selectable,
+                                    selectedIds = selectedIds.toSet(),
+                                    activeAlbumId = selectedAlbumId,
+                                    onSelectAlbum = { albumId ->
+                                        selectedAlbumId = albumId
+                                        albumChooserOpen = false
+                                    }
+                                )
+                            } else {
+                                pickerPositions.SaveableStateProvider("collage-picker-${selectedAlbumId ?: "all"}") {
+                                    FeaturePhotoPicker(displayedSelectable, selectedIds.toSet(), { item ->
+                                        if (replacementIndex in selectedIds.indices) {
+                                            val updated = selectedIds.toMutableList()
+                                            val other = updated.indexOf(item.id)
+                                            if (other >= 0) updated[other] = updated[replacementIndex]
+                                            updated[replacementIndex] = item.id
+                                            selectedIds = updated; replacementIndex = -1; focusedIndex = -1; choosing = false
+                                        } else selectedIds = if (item.id in selectedIds) selectedIds - item.id else
+                                            if (selectedIds.size < 9) selectedIds + item.id else selectedIds
+                                    }, Modifier.fillMaxSize().testTag("collage-picker"))
+                                }
+                            }
                         }
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -476,4 +612,148 @@ private fun drawCollagePhoto(canvas: Canvas, source: Bitmap, dest: RectF, radius
     }
     canvas.drawBitmap(source, matrix, paint)
     canvas.restore()
+}
+
+@Composable
+private fun CollageAlbumChooserList(
+    albums: List<Album>,
+    selectableByAlbum: Map<String, List<MediaItem>>,
+    allSelectable: List<MediaItem>,
+    selectedIds: Set<String>,
+    activeAlbumId: String?,
+    onSelectAlbum: (String?) -> Unit
+) {
+    var albumQuery by remember { mutableStateOf("") }
+    val filteredAlbums = remember(albums, albumQuery) {
+        if (albumQuery.isBlank()) albums
+        else albums.filter { it.name.contains(albumQuery.trim(), ignoreCase = true) }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("collage-album-chooser-list")
+    ) {
+        if (albums.size > 5) {
+            SearchPill(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                placeholder = "Search albums",
+                query = albumQuery,
+                onQueryChange = { albumQuery = it }
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (albumQuery.isBlank()) {
+                item(key = "all-albums") {
+                    CollageAlbumRow(
+                        name = "All photos",
+                        cover = allSelectable.firstOrNull(),
+                        totalPhotos = allSelectable.size,
+                        selectedCount = selectedIds.size,
+                        selected = activeAlbumId == null,
+                        onClick = { onSelectAlbum(null) }
+                    )
+                }
+            }
+            items(filteredAlbums, key = { it.id }) { album ->
+                val albumPhotos = selectableByAlbum[album.id].orEmpty()
+                val pickedHere = albumPhotos.count { it.id in selectedIds }
+                CollageAlbumRow(
+                    name = album.name,
+                    cover = album.coverMediaItem ?: albumPhotos.firstOrNull(),
+                    totalPhotos = albumPhotos.size,
+                    selectedCount = pickedHere,
+                    selected = activeAlbumId == album.id,
+                    onClick = { onSelectAlbum(album.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollageAlbumRow(
+    name: String,
+    cover: MediaItem?,
+    totalPhotos: Int,
+    selectedCount: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val containerColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        else MaterialTheme.colorScheme.surfaceContainer,
+        tween(180),
+        label = "collage-album-row-color"
+    )
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                if (cover != null) {
+                    MediaThumbnail(cover, Modifier.fillMaxSize(), cornerRadius = 12.dp)
+                } else {
+                    Icon(
+                        Icons.Filled.PhotoLibrary,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val countLabel = if (totalPhotos == 1) "1 photo" else "$totalPhotos photos"
+                Text(
+                    if (selectedCount > 0) "$countLabel · $selectedCount chosen" else countLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selectedCount > 0) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = "Selected album",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }

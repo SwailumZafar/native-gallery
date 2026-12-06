@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.TextureView
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -213,7 +214,9 @@ import com.example.nativegallery.ui.components.GalleryMotion
 import com.example.nativegallery.ui.components.ImageLoadQuality
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.MotionSpecs
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownDivider
 import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import com.example.nativegallery.ui.components.PremiumOverflowButton
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -290,6 +293,9 @@ fun PhotoViewerOverlay(
     albumNameForMedia: (MediaItem) -> String? = { null },
     autoplayVideos: Boolean = true,
     startVideosMuted: Boolean = false,
+    loopVideos: Boolean = true,
+    keepScreenOn: Boolean = false,
+    viewerMaxBrightness: Boolean = false,
     preferredPhotoDecodeSize: Int? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -506,14 +512,25 @@ fun PhotoViewerOverlay(
         }
     }
 
-    LaunchedEffect(activity, currentItemHasVideoPlayer, originalWindowBrightness) {
+    DisposableEffect(activity, keepScreenOn) {
+        if (activity != null && keepScreenOn) {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (activity != null && keepScreenOn) {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    LaunchedEffect(activity, currentItemHasVideoPlayer, originalWindowBrightness, viewerMaxBrightness) {
         snapshotFlow {
             brightnessOverrideEnabled.value to videoBrightnessState.floatValue
         }.collect { (overrideEnabled, brightness) ->
-            val targetBrightness = if (currentItemHasVideoPlayer && overrideEnabled) {
-                brightness.coerceIn(0.01f, 1f)
-            } else {
-                originalWindowBrightness
+            val targetBrightness = when {
+                currentItemHasVideoPlayer && overrideEnabled -> brightness.coerceIn(0.01f, 1f)
+                viewerMaxBrightness -> 1f
+                else -> originalWindowBrightness
             }
             activity?.applyViewerBrightness(targetBrightness)
         }
@@ -899,6 +916,7 @@ fun PhotoViewerOverlay(
                     videoPlaybackVolumeState = videoPlaybackVolumeState,
                     autoplayVideos = autoplayVideos,
                     initiallyMuted = startVideosMuted,
+                    loopVideos = loopVideos,
                     lastAudibleVolumeState = lastAudibleVolumeState,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -1237,10 +1255,6 @@ private fun ViewerTopBar(
                     text = { Text(if (actionMode == ViewerActionMode.Locked) "Show" else "Restore") },
                     leadingIcon = { Icon(Icons.Outlined.Restore, null) },
                     onClick = { menuExpanded = false; onRestore() })
-                if (onDelete != null) PremiumDropdownMenuItem(
-                    text = { Text(if (actionMode == ViewerActionMode.RecentlyDeleted) "Delete forever" else "Delete") },
-                    leadingIcon = { Icon(Icons.Outlined.Delete, null) },
-                    onClick = { menuExpanded = false; onDelete() })
                 if (actionMode == ViewerActionMode.Normal) {
                     PremiumDropdownMenuItem(
                         text = { Text("Move to album") },
@@ -1270,6 +1284,15 @@ private fun ViewerTopBar(
                             menuExpanded = false
                             onLock()
                         }
+                    )
+                }
+                if (onDelete != null) {
+                    PremiumDropdownDivider()
+                    PremiumDropdownMenuItem(
+                        text = { Text(if (actionMode == ViewerActionMode.RecentlyDeleted) "Delete forever" else "Delete") },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                        destructive = true,
+                        onClick = { menuExpanded = false; onDelete() }
                     )
                 }
             }
@@ -1744,6 +1767,7 @@ private fun ZoomableViewerMedia(
     videoPlaybackVolumeState: MutableFloatState,
     autoplayVideos: Boolean,
     initiallyMuted: Boolean,
+    loopVideos: Boolean = true,
     lastAudibleVolumeState: MutableFloatState,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -1804,6 +1828,7 @@ private fun ZoomableViewerMedia(
                 playbackVolumeState = videoPlaybackVolumeState,
                 autoplay = autoplayVideos,
                 initiallyMuted = initiallyMuted,
+                loopVideos = loopVideos,
                 lastAudibleVolumeState = lastAudibleVolumeState,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
@@ -2420,6 +2445,7 @@ private fun ViewerVideoPlayer(
     sharedElementKeyPrefix: String? = null,
     isSharedTransitionReady: Boolean,
     initiallyMuted: Boolean,
+    loopVideos: Boolean = true,
     onDimensionsChanged: (Int, Int) -> Unit = { _, _ -> },
     onActiveMediaPlaced: () -> Unit,
     onToggleControls: () -> Unit,
@@ -2501,6 +2527,10 @@ private fun ViewerVideoPlayer(
     val playerStore: GalleryVideoPlayerStore = viewModel()
     val playerLease = remember(uri) { playerStore.acquire(context) }
     val player = playerLease.player
+    val currentLoopVideos by rememberUpdatedState(loopVideos)
+    LaunchedEffect(player, loopVideos) {
+        player.repeatMode = if (loopVideos) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
 
     LaunchedEffect(uri, durationCacheIdentity, mediaItem.title, mediaItem.mimeType) {
         val resolvedDuration = withContext(Dispatchers.IO) {
@@ -2616,11 +2646,13 @@ private fun ViewerVideoPlayer(
                         )
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
-                    player.pause()
-                    player.seekTo(0L)
-                    positionMs = 0
-                    pendingSeekPositionMs = null
-                    pendingSeekRetryCount = 0
+                    if (!currentLoopVideos) {
+                        player.pause()
+                        player.seekTo(0L)
+                        positionMs = 0
+                        pendingSeekPositionMs = null
+                        pendingSeekRetryCount = 0
+                    }
                 }
             }
 
@@ -2692,6 +2724,7 @@ private fun ViewerVideoPlayer(
             }
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
+            repeatMode = if (currentLoopVideos) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             volume = localPlayerGain(playbackVolume, systemVolumeApplied = true)
             if (!reusePreparedMedia) prepare()
         }

@@ -47,7 +47,6 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.data.PrivacyMaskKind
-import com.example.nativegallery.data.ScreenshotCategory
 import com.example.nativegallery.data.DocumentPhotoMatch
 import com.example.nativegallery.data.DocumentPhotoCategory
 import com.example.nativegallery.data.MomentLibrary
@@ -190,19 +189,20 @@ class UsefulFeaturesUiTest {
             Box(Modifier.fillMaxSize().testTag("screenshots-fixture")) { UsefulScreenshotsScreen(media, {}, { _, _, _ -> }, model) }
         } }
         rule.waitUntil(10_000) { model.uiState.value.entries.size == 1 }
-        rule.onNodeWithText("Other").performScrollTo().performClick()
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Details").performClick()
-        rule.onNode(hasText("Orders") and hasClickAction() and hasAnyAncestor(hasTestTag("useful-feature-dialog"))).performScrollTo().performClick()
-        rule.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag("useful-feature-dialog"))).performClick()
+        rule.onNodeWithText("Tickets").assertDoesNotExist()
+        rule.onNodeWithText("Receipts").assertDoesNotExist()
         rule.onNodeWithText("Useful").performScrollTo().performClick()
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(model.uiState.value.entries.single().indexed)
         rule.onNodeWithContentDescription("Scan screenshots").performClick()
         rule.waitUntil(30_000) { model.uiState.value.entries.single().indexed && !model.uiState.value.scanning }
+        rule.onNodeWithText("All screenshots").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(hasSetTextAction()).performTextInput("Concert")
         rule.runOnIdle { screenFocus?.clearFocus(force = true) }
         rule.onNodeWithText("Details").performClick()
+        rule.onNodeWithContentDescription("Screenshot category options").assertDoesNotExist()
+        rule.onNodeWithText("Tickets").assertDoesNotExist()
+        rule.onNodeWithText("Receipts").assertDoesNotExist()
         rule.onNodeWithText("Pin").performClick()
         rule.onNodeWithText("Mark done").performClick()
         rule.waitUntil(10_000) { model.uiState.value.entries.single().done }
@@ -212,8 +212,6 @@ class UsefulFeaturesUiTest {
         save("screenshots-fixture", "feature-ui-screenshots-fixture.png")
         rule.onNodeWithText("Details").performClick()
         rule.onNodeWithText("Set follow-up").assertIsDisplayed()
-        rule.onNode(hasText("Orders") and hasClickAction() and hasAnyAncestor(hasTestTag("useful-feature-dialog"))).performScrollTo().performClick()
-        assertEquals(ScreenshotCategory.Orders, model.uiState.value.entries.single().displayCategory)
         assertTrue(model.uiState.value.entries.single().pinned)
         rule.onNodeWithText("Copy text").assertIsEnabled()
     }

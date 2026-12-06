@@ -26,7 +26,7 @@ import kotlinx.coroutines.sync.Semaphore
  */
 internal object DocumentTextPrefilter {
     private const val MAX_DIRECT_PIXELS = 640 * 640
-    private const val GRID_MAX = 240
+    private const val GRID_MAX = 320
     private const val TILES = 8
 
     private val pixelBuffer = object : ThreadLocal<IntArray>() {
@@ -97,10 +97,10 @@ internal object DocumentTextPrefilter {
                     val hLines = hScore and 0xFFFF
                     val hQuiet = hScore ushr 16
                     horizontalHits++
-                    if (hQuiet >= 3) horizontalWithQuiet++
-                    if (hLines >= 6) strongHorizontalHits++
-                    if ((horizontalHits >= 5 && horizontalWithQuiet >= 2) ||
-                        (strongHorizontalHits >= 3 && horizontalWithQuiet >= 1)
+                    if (hQuiet >= 2) horizontalWithQuiet++
+                    if (hLines >= 5) strongHorizontalHits++
+                    if ((horizontalHits >= 3 && horizontalWithQuiet >= 1) ||
+                        strongHorizontalHits >= 2
                     ) return true
                 }
                 val vScore = scoreTileAxis(luma, gw, x0, x1, y0, y1, horizontal = false)
@@ -108,10 +108,10 @@ internal object DocumentTextPrefilter {
                     val vLines = vScore and 0xFFFF
                     val vQuiet = vScore ushr 16
                     verticalHits++
-                    if (vQuiet >= 3) verticalWithQuiet++
-                    if (vLines >= 6 && vQuiet >= 2) strongVerticalHits++
-                    if ((verticalHits >= 8 && verticalWithQuiet >= 2) ||
-                        (strongVerticalHits >= 5 && verticalWithQuiet >= 1)
+                    if (vQuiet >= 2) verticalWithQuiet++
+                    if (vLines >= 5 && vQuiet >= 1) strongVerticalHits++
+                    if ((verticalHits >= 5 && verticalWithQuiet >= 1) ||
+                        strongVerticalHits >= 3
                     ) return true
                 }
             }
@@ -135,9 +135,9 @@ internal object DocumentTextPrefilter {
         val len = secondaryEnd - secondaryStart
         if (len < 6) return 0
 
-        val minContrast = if (horizontal) 52 else 68
-        val minTransitions = 6
-        val maxTransitions = if (horizontal) 40 else 36
+        val minContrast = if (horizontal) 34 else 42
+        val minTransitions = 5
+        val maxTransitions = if (horizontal) 48 else 42
 
         var textLines = 0
         var quietLines = 0
@@ -150,7 +150,7 @@ internal object DocumentTextPrefilter {
                 if (v > maxV) maxV = v
             }
             val range = maxV - minV
-            if (range < 26) {
+            if (range < 22) {
                 quietLines++
                 continue
             }
@@ -170,26 +170,26 @@ internal object DocumentTextPrefilter {
                 if (prev1 >= 0) {
                     val d1 = kotlin.math.abs(v - prev1)
                     val d2 = if (prev2 >= 0) kotlin.math.abs(v - prev2) else 0
-                    if (d1 >= 24 || d2 >= 30) sharpEdges++
+                    if (d1 >= 16 || d2 >= 22) sharpEdges++
                 }
                 prev2 = prev1
                 prev1 = v
                 val nextState = when {
-                    v < mid - 8 -> -1
-                    v > mid + 8 -> 1
+                    v < mid - 6 -> -1
+                    v > mid + 6 -> 1
                     else -> state
                 }
                 if (state != 0 && nextState != state) transitions++
                 if (nextState != 0) state = nextState
             }
             if (transitions in minTransitions..maxTransitions &&
-                sharpEdges >= 4 &&
-                bimodal * 5 >= len * 3
+                sharpEdges >= 3 &&
+                bimodal * 5 >= len * 2
             ) {
                 textLines++
             }
         }
-        return if (textLines >= 4 && quietLines >= 1) (quietLines shl 16) or textLines else 0
+        return if (textLines >= 3 && quietLines >= 1) (quietLines shl 16) or textLines else 0
     }
 }
 

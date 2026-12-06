@@ -22,7 +22,9 @@ internal class PhotoLaneIntroSurfaceView(
     context: Context,
     private val reducedMotion: Boolean,
     private val onFirstFrame: () -> Unit,
-    private val onFinished: () -> Unit
+    private val onFinished: () -> Unit,
+    private val darkTheme: Boolean = true,
+    private val onApertureStart: () -> Unit = {}
 ) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile var galleryReady = false
     @Volatile private var running = false
@@ -31,6 +33,7 @@ internal class PhotoLaneIntroSurfaceView(
     private var renderThread: HandlerThread? = null
     private var firstFrameSent = false
     private val firstFrameDelivered = AtomicBoolean(false)
+    private val apertureStartDelivered = AtomicBoolean(false)
     private var finished = false
     private var assemblyNanos = 0L
     private var apertureNanos = 0L
@@ -60,7 +63,7 @@ internal class PhotoLaneIntroSurfaceView(
         val thread = object : HandlerThread("PhotoLaneIntro", Process.THREAD_PRIORITY_DISPLAY) {
             override fun onLooperPrepared() {
                 val choreographer = Choreographer.getInstance()
-                val painter = IntroPainter()
+                val painter = IntroPainter(darkTheme = darkTheme)
                 var previousFrame = 0L
                 var previousPost = 0L
                 val callback = object : Choreographer.FrameCallback {
@@ -71,6 +74,9 @@ internal class PhotoLaneIntroSurfaceView(
                         if (reducedMotion) assemblyNanos = PhotoLaneIntroMotion.AssemblyMillis * 1_000_000
                         else assemblyNanos = (assemblyNanos + delta).coerceAtMost(PhotoLaneIntroMotion.AssemblyMillis * 1_000_000)
                         if (assemblyNanos >= PhotoLaneIntroMotion.AssemblyMillis * 1_000_000 && galleryReady) {
+                            if (!opening && apertureStartDelivered.compareAndSet(false, true)) {
+                                mainHandler.post(onApertureStart)
+                            }
                             if (reducedMotion) apertureNanos = PhotoLaneIntroMotion.ApertureMillis * 1_000_000
                             else if (opening) apertureNanos += delta
                             opening = true

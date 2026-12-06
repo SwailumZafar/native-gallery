@@ -22,8 +22,8 @@ import kotlin.math.*
 /** Shared timing for the optical emblem reveal, wordmark lock, and 6-blade iris portal. */
 internal object PhotoLaneIntroMotion {
     const val Title = "Photo Lane"
-    const val AssemblyMillis = 900L
-    const val ApertureMillis = 600L
+    const val AssemblyMillis = 820L
+    const val ApertureMillis = 680L
     const val TotalMillis = AssemblyMillis + ApertureMillis
 
     fun easeOutCubic(t: Float): Float {
@@ -45,7 +45,7 @@ internal object PhotoLaneIntroMotion {
 
     fun easeAperture(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
-        return easeInOutCubic(t) * 0.55f + easeOutCubic(t) * 0.45f
+        return easeInOutCubic(t) * 0.45f + easeOutQuart(t) * 0.55f
     }
 
     fun spanProgress(millis: Long, startMillis: Long, durationMillis: Long): Float =
@@ -54,9 +54,16 @@ internal object PhotoLaneIntroMotion {
 
 /** Vector viewfinder emblem, typographic reveal, and six iris blades on an independent surface. */
 @Composable
-internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished: () -> Unit) {
+internal fun PhotoLaneIntro(
+    ready: Boolean,
+    darkTheme: Boolean = true,
+    onFirstFrame: () -> Unit,
+    onApertureStart: () -> Unit = {},
+    onFinished: () -> Unit
+) {
     val context = LocalContext.current
     val latestFirstFrame = rememberUpdatedState(onFirstFrame)
+    val latestApertureStart = rememberUpdatedState(onApertureStart)
     val latestFinished = rememberUpdatedState(onFinished)
     val reducedMotion = remember {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -71,9 +78,11 @@ internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished
     AndroidView(
         factory = {
             PhotoLaneIntroSurfaceView(
-                it,
-                reducedMotion,
+                context = it,
+                reducedMotion = reducedMotion,
+                darkTheme = darkTheme,
                 onFirstFrame = { latestFirstFrame.value() },
+                onApertureStart = { latestApertureStart.value() },
                 onFinished = { latestFinished.value() }
             )
         },
@@ -84,8 +93,12 @@ internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished
     )
 }
 
-internal class IntroPainter {
-    private val bgColor = 0xFF07080D.toInt()
+internal class IntroPainter(private val darkTheme: Boolean = true) {
+    private val bgColor = if (darkTheme) 0xFF07080D.toInt() else 0xFFF5F7FC.toInt()
+    private val bladeStrokeColor = if (darkTheme) 0xFF394260.toInt() else 0xFFB8C2DC.toInt()
+    private val rimStrokeColor = if (darkTheme) 0xFF3B4566.toInt() else 0xFFC5CEE4.toInt()
+    private val bracketColor = if (darkTheme) 0xFF8C97B8.toInt() else 0xFF4F5B78.toInt()
+    private val peakRimStrokeColor = if (darkTheme) 0x55C6C2FF else 0x55FFFFFF
     private val primaryWord = "Photo"
     private val secondaryWord = "Lane"
 
@@ -238,49 +251,56 @@ internal class IntroPainter {
         backdropHaloShader = RadialGradient(
             cx, centerY,
             unit * 0.56f,
-            intArrayOf(0x281B2344, 0x1011162B, 0x0007080D),
+            if (darkTheme) intArrayOf(0x281B2344, 0x1011162B, 0x0007080D)
+            else intArrayOf(0x246359EC, 0x1053DCE9, 0x00F5F7FC),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
         skyShader = LinearGradient(
             badgeLeft, badgeTop,
             badgeLeft, badgeTop + badgeSize * 0.85f,
-            intArrayOf(0xFF10223D.toInt(), 0xFF1B577E.toInt(), 0xFF39B4CC.toInt()),
+            if (darkTheme) intArrayOf(0xFF10223D.toInt(), 0xFF1B577E.toInt(), 0xFF39B4CC.toInt())
+            else intArrayOf(0xFF35C7E0.toInt(), 0xFF53DCE9.toInt(), 0xFF7BE8F2.toInt()),
             floatArrayOf(0f, 0.58f, 1f),
             Shader.TileMode.CLAMP
         )
         sunShader = RadialGradient(
             0f, 0f,
             badgeSize * 0.24f,
-            intArrayOf(0xFFFFF6D6.toInt(), 0xFFFAD06E.toInt(), 0x44F7B85B, 0x00F7B85B),
+            if (darkTheme) intArrayOf(0xFFFFF6D6.toInt(), 0xFFFAD06E.toInt(), 0x44F7B85B, 0x00F7B85B)
+            else intArrayOf(0xFFFFF8DC.toInt(), 0xFFFFD35C.toInt(), 0x55FFD35C, 0x00FFD35C),
             floatArrayOf(0f, 0.42f, 0.64f, 1f),
             Shader.TileMode.CLAMP
         )
         backPeakShader = LinearGradient(
             0f, 24f * s,
             0f, 110f * s,
-            intArrayOf(0xFF6860EE.toInt(), 0xFF362E98.toInt()),
+            if (darkTheme) intArrayOf(0xFF6860EE.toInt(), 0xFF362E98.toInt())
+            else intArrayOf(0xFF746BF5.toInt(), 0xFF6359EC.toInt()),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
         frontPeakShader = LinearGradient(
             0f, 44f * s,
             0f, 112f * s,
-            intArrayOf(0xFF314CE0.toInt(), 0xFF17236E.toInt()),
+            if (darkTheme) intArrayOf(0xFF314CE0.toInt(), 0xFF17236E.toInt())
+            else intArrayOf(0xFF354FE0.toInt(), 0xFF263CC6.toInt()),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
         laneShader = LinearGradient(
             26f * s, 118f * s,
             82f * s, 54f * s,
-            intArrayOf(0xFFEA4C84.toInt(), 0xFFF3758D.toInt(), 0xFFF6C270.toInt()),
+            if (darkTheme) intArrayOf(0xFFEA4C84.toInt(), 0xFFF3758D.toInt(), 0xFFF6C270.toInt())
+            else intArrayOf(0xFFFF4F80.toInt(), 0xFFFF6891.toInt(), 0xFFFF9671.toInt()),
             floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP
         )
         badgeBorderShader = LinearGradient(
             badgeLeft, badgeTop,
             badgeLeft + badgeSize, badgeTop + badgeSize,
-            intArrayOf(0x88FFFFFF.toInt(), 0x2AB8C8F2, 0x16FFFFFF),
+            if (darkTheme) intArrayOf(0x88FFFFFF.toInt(), 0x2AB8C8F2, 0x16FFFFFF)
+            else intArrayOf(0xCCFFFFFF.toInt(), 0x551756E8, 0x336359EC),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -294,14 +314,16 @@ internal class IntroPainter {
         primaryWordShader = LinearGradient(
             0f, wordVisualTop,
             0f, wordVisualBottom,
-            intArrayOf(0xFFFFFFFF.toInt(), 0xFFD9DFEE.toInt()),
+            if (darkTheme) intArrayOf(0xFFFFFFFF.toInt(), 0xFFD9DFEE.toInt())
+            else intArrayOf(0xFF111524.toInt(), 0xFF252D42.toInt()),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
         secondaryWordShader = LinearGradient(
             0f, wordVisualTop,
             0f, wordVisualBottom,
-            intArrayOf(0xFFC5CEE2.toInt(), 0xFF9AA5BF.toInt()),
+            if (darkTheme) intArrayOf(0xFFC5CEE2.toInt(), 0xFF9AA5BF.toInt())
+            else intArrayOf(0xFF4B5673.toInt(), 0xFF6B7796.toInt()),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -310,10 +332,10 @@ internal class IntroPainter {
             cx + accentHalfWidth, accentY,
             intArrayOf(
                 0x0056D8E8,
-                0xCC62D9EA.toInt(),
-                0xDD7B6CF2.toInt(),
-                0xDDF06794.toInt(),
-                0xCCF5CB6E.toInt(),
+                if (darkTheme) 0xCC62D9EA.toInt() else 0xDD27B7CC.toInt(),
+                if (darkTheme) 0xDD7B6CF2.toInt() else 0xEE6359EC.toInt(),
+                if (darkTheme) 0xDDF06794.toInt() else 0xEEFF4F80.toInt(),
+                if (darkTheme) 0xCCF5CB6E.toInt() else 0xEEF6AE2D.toInt(),
                 0x00F5CB6E
             ),
             floatArrayOf(0f, 0.16f, 0.42f, 0.70f, 0.86f, 1f),
@@ -322,15 +344,17 @@ internal class IntroPainter {
         bladeFillShader = LinearGradient(
             0f, 0f,
             unit * 0.6f, unit * 0.6f,
-            intArrayOf(0xFF0A0C14.toInt(), 0xFF07080D.toInt()),
+            if (darkTheme) intArrayOf(0xFF0A0C14.toInt(), 0xFF07080D.toInt())
+            else intArrayOf(0xFFEAEFF8.toInt(), 0xFFF5F7FC.toInt()),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
         apertureFeatherShader = RadialGradient(
             cx, height * 0.5f,
             1f,
-            intArrayOf(0x0007080D, 0x0007080D, 0x6207080D),
-            floatArrayOf(0f, 0.68f, 1f),
+            if (darkTheme) intArrayOf(0x0007080D, 0x0007080D, 0x3E07080D)
+            else intArrayOf(0x00F5F7FC, 0x00F5F7FC, 0x34EAEEF7),
+            floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
     }
@@ -341,7 +365,7 @@ internal class IntroPainter {
         val midY = height * 0.5f
         val diag = hypot(width, height)
         val outer = diag * 2f
-        val inner = diag * 0.56f * p
+        val inner = diag * 0.58f * p
         val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
 
         // Smooth circular optical aperture with tangential rotating diaphragm blades.
@@ -357,7 +381,7 @@ internal class IntroPainter {
         fillPaint.alpha = 255
         canvas.drawPath(coverPath, fillPaint)
 
-        val bladeVis = (open * 10f).coerceIn(0f, 1f) * (1f - (open - 0.85f).coerceAtLeast(0f) / 0.15f).coerceIn(0f, 1f)
+        val bladeVis = (open * 8f).coerceIn(0f, 1f) * (1f - (open - 0.80f).coerceAtLeast(0f) / 0.16f).coerceIn(0f, 1f)
         if (bladeVis > 0f && inner > 1f) {
             canvas.save()
             canvas.clipPath(coverPath)
@@ -381,7 +405,7 @@ internal class IntroPainter {
                 }
 
                 strokePaint.shader = null
-                strokePaint.color = 0xFF394260.toInt()
+                strokePaint.color = bladeStrokeColor
                 strokePaint.strokeWidth = (unit * 0.0014f).coerceAtLeast(1f)
                 strokePaint.alpha = (175f * bladeVis * (1f - p * 0.55f)).toInt().coerceIn(0, 255)
                 if (strokePaint.alpha > 0) {
@@ -395,7 +419,7 @@ internal class IntroPainter {
                 }
             }
             // Delicate curved inner optical rim around the circular opening.
-            strokePaint.color = 0xFF3B4566.toInt()
+            strokePaint.color = rimStrokeColor
             strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
             strokePaint.alpha = (160f * bladeVis * (1f - p * 0.65f)).toInt().coerceIn(0, 255)
             if (strokePaint.alpha > 0 && sweepAngle > 0f) {
@@ -404,7 +428,7 @@ internal class IntroPainter {
             canvas.restore()
 
             // Seamless circular vignette feather matching the circular aperture edge.
-            val featherAlpha = (255f * bladeVis * (1f - p * 0.65f)).toInt().coerceIn(0, 255)
+            val featherAlpha = (255f * bladeVis * (1f - p * 0.82f)).toInt().coerceIn(0, 255)
             if (featherAlpha > 0) {
                 shaderMatrix.setScale(inner, inner, cx, midY)
                 apertureFeatherShader?.setLocalMatrix(shaderMatrix)
@@ -452,7 +476,7 @@ internal class IntroPainter {
         val cornerR = unit * 0.008f
 
         strokePaint.shader = null
-        strokePaint.color = 0xFF8C97B8.toInt()
+        strokePaint.color = bracketColor
         strokePaint.strokeWidth = (unit * 0.0036f).coerceAtLeast(1.5f)
         strokePaint.alpha = (bracketAlpha * 0.85f).toInt().coerceIn(0, 255)
 
@@ -520,7 +544,7 @@ internal class IntroPainter {
         fillPaint.alpha = (255f * badgeAlpha).toInt().coerceIn(0, 255)
         canvas.drawPath(backPeakPath, fillPaint)
         strokePaint.shader = null
-        strokePaint.color = 0x55C6C2FF
+        strokePaint.color = peakRimStrokeColor
         strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
         strokePaint.alpha = (110f * badgeAlpha).toInt().coerceIn(0, 255)
         canvas.drawPath(rimGlowPath, strokePaint)

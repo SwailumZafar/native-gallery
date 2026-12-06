@@ -109,6 +109,65 @@ internal class LockedMediaSecurityViewModel(
         }
     }
 
+    fun createVaultWithRecovery(
+        pin: String,
+        confirmPin: String,
+        recoveryPhrase: String,
+        confirmRecoveryPhrase: String
+    ) {
+        if (_uiState.value.operationInProgress) return
+        val pinError = LockedMediaSecurityPolicy.pinCreationError(pin, confirmPin)
+        if (pinError != null) {
+            _uiState.update { it.copy(authMessage = pinError, operationInProgress = false) }
+            return
+        }
+        if (recoveryPhrase != confirmRecoveryPhrase || recoveryPhrase.length !in 12..128 || recoveryPhrase.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    authMessage = "Use a matching recovery phrase of 12–128 characters.",
+                    operationInProgress = false
+                )
+            }
+            return
+        }
+        val generation = ++operationGeneration
+        _uiState.update { it.copy(authMessage = null, operationInProgress = true) }
+        viewModelScope.launch {
+            val (pinSaved, recoverySaved) = withContext(Dispatchers.Default) {
+                val pSaved = repository.setPin(pin)
+                val rSaved = if (pSaved) repository.setRecovery("Recovery phrase", recoveryPhrase) else false
+                pSaved to rSaved
+            }
+            if (generation != operationGeneration) {
+                if (pinSaved) _uiState.update {
+                    it.copy(hasPin = true, hasRecovery = repository.hasRecovery())
+                }
+                return@launch
+            }
+            _uiState.update { current ->
+                if (pinSaved && recoverySaved) {
+                    current.copy(
+                        hasPin = true,
+                        credentialKind = VaultCredentialKind.Pin,
+                        hasRecovery = true,
+                        recoveryPrompt = repository.recoveryPrompt(),
+                        isUnlocked = true,
+                        authMessage = null,
+                        operationInProgress = false,
+                        pinCreationEventId = current.pinCreationEventId + 1
+                    )
+                } else {
+                    current.copy(
+                        hasPin = pinSaved || current.hasPin,
+                        hasRecovery = repository.hasRecovery(),
+                        authMessage = if (!pinSaved) "Could not save this PIN." else "Could not save your recovery phrase.",
+                        operationInProgress = false
+                    )
+                }
+            }
+        }
+    }
+
     fun unlockWithPin(pin: String) {
         if (_uiState.value.operationInProgress) return
         val generation = ++operationGeneration

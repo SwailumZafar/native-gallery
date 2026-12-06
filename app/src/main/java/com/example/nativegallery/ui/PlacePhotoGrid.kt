@@ -32,17 +32,31 @@ import com.example.nativegallery.ui.components.MediaThumbnail
 /** One-finger scrolling passes through; only a two-finger pinch claims the gesture. */
 @Composable
 internal fun PlacePhotoGrid(
-    media: List<MediaItem>, modifier: Modifier = Modifier,
-    state: LazyGridState = rememberLazyGridState(), selected: Set<String>? = null,
-    onToggle: (MediaItem) -> Unit = {}, onOpen: (MediaItem, Rect, Int) -> Unit
+    media: List<MediaItem>,
+    modifier: Modifier = Modifier,
+    state: LazyGridState = rememberLazyGridState(),
+    selected: Set<String>? = null,
+    selectionMode: Boolean = false,
+    gridTestTag: String = "resizable-place-grid",
+    activeMediaId: String? = null,
+    sharedElementPrefix: String? = null,
+    onMediaBoundsChanged: ((MediaItem, Rect) -> Unit)? = null,
+    onLongClick: ((MediaItem) -> Unit)? = null,
+    onToggle: (MediaItem) -> Unit = {},
+    onOpen: (MediaItem, Rect, Int) -> Unit
 ) {
     BoxWithConstraints(modifier) {
         val initialColumns = (maxWidth / 112.dp).toInt().coerceIn(2, 6)
         var columns by rememberSaveable { mutableIntStateOf(initialColumns) }
         var pinchScale by remember { mutableFloatStateOf(1f) }
         val scale by animateFloatAsState(pinchScale, spring(dampingRatio = .9f, stiffness = 600f), label = "place grid pinch")
-        LazyVerticalGrid(GridCells.Fixed(columns), state = state,
-            modifier = Modifier.fillMaxSize().testTag("resizable-place-grid").semantics { stateDescription = "$columns columns" }
+        LazyVerticalGrid(
+            GridCells.Fixed(columns),
+            state = state,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(gridTestTag)
+                .semantics { stateDescription = "$columns columns" }
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -64,22 +78,68 @@ internal fun PlacePhotoGrid(
                         } finally { pinchScale = 1f }
                     }
                 },
-            contentPadding = PaddingValues(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
             items(media, key = { it.id }) { item ->
                 val checked = selected?.contains(item.id) == true
-                Box(Modifier.fillMaxWidth().aspectRatio(1f).animateItem(
-                    fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(dampingRatio = .9f, stiffness = 400f))) {
-                    MediaThumbnail(item, Modifier.fillMaxSize().then(if (checked)
-                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier),
-                        cornerRadius = 8.dp, onClickWithBounds = { onOpen(item, it, columns) })
-                    if (selected != null) Box(Modifier.align(Alignment.TopEnd).size(44.dp)) {
-                        Box(Modifier.align(Alignment.Center).size(26.dp).background(Color.Black.copy(alpha = .38f), RoundedCornerShape(6.dp)))
-                        Checkbox(checked, { onToggle(item) },
-                        modifier = Modifier.fillMaxSize().testTag("place-select-${item.id}")
-                            .semantics { contentDescription = "Select ${item.title}" },
-                        colors = CheckboxDefaults.colors(uncheckedColor = Color.White,
-                            checkedColor = MaterialTheme.colorScheme.primary, checkmarkColor = MaterialTheme.colorScheme.onPrimary))
+                val key = sharedElementPrefix?.let { "$it-media-${item.id}" }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .animateItem(
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                            placementSpec = spring(dampingRatio = .9f, stiffness = 400f)
+                        )
+                ) {
+                    MediaThumbnail(
+                        mediaItem = item,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (checked) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                                else Modifier
+                            ),
+                        cornerRadius = 8.dp,
+                        sharedElementKey = key,
+                        isSharedElementSourceHidden = item.id == activeMediaId,
+                        selected = selectionMode && checked,
+                        onBoundsChanged = onMediaBoundsChanged?.let { cb -> { bounds -> cb(item, bounds) } },
+                        onLongClick = onLongClick?.let { cb -> { cb(item) } },
+                        onClickWithBounds = { bounds ->
+                            if (selectionMode) {
+                                onToggle(item)
+                            } else {
+                                onMediaBoundsChanged?.invoke(item, bounds)
+                                onOpen(item, bounds, columns)
+                            }
+                        }
+                    )
+                    if (selected != null && !selectionMode) {
+                        Box(Modifier.align(Alignment.TopEnd).size(44.dp)) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .size(26.dp)
+                                    .background(Color.Black.copy(alpha = .38f), RoundedCornerShape(6.dp))
+                            )
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggle(item) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("place-select-${item.id}")
+                                    .semantics { contentDescription = "Select ${item.title}" },
+                                colors = CheckboxDefaults.colors(
+                                    uncheckedColor = Color.White,
+                                    checkedColor = MaterialTheme.colorScheme.primary,
+                                    checkmarkColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
                     }
                 }
             }

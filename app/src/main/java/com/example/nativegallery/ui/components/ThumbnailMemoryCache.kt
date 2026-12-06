@@ -61,6 +61,12 @@ object ThumbnailMemoryCache {
         cache.remove(key)
     }
 
+    @Synchronized
+    fun removeMatching(predicate: (String) -> Boolean) {
+        pinnedCache.snapshot().keys.filter(predicate).forEach { pinnedCache.remove(it) }
+        cache.snapshot().keys.filter(predicate).forEach { cache.remove(it) }
+    }
+
     fun getNearest(uri: Uri, requestedSize: Int): Bitmap? {
         return getNearest(uri, requestedSize, ImageLoadQuality.Thumbnail)
     }

@@ -23,15 +23,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Photo
@@ -44,17 +45,26 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -72,6 +82,7 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
+import com.example.nativegallery.ui.components.MotionSpecs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,7 +101,9 @@ internal fun PlacesScreen(
     onBack: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>, Rect, Int) -> Unit,
     viewerOpen: Boolean = false,
-    albums: List<Album> = emptyList()
+    albums: List<Album> = emptyList(),
+    activeMediaId: String? = null,
+    onMediaBoundsChanged: (MediaItem, Rect) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val repository = remember(context) { PlacesRepository(context.applicationContext) }
@@ -129,7 +142,10 @@ internal fun PlacesScreen(
     var scanning by remember { mutableStateOf(!unifiedScanning && hasMediaLocationPermission) }
     var scanError by remember { mutableStateOf(false) }
     var scanRequest by remember { mutableIntStateOf(0) }
+    var lastScanSignature by remember { mutableStateOf<String?>(null) }
     var selectedClusterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectionMode by rememberSaveable(selectedClusterId) { mutableStateOf(false) }
+    var selectedForRemoval by rememberSaveable(selectedClusterId) { mutableStateOf<Set<String>>(emptySet()) }
     val placesListState = rememberLazyListState()
     val positions = rememberSaveableStateHolder()
     var coverageVisible by rememberSaveable { mutableStateOf(false) }
@@ -139,6 +155,11 @@ internal fun PlacesScreen(
 
     LaunchedEffect(mediaItems, hasMediaLocationPermission, unifiedScanning, scanRequest, viewerOpen) {
         if (viewerOpen) return@LaunchedEffect
+        val scanSignature = "${mediaItems.size}:${mediaItems.firstOrNull()?.id}:${mediaItems.lastOrNull()?.id}:$hasMediaLocationPermission:$unifiedScanning:$scanRequest"
+        if (lastScanSignature == scanSignature && progress.total > 0 && progress.scanned >= progress.total && !scanError) {
+            scanning = false
+            return@LaunchedEffect
+        }
         scanning = !unifiedScanning && hasMediaLocationPermission
         scanError = false
         suspend fun refreshPlaces(readUncached: Boolean = !unifiedScanning, names: Boolean = true) {
@@ -160,6 +181,7 @@ internal fun PlacesScreen(
                 scanning = hasMediaLocationPermission
             }
             refreshPlaces()
+            lastScanSignature = scanSignature
             if (unifiedScanning && hasMediaLocationPermission) {
                 UnifiedMediaIndexCoordinator.indexRevision.collect {
                     delay(4_000L)
@@ -180,8 +202,48 @@ internal fun PlacesScreen(
         allClusters.firstOrNull { it.id == selectedClusterId }
     }
 
-    BackHandler(enabled = selectedCluster != null && !viewerOpen) {
-        selectedClusterId = null
+    LaunchedEffect(selectedCluster?.id, selectedCluster?.media?.size) {
+        if (selectedCluster == null && selectedClusterId != null) {
+            selectedClusterId = null
+        } else if (selectedCluster != null) {
+            val ids = selectedCluster.media.mapTo(hashSetOf()) { it.id }
+            selectedForRemoval = selectedForRemoval.intersect(ids)
+        }
+    }
+
+    BackHandler(enabled = (selectedCluster != null || selectionMode) && !viewerOpen) {
+        if (selectionMode) {
+            selectionMode = false
+            selectedForRemoval = emptySet()
+        } else {
+            selectedClusterId = null
+        }
+    }
+
+    fun removeSelectedFromManualPlace(cluster: PlaceCluster) {
+        val manualId = cluster.id.removePrefix("manual:")
+        val existingPlace = visibleManualPlaces.firstOrNull { it.id == manualId } ?: return
+        val remaining = existingPlace.media.filterNot { it.id in selectedForRemoval }
+        val removedCount = existingPlace.media.size - remaining.size
+        scope.launch {
+            try {
+                if (remaining.isEmpty()) {
+                    manualRepository.remove(existingPlace.id)
+                    selectedClusterId = null
+                    snackbar.showSnackbar("Removed ${existingPlace.name} (no photos left)")
+                } else {
+                    manualRepository.save(existingPlace.id, existingPlace.name, remaining, mediaItems)
+                    snackbar.showSnackbar(
+                        if (removedCount == 1) "Removed 1 photo from ${existingPlace.name}"
+                        else "Removed $removedCount photos from ${existingPlace.name}"
+                    )
+                }
+                selectionMode = false
+                selectedForRemoval = emptySet()
+            } catch (_: Exception) {
+                snackbar.showSnackbar("Could not update place tag")
+            }
+        }
     }
 
     Box(
@@ -200,10 +262,21 @@ internal fun PlacesScreen(
                 .testTag("places-screen")
         ) {
             GalleryScreenHeader(
-                title = selectedCluster?.displayName ?: "Places",
+                title = if (selectionMode && selectedCluster != null) {
+                    "${selectedForRemoval.size} selected"
+                } else {
+                    selectedCluster?.displayName ?: "Places"
+                },
                 animateText = true,
                 onBack = {
-                    if (selectedCluster != null) selectedClusterId = null else onBack()
+                    if (selectionMode) {
+                        selectionMode = false
+                        selectedForRemoval = emptySet()
+                    } else if (selectedCluster != null) {
+                        selectedClusterId = null
+                    } else {
+                        onBack()
+                    }
                 },
                 subtitle = if (selectedCluster != null) {
                     val count = selectedCluster.media.size
@@ -219,17 +292,35 @@ internal fun PlacesScreen(
                 },
                 trailingContent = selectedCluster?.let { cluster ->
                     {
-                        if (cluster.isManual) TextButton({
-                            editingPlaceId = cluster.id.removePrefix("manual:"); manualEditorVisible = true
-                        }) { Text("Edit place") }
-                        else TextButton(onClick = {
-                            val point = Uri.parse("geo:${cluster.latitude},${cluster.longitude}?z=13")
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, point))
-                            } catch (_: ActivityNotFoundException) {
-                                scope.launch { snackbar.showSnackbar("No map app is installed") }
+                        if (cluster.isManual) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    if (selectionMode) {
+                                        selectionMode = false
+                                        selectedForRemoval = emptySet()
+                                    } else {
+                                        selectionMode = true
+                                    }
+                                }) {
+                                    Text(if (selectionMode) "Cancel" else "Remove")
+                                }
+                                if (!selectionMode) {
+                                    TextButton({
+                                        editingPlaceId = cluster.id.removePrefix("manual:")
+                                        manualEditorVisible = true
+                                    }) { Text("Edit place") }
+                                }
                             }
-                        }) { Text("Open in Maps") }
+                        } else {
+                            TextButton(onClick = {
+                                val point = Uri.parse("geo:${cluster.latitude},${cluster.longitude}?z=13")
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, point))
+                                } catch (_: ActivityNotFoundException) {
+                                    scope.launch { snackbar.showSnackbar("No map app is installed") }
+                                }
+                            }) { Text("Open in Maps") }
+                        }
                     }
                 } ?: { TextButton({ coverageVisible = true }) { Text("Photo coverage") } }
             )
@@ -239,9 +330,12 @@ internal fun PlacesScreen(
                 modifier = Modifier.weight(1f),
                 contentKey = { it?.id ?: "map-hub" },
                 transitionSpec = {
-                    (fadeIn(tween(180)) + slideInHorizontally(spring(dampingRatio = 0.95f, stiffness = 480f)) {
-                        if (targetState == null) -it / 24 else it / 24
-                    }) togetherWith fadeOut(tween(150))
+                    val openingCluster = targetState != null && initialState == null
+                    (fadeIn(tween(200)) + slideInHorizontally(MotionSpecs.AppleSpringSheetOffset) {
+                        if (openingCluster) it / 8 else -it / 10
+                    }) togetherWith (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) {
+                        if (openingCluster) -it / 10 else it / 8
+                    })
                 },
                 label = "places-navigation"
             ) { cluster ->
@@ -249,14 +343,74 @@ internal fun PlacesScreen(
                 if (cluster != null) {
                     val grid = rememberLazyGridState()
                     LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
-                    PlacePhotoGrid(
-                        media = cluster.media,
-                        modifier = Modifier.fillMaxSize().testTag("place-photos"),
-                        state = grid,
-                        onOpen = { item, bounds, columns ->
-                            onOpenMedia(item, cluster.media, bounds, columns)
+                    Box(Modifier.fillMaxSize()) {
+                        PlacePhotoGrid(
+                            media = cluster.media,
+                            modifier = Modifier.fillMaxSize(),
+                            state = grid,
+                            selected = if (selectionMode) selectedForRemoval else null,
+                            selectionMode = selectionMode,
+                            gridTestTag = "place-photos",
+                            activeMediaId = activeMediaId,
+                            sharedElementPrefix = "place",
+                            onMediaBoundsChanged = onMediaBoundsChanged,
+                            onLongClick = if (cluster.isManual) { item ->
+                                selectionMode = true
+                                selectedForRemoval = selectedForRemoval + item.id
+                            } else null,
+                            onToggle = { item ->
+                                selectedForRemoval = if (item.id in selectedForRemoval) {
+                                    selectedForRemoval - item.id
+                                } else {
+                                    selectedForRemoval + item.id
+                                }
+                            },
+                            onOpen = { item, bounds, columns ->
+                                onOpenMedia(item, cluster.media, bounds, columns)
+                            }
+                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = selectionMode && cluster.isManual,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            enter = slideInVertically(MotionSpecs.AppleSpringSheetOffset) { it } + fadeIn(tween(160)),
+                            exit = slideOutVertically(tween(160)) { it } + fadeOut(tween(120))
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = 8.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TextButton(onClick = {
+                                        val allIds = cluster.media.mapTo(hashSetOf()) { it.id }
+                                        selectedForRemoval = if (selectedForRemoval.size == allIds.size) emptySet() else allIds
+                                    }) {
+                                        Text(if (selectedForRemoval.size == cluster.media.size) "Clear all" else "Select all")
+                                    }
+                                    Button(
+                                        onClick = { removeSelectedFromManualPlace(cluster) },
+                                        enabled = selectedForRemoval.isNotEmpty(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError
+                                        ),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Remove (${selectedForRemoval.size})")
+                                    }
+                                }
+                            }
                         }
-                    )
+                    }
                 } else {
                     LaunchedEffect(placesListState) { snapshotFlow { placesListState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
                     LazyColumn(
@@ -421,6 +575,12 @@ private fun PlaceMapOverview(
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
     var panY by rememberSaveable { mutableFloatStateOf(0f) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var focusedIndex by rememberSaveable(clusters.size) { mutableIntStateOf(0) }
+    val safeFocusIndex = focusedIndex.coerceIn(clusters.indices)
+    val focusedCluster = clusters[safeFocusIndex]
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val maxCount = remember(clusters) { clusters.maxOfOrNull { it.media.size }?.coerceAtLeast(1) ?: 1 }
 
     fun updateViewport(factor: Float, pan: Offset = Offset.Zero) {
         zoom = (zoom * factor).coerceIn(1f, 8f)
@@ -430,7 +590,7 @@ private fun PlaceMapOverview(
     }
 
     fun pinPosition(point: Offset, width: Float, height: Float): Offset {
-        val pixelsPerDegree = minOf(width * 0.78f / spanX, height * 0.74f / spanY) * zoom
+        val pixelsPerDegree = minOf(width * 0.74f / spanX, height * 0.68f / spanY) * zoom
         return Offset(
             width * (0.5f + panX) + (point.x - center.x) * pixelsPerDegree,
             height * (0.5f + panY) + (point.y - center.y) * pixelsPerDegree
@@ -453,11 +613,18 @@ private fun PlaceMapOverview(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Filled.Map, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                Text(
-                    "Photo locations",
-                    modifier = Modifier.weight(1f).padding(start = 8.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
+                Column(Modifier.weight(1f).padding(start = 8.dp, top = 8.dp, bottom = 6.dp)) {
+                    Text(
+                        "Photo locations",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "${clusters.size} regions · ${clusters.sumOf { it.media.size }} photos",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = { updateViewport(0.67f) }, enabled = zoom > 1f) {
                     Icon(Icons.Filled.Remove, "Zoom out")
                 }
@@ -471,7 +638,8 @@ private fun PlaceMapOverview(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(188.dp)
+                    .height(210.dp)
+                    .padding(horizontal = 8.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.surfaceContainerLow)
                     .testTag("places-map")
@@ -486,31 +654,175 @@ private fun PlaceMapOverview(
                                 hypot(point.x - tap.x, point.y - tap.y)
                             } ?: return@detectTapGestures
                             val point = pinPosition(points[nearest], width, height)
-                            if (hypot(point.x - tap.x, point.y - tap.y) <= 24.dp.toPx()) {
+                            if (hypot(point.x - tap.x, point.y - tap.y) <= 28.dp.toPx()) {
+                                focusedIndex = nearest
                                 latestSelection(clusters[nearest])
                             }
                         }
                     }
             ) {
-                val grid = colors.outlineVariant.copy(alpha = 0.55f)
+                val grid = colors.outlineVariant.copy(alpha = 0.42f)
                 for (line in 1..4) {
                     val x = size.width * line / 5f
                     val y = size.height * line / 5f
                     drawLine(grid, Offset(x, 0f), Offset(x, size.height))
                     drawLine(grid, Offset(0f, y), Offset(size.width, y))
                 }
-                for (point in points.asReversed()) {
-                    val position = pinPosition(point, size.width, size.height)
-                    drawCircle(colors.primaryContainer, 11.dp.toPx(), position)
-                    drawCircle(colors.primary, 6.dp.toPx(), position)
+                // Subtle compass / distance rings centered on the focused pin
+                val focusedPos = pinPosition(points[safeFocusIndex], size.width, size.height)
+                drawCircle(
+                    color = colors.primary.copy(alpha = 0.14f),
+                    radius = 44.dp.toPx(),
+                    center = focusedPos,
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+                drawCircle(
+                    color = colors.primary.copy(alpha = 0.08f),
+                    radius = 84.dp.toPx(),
+                    center = focusedPos,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                val placedLabelRects = mutableListOf<Rect>()
+                val pillPaddingH = with(density) { 6.dp.toPx() }
+                val pillPaddingV = with(density) { 2.5.dp.toPx() }
+                val labelStyle = TextStyle(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onPrimaryContainer
+                )
+
+                // Draw pins first so labels sit cleanly on top
+                for (index in points.indices.reversed()) {
+                    val cluster = clusters[index]
+                    val position = pinPosition(points[index], size.width, size.height)
+                    val ratio = (cluster.media.size.toFloat() / maxCount.toFloat()).coerceIn(0.25f, 1f)
+                    val isFocused = index == safeFocusIndex
+                    val outerRadius = (9f + 7f * ratio).dp.toPx()
+                    val innerRadius = (5f + 3f * ratio).dp.toPx()
+                    if (isFocused) {
+                        drawCircle(colors.primary.copy(alpha = 0.24f), outerRadius + 5.dp.toPx(), position)
+                    }
+                    drawCircle(
+                        if (isFocused) colors.primaryContainer else colors.secondaryContainer,
+                        outerRadius,
+                        position
+                    )
+                    drawCircle(
+                        if (isFocused) colors.primary else colors.secondary,
+                        innerRadius,
+                        position
+                    )
+                }
+
+                // Draw non-overlapping callout labels for focused + top clusters
+                val labelOrder = (listOf(safeFocusIndex) + points.indices.sortedByDescending { clusters[it].media.size }).distinct().take(6)
+                for (index in labelOrder) {
+                    val cluster = clusters[index]
+                    val position = pinPosition(points[index], size.width, size.height)
+                    if (position.x < 0f || position.x > size.width || position.y < 0f || position.y > size.height) continue
+                    val shortName = cluster.displayName.substringBefore(',').take(14)
+                    val labelText = "$shortName · ${cluster.media.size}"
+                    val measured = textMeasurer.measure(labelText, labelStyle)
+                    val boxW = measured.size.width + pillPaddingH * 2f
+                    val boxH = measured.size.height + pillPaddingV * 2f
+                    val left = (position.x - boxW / 2f).coerceIn(6f, (size.width - boxW - 6f).coerceAtLeast(6f))
+                    val aboveTop = position.y - 16.dp.toPx() - boxH
+                    val top = if (aboveTop >= 6f) aboveTop else (position.y + 14.dp.toPx()).coerceAtMost((size.height - boxH - 6f).coerceAtLeast(6f))
+                    val rect = Rect(left, top, left + boxW, top + boxH)
+                    val overlaps = placedLabelRects.any { other ->
+                        other.left < rect.right + 4f && other.right + 4f > rect.left &&
+                            other.top < rect.bottom + 4f && other.bottom + 4f > rect.top
+                    }
+                    if (!overlaps || index == safeFocusIndex) {
+                        placedLabelRects += rect
+                        val isFocused = index == safeFocusIndex
+                        drawRoundRect(
+                            color = if (isFocused) colors.primary else colors.surface.copy(alpha = 0.94f),
+                            topLeft = Offset(rect.left, rect.top),
+                            size = Size(rect.width, rect.height),
+                            cornerRadius = CornerRadius(boxH / 2f, boxH / 2f)
+                        )
+                        drawRoundRect(
+                            color = if (isFocused) colors.primary else colors.outlineVariant,
+                            topLeft = Offset(rect.left, rect.top),
+                            size = Size(rect.width, rect.height),
+                            cornerRadius = CornerRadius(boxH / 2f, boxH / 2f),
+                            style = Stroke(1.dp.toPx())
+                        )
+                        drawText(
+                            textMeasurer = textMeasurer,
+                            text = labelText,
+                            topLeft = Offset(rect.left + pillPaddingH, rect.top + pillPaddingV),
+                            style = labelStyle.copy(
+                                color = if (isFocused) colors.onPrimary else colors.onSurface
+                            )
+                        )
+                    }
                 }
             }
-            Text(
-                "Tap a pin or choose a place below",
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant
-            )
+            // Interactive Place Explorer card below the canvas
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { latestSelection(focusedCluster) },
+                color = colors.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    focusedCluster.media.firstOrNull()?.let { cover ->
+                        MediaThumbnail(
+                            cover,
+                            Modifier.size(44.dp),
+                            cornerRadius = 10.dp
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            focusedCluster.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${focusedCluster.media.size} ${if (focusedCluster.media.size == 1) "photo" else "photos"} · ${focusedCluster.media.firstOrNull()?.dateLabel.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (clusters.size > 1) {
+                        IconButton(
+                            onClick = { focusedIndex = (safeFocusIndex - 1 + clusters.size) % clusters.size },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous location", Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { focusedIndex = (safeFocusIndex + 1) % clusters.size },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next location", Modifier.size(18.dp))
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { latestSelection(focusedCluster) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("View", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
         }
     }
 }
@@ -538,7 +850,6 @@ private fun PlaceClusterCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 2x2 mosaic preview or single big cover
             Box(
                 modifier = Modifier
                     .size(72.dp)

@@ -45,8 +45,10 @@ data class FlashbackGroup(
 data class MomentCard(val id: String, val name: String, val media: List<MediaItem>, val highlights: List<MediaItem>,
     val cover: MediaItem, val saved: Boolean, val note: String = "")
 data class MomentsUiState(
+    val dailyStory: MomentCard? = null,
     val cards: List<MomentCard> = emptyList(),
     val flashbacks: List<FlashbackGroup> = emptyList(),
+    val spotlights: List<MomentCard> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
     val scanning: Boolean = false,
@@ -176,7 +178,7 @@ class MomentsViewModel private constructor(application: Application, private val
         refresh = viewModelScope.launch {
             loaded.await()
             val snapshot = mutex.withLock { library }
-            val (cards, flashbacks) = withContext(Dispatchers.Default) {
+            val (savedAndSuggested, computedFlashbacks, dailyAndSpotlights) = withContext(Dispatchers.Default) {
                 val byId = photos.associateBy { it.id }
                 val saved = snapshot.moments.mapNotNull { moment ->
                     val members = moment.mediaIds.mapNotNull(byId::get).sortedBy { it.sortTimestampMillis }
@@ -196,9 +198,17 @@ class MomentsViewModel private constructor(application: Application, private val
                         MomentCard(suggestion.id, "${suggestion.title} · $dates", members, highlights, cover, false)
                     }
                 val computedFlashbacks = computeFlashbacks(photos, favoriteIds)
-                (saved + suggested) to computedFlashbacks
+                val dailyStory = computeDailyStory(photos, favoriteIds, suggested, computedFlashbacks)
+                val spotlights = computeMomentSpotlights(photos, favoriteIds)
+                Triple(saved + suggested, computedFlashbacks, dailyStory to spotlights)
             }
-            mutable.value = mutable.value.copy(cards = cards, flashbacks = flashbacks, loading = false)
+            mutable.value = mutable.value.copy(
+                dailyStory = dailyAndSpotlights.first,
+                cards = savedAndSuggested,
+                flashbacks = computedFlashbacks,
+                spotlights = dailyAndSpotlights.second,
+                loading = false
+            )
         }
     }
 
@@ -301,4 +311,182 @@ internal fun computeFlashbacks(
         }
     }
     return result
+}
+
+internal fun computeDailyStory(
+    photos: List<MediaItem>,
+    favoriteIds: Set<String>,
+    suggestedMoments: List<MomentCard> = emptyList(),
+    flashbacks: List<FlashbackGroup> = emptyList(),
+    today: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault()
+): MomentCard? {
+    val candidates = photos
+        .filter { !it.isVideo && isMemoryCandidate(it, it.id in favoriteIds) }
+        .ifEmpty { photos.filter { !it.isVideo } }
+        .ifEmpty { photos }
+    if (candidates.isEmpty()) return null
+
+    val todayLabel = today.format(DateTimeFormatter.ofPattern("d MMM"))
+    val recentCutoffMillis = today.minusDays(21).atStartOfDay(zone).toInstant().toEpochMilli()
+    val favoritePhotos = candidates.filter { it.id in favoriteIds }
+    val recentPhotos = candidates.filter { it.sortTimestampMillis >= recentCutoffMillis }
+        .sortedByDescending { it.sortTimestampMillis }
+
+    data class DailyTheme(val title: String, val note: String, val items: List<MediaItem>)
+
+    val pool = buildList {
+        flashbacks.firstOrNull()?.let { fb ->
+            if (fb.media.size >= 2) {
+                add(
+                    DailyTheme(
+                        title = "Today in ${fb.year}",
+                        note = "$todayLabel · Looking back ${fb.yearsAgo} ${if (fb.yearsAgo == 1) "year" else "years"} ago",
+                        items = fb.media.take(18)
+                    )
+                )
+            }
+        }
+        if (favoritePhotos.size >= 3) {
+            val picked = favoritePhotos.sortedByDescending { it.sortTimestampMillis }.take(18)
+            add(
+                DailyTheme(
+                    title = "Favorites Reel",
+                    note = "$todayLabel · ${picked.size} most loved shots",
+                    items = picked
+                )
+            )
+        }
+        suggestedMoments.firstOrNull { it.media.size >= 3 }?.let { top ->
+            add(
+                DailyTheme(
+                    title = top.name,
+                    note = "$todayLabel · Today's featured story",
+                    items = top.media.take(18)
+                )
+            )
+        }
+        if (recentPhotos.size >= 3) {
+            add(
+                DailyTheme(
+                    title = "Recent Highlights",
+                    note = "$todayLabel · Fresh moments from the last 3 weeks",
+                    items = recentPhotos.take(18)
+                )
+            )
+        }
+        val monthItems = candidates.filter { item ->
+            item.sortTimestampMillis > 0L &&
+                Instant.ofEpochMilli(item.sortTimestampMillis).atZone(zone).month == today.month
+        }.sortedByDescending { it.sortTimestampMillis }
+        if (monthItems.size >= 3) {
+            val monthName = today.month.name.lowercase().replaceFirstChar { it.uppercase() }
+            add(
+                DailyTheme(
+                    title = "Spirit of $monthName",
+                    note = "$todayLabel · $monthName snapshots across the years",
+                    items = monthItems.take(18)
+                )
+            )
+        }
+    }
+
+    val chosen = if (pool.isNotEmpty()) {
+        val index = kotlin.math.abs(today.year * 372 + today.dayOfYear) % pool.size
+        pool[index]
+    } else {
+        val top = momentHighlights(candidates, favoriteIds).ifEmpty { candidates.take(12) }
+        DailyTheme(
+            title = "Camera Roll Spotlight",
+            note = "$todayLabel · ${top.size} handpicked memories",
+            items = top
+        )
+    }
+
+    val highlights = momentHighlights(chosen.items, favoriteIds).ifEmpty { chosen.items.take(8) }
+    val cover = highlights.firstOrNull() ?: chosen.items.first()
+    return MomentCard(
+        id = "daily:$today",
+        name = chosen.title,
+        media = chosen.items,
+        highlights = highlights,
+        cover = cover,
+        saved = false,
+        note = chosen.note
+    )
+}
+
+internal fun computeMomentSpotlights(
+    photos: List<MediaItem>,
+    favoriteIds: Set<String>,
+    today: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault()
+): List<MomentCard> {
+    if (photos.isEmpty()) return emptyList()
+    val memoryPhotos = photos.filter { isMemoryCandidate(it, it.id in favoriteIds) }.ifEmpty { photos }
+    val reels = mutableListOf<MomentCard>()
+
+    val favs = memoryPhotos.filter { it.id in favoriteIds }.sortedByDescending { it.sortTimestampMillis }
+    if (favs.size >= 2) {
+        val hl = momentHighlights(favs, favoriteIds)
+        reels += MomentCard(
+            id = "spotlight:favorites",
+            name = "Loved Favorites",
+            media = favs.take(36),
+            highlights = hl,
+            cover = hl.firstOrNull() ?: favs.first(),
+            saved = false,
+            note = "${favs.size} favorited memories"
+        )
+    }
+
+    val recentCutoff = today.minusDays(30).atStartOfDay(zone).toInstant().toEpochMilli()
+    val recent = memoryPhotos.filter { !it.isVideo && it.sortTimestampMillis >= recentCutoff }
+        .sortedByDescending { it.sortTimestampMillis }
+    if (recent.size >= 3) {
+        val hl = momentHighlights(recent, favoriteIds)
+        reels += MomentCard(
+            id = "spotlight:recent30",
+            name = "Last 30 Days",
+            media = recent.take(36),
+            highlights = hl,
+            cover = hl.firstOrNull() ?: recent.first(),
+            saved = false,
+            note = "${recent.size} recent photos"
+        )
+    }
+
+    val videos = photos.filter { it.isVideo && it.durationMillis in 1_000L..180_000L }
+        .sortedByDescending { it.sortTimestampMillis }
+    if (videos.size >= 2) {
+        reels += MomentCard(
+            id = "spotlight:videos",
+            name = "Video Clips",
+            media = videos.take(24),
+            highlights = videos.take(10),
+            cover = videos.first(),
+            saved = false,
+            note = "${videos.size} short clips"
+        )
+    }
+
+    val currentYear = today.year
+    val thisYear = memoryPhotos.filter { item ->
+        item.sortTimestampMillis > 0L &&
+            Instant.ofEpochMilli(item.sortTimestampMillis).atZone(zone).year == currentYear
+    }.sortedByDescending { it.sortTimestampMillis }
+    if (thisYear.size >= 4) {
+        val hl = momentHighlights(thisYear, favoriteIds)
+        reels += MomentCard(
+            id = "spotlight:year:$currentYear",
+            name = "Best of $currentYear",
+            media = thisYear.take(36),
+            highlights = hl,
+            cover = hl.firstOrNull() ?: thisYear.first(),
+            saved = false,
+            note = "${thisYear.size} moments from $currentYear"
+        )
+    }
+
+    return reels
 }

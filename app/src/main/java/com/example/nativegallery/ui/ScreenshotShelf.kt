@@ -2,6 +2,7 @@ package com.example.nativegallery.ui
 
 import com.example.nativegallery.data.ScreenshotCategory
 import com.example.nativegallery.data.ScreenshotEntry
+import com.example.nativegallery.data.extractScreenshotActions
 import java.time.LocalDate
 
 internal fun screenshotShelfEntries(
@@ -10,8 +11,10 @@ internal fun screenshotShelfEntries(
     (if (filter == "Done") entry.done else !entry.done) && when (filter) {
         "Browse", "Done" -> true
         "Pinned" -> entry.pinned
+        "Actions" -> extractScreenshotActions(entry.text).isNotEmpty()
         "Upcoming" -> entry.followUp?.let { !it.isAfter(today.plusDays(30)) } == true
         "All" -> entry.pinned || entry.followUp != null ||
+            extractScreenshotActions(entry.text).isNotEmpty() ||
             ((entry.indexed || entry.manualCategory != null) && entry.displayCategory != ScreenshotCategory.Other)
         else -> entry.displayCategory.label == filter
     } && (query.isBlank() || entry.text.contains(query, true) || entry.media.title.contains(query, true) ||

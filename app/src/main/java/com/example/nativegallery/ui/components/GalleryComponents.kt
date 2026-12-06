@@ -1297,7 +1297,8 @@ private suspend fun loadCachedBitmap(
 ): Bitmap? {
     val cacheUri = thumbnailCacheIdentityUri(imageUri, isVideo, cacheRevision)
     val cacheKey = ThumbnailMemoryCache.key(cacheUri, thumbnailSize, loadQuality)
-    val diskCacheEligible = loadQuality == ImageLoadQuality.Thumbnail && thumbnailSize <= if (isVideo) 1536 else 512
+    val isVaultSource = imageUri.authority?.endsWith(".vault") == true
+    val diskCacheEligible = !isVaultSource && loadQuality == ImageLoadQuality.Thumbnail && thumbnailSize <= if (isVideo) 1536 else 512
     val validator: (Bitmap) -> Boolean = { bitmap ->
         !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0
     }
@@ -1380,6 +1381,7 @@ private suspend fun loadPersistedThumbnail(
     cacheRevision: String?
 ): Bitmap? {
     if (loadQuality != ImageLoadQuality.Thumbnail || thumbnailSize > if (isVideo) 1536 else 512) return null
+    if (imageUri.authority?.endsWith(".vault") == true) return null
     val cacheUri = thumbnailCacheIdentityUri(imageUri, isVideo, cacheRevision)
     val cacheKey = ThumbnailMemoryCache.key(cacheUri, thumbnailSize)
     val validator: (Bitmap) -> Boolean = { bitmap ->

@@ -34,4 +34,13 @@ class ScreenshotShelfTest {
         val entries = listOf(entry("receipt").copy(text = "Coffee receipt"), entry("other"))
         assertEquals("receipt", screenshotShelfEntries(entries, "Browse", "COFFEE").single().media.id)
     }
+
+    @Test fun actionsAndUsefulIncludeScreenshotsWithCodesAndLinks() {
+        val entries = listOf(
+            entry("otp").copy(text = "Your OTP code is 482910", indexed = true),
+            entry("plain").copy(text = "Random landscape screenshot", indexed = true)
+        )
+        assertEquals(listOf("otp"), screenshotShelfEntries(entries, "Actions", "").map { it.media.id })
+        assertEquals(listOf("otp"), screenshotShelfEntries(entries, "All", "").map { it.media.id })
+    }
 }

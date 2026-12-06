@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -63,35 +64,82 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
     val anchors = remember(sections) { documentSectionAnchors(sections) }
     LaunchedEffect(gridState) { snapshotFlow { gridState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
     DisposableEffect(Unit) { onDispose { PhotoAnalysisWork.setDocumentsScrolling(false) } }
-    val progress by animateFloatAsState(if (totalCount == 0) 0f else scannedCount.toFloat() / totalCount,
-        tween(180, easing = LinearEasing), label = "document-scan-progress")
+    val refreshRotation by rememberInfiniteTransition(label = "doc-refresh-spin").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "doc-refresh-angle"
+    )
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = if (maxContentWidth == Dp.Unspecified) 840.dp else maxContentWidth)
             .fillMaxSize().statusBarsPadding().padding(bottom = contentPadding.calculateBottomPadding()).navigationBarsPadding()) {
             GalleryScreenHeader("Document photos", onBack, subtitle = "Paper documents, receipts, menus and notes",
-                trailingContent = { IconButton(onRescan, enabled = !scanning) {
-                    Icon(Icons.Filled.Refresh, "Scan document photos again")
-                } })
+                trailingContent = {
+                    IconButton(onRescan, enabled = !scanning) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            "Scan document photos again",
+                            modifier = Modifier.graphicsLayer {
+                                if (scanning) rotationZ = refreshRotation
+                            }
+                        )
+                    }
+                })
             Text("App screenshots have their own shelf in Useful screenshots.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SearchPill(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), "Search your document photos", query, onQueryChange = { query = it })
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selectedCategory == null, {
-                    selectedCategory = null; scrollJob?.cancel()
-                    scrollJob = scope.launch { gridState.animateScrollToItem(0) }
-                }, { Text("All (${visible.size})") })
+            val chipScrollState = rememberScrollState()
+            Row(Modifier.horizontalScroll(chipScrollState).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = {
+                        selectedCategory = null; scrollJob?.cancel()
+                        scrollJob = scope.launch { gridState.animateScrollToItem(0) }
+                    },
+                    label = { Text("All (${visible.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
                 for (category in DocumentPhotoCategory.entries) {
                     val count = sections.firstOrNull { it.category == category }?.matches?.size ?: 0
-                    FilterChip(selectedCategory == category.name, {
-                        selectedCategory = category.name; scrollJob?.cancel()
-                        val target = anchors[category] ?: 0
-                        scrollJob = scope.launch { gridState.animateScrollToItem(target) }
-                    }, { Text("${category.label} ($count)") }, enabled = count > 0)
+                    FilterChip(
+                        selected = selectedCategory == category.name,
+                        onClick = {
+                            selectedCategory = category.name; scrollJob?.cancel()
+                            val target = anchors[category] ?: 0
+                            scrollJob = scope.launch { gridState.animateScrollToItem(target) }
+                        },
+                        label = { Text("${category.label} ($count)") },
+                        enabled = count > 0,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
                 }
             }
-            if (scanning || scannedCount > 0) ScanProgressCard(
-                if (scanning) "Scanning photos" else "Document scan complete", scanning, scannedCount, totalCount,
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), baselineCount)
+            AnimatedVisibility(
+                visible = scanning || scannedCount > 0,
+                enter = fadeIn(tween(200)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+            ) {
+                ScanProgressCard(
+                    title = if (scanning) "Finding documents & receipts" else "All photos checked",
+                    active = scanning,
+                    count = scannedCount,
+                    total = totalCount,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    baseline = baselineCount,
+                    subtitle = if (scanning) "Analyzing receipts, menus, forms & notes" else "${matches.size} ${if (matches.size == 1) "document" else "documents"} found",
+                    actionLabel = if (!scanning) "Rescan" else null,
+                    onAction = if (!scanning) onRescan else null
+                )
+            }
             errorMessage?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             LazyVerticalGrid(GridCells.Fixed(gridColumns.coerceAtLeast(2)), Modifier.weight(1f).testTag("document-sections"), state = gridState,
                 contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {

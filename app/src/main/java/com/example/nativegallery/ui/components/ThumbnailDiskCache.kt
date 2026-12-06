@@ -149,6 +149,38 @@ object ThumbnailDiskCache {
         return File(File(context.cacheDir, directory), "${String(name)}.webp")
     }
 
+    fun clearAll(context: Context): Long {
+        synchronized(pendingLock) {
+            pendingWrites.clear()
+        }
+        return synchronized(lock) {
+            val dirs = listOf(
+                File(context.cacheDir, DirectoryName),
+                File(context.cacheDir, RecoveredVideoDirectoryName)
+            )
+            var cleared = 0L
+            for (dir in dirs) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile) {
+                        val size = file.length()
+                        if (file.delete()) cleared += size
+                    }
+                }
+            }
+            cleared
+        }
+    }
+
+    fun totalCacheBytes(context: Context): Long = synchronized(lock) {
+        val dirs = listOf(
+            File(context.cacheDir, DirectoryName),
+            File(context.cacheDir, RecoveredVideoDirectoryName)
+        )
+        dirs.sumOf { dir ->
+            dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        }
+    }
+
     private fun trim(directory: File) {
         val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
         var total = files.sumOf { it.length() }

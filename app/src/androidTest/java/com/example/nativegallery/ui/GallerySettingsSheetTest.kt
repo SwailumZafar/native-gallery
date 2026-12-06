@@ -180,6 +180,7 @@ class GallerySettingsSheetTest {
             count = 98
             failed = 2
         }
+        composeRule.onNodeWithContentDescription("Show scan details").performClick()
         composeRule.onNodeWithText("100%").assertIsDisplayed()
         composeRule.onNodeWithText("Up to date").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Scan complete").assertIsDisplayed()

@@ -331,6 +331,19 @@ class LockedMediaVaultRepository(context: Context) {
         return encryptedFile.exists() && encryptedFile.length() > MinimumEncryptedFileBytes
     }
 
+    fun decryptPreviewBitmap(mediaItem: MediaItem): Bitmap? {
+        val token = fileToken(mediaItem.id)
+        if (!hasEncryptedToken(token, preview = true)) return null
+        val bytes = ByteArrayOutputStream().use { out ->
+            if (!decryptTokenTo(token, out, preview = true)) return null
+            out.toByteArray()
+        }
+        if (bytes.isEmpty()) return null
+        return runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { it.prepareToDraw() }
+        }.getOrNull()
+    }
+
     fun decryptTokenTo(
         token: String,
         outputStream: OutputStream,

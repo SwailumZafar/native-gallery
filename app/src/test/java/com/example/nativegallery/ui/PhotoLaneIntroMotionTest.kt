@@ -5,9 +5,10 @@ import org.junit.Test
 
 class PhotoLaneIntroMotionTest {
     @Test fun introIsSnappyAndFasterThanPrevious2100MsDuration() {
-        assertEquals(900L, PhotoLaneIntroMotion.AssemblyMillis)
-        assertEquals(600L, PhotoLaneIntroMotion.ApertureMillis)
+        assertEquals(820L, PhotoLaneIntroMotion.AssemblyMillis)
+        assertEquals(680L, PhotoLaneIntroMotion.ApertureMillis)
         assertEquals(1500L, PhotoLaneIntroMotion.TotalMillis)
+        assertTrue(PhotoLaneIntroMotion.ApertureMillis >= 600L)
         assertTrue(PhotoLaneIntroMotion.TotalMillis <= 1600L)
     }
 

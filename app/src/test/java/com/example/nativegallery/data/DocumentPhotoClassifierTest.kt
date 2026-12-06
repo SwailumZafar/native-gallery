@@ -143,6 +143,30 @@ class DocumentPhotoClassifierTest {
         )
     }
 
+    @Test
+    fun shortReceiptsPrescriptionsAndSyllabusNotesAreClassifiedAccurately() {
+        val shortBill = classifyDocumentPhoto(
+            text = "Coffee Corner\nGST No 27ABCDE\nGrand Total INR 420 Paid UPI",
+            lineCount = 3,
+            blockCount = 1
+        )
+        assertEquals(DocumentPhotoCategory.BillsReceipts, shortBill?.category)
+
+        val rx = classifyDocumentPhoto(
+            text = "City Clinic\nPatient: Sara\nPrescription Dr. Khan\nDiagnosis: Seasonal",
+            lineCount = 4,
+            blockCount = 2
+        )
+        assertEquals(DocumentPhotoCategory.FormsLetters, rx?.category)
+
+        val study = classifyDocumentPhoto(
+            text = "Physics Syllabus\nChapter 4 Equations\nHomework Exercise 2\nMarks 25",
+            lineCount = 4,
+            blockCount = 2
+        )
+        assertEquals(DocumentPhotoCategory.NotesTranscripts, study?.category)
+    }
+
     private fun mediaItem(width: Int, height: Int) = MediaItem(
         id = "photo-$width-$height",
         albumId = "camera",

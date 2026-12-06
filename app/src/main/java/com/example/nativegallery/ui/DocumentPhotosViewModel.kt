@@ -70,10 +70,10 @@ class DocumentPhotosViewModel(
     }
 
     fun rescan() {
-        launchScan()
+        launchScan(forceRescan = true)
     }
 
-    private fun launchScan() {
+    private fun launchScan(forceRescan: Boolean = false) {
         val previous = scanJob
         previous?.cancel()
         scanGeneration += 1
@@ -81,13 +81,15 @@ class DocumentPhotosViewModel(
         val media = activeMedia.toList()
         mutableUiState.value = mutableUiState.value.copy(
             scanning = media.isNotEmpty(),
+            scannedCount = if (forceRescan) mutableUiState.value.matches.size.coerceAtMost(media.size) else mutableUiState.value.scannedCount,
             totalCount = media.size,
+            baselineCount = if (forceRescan) mutableUiState.value.matches.size.coerceAtMost(media.size) else mutableUiState.value.baselineCount,
             errorMessage = null
         )
         scanJob = viewModelScope.launch {
             try {
                 previous?.join()
-                if (UnifiedMediaIndexCoordinator.isActivelyScanning()) {
+                if (!forceRescan && UnifiedMediaIndexCoordinator.isActivelyScanning()) {
                     val initialCached = withContext(Dispatchers.IO) { repository.cachedProgressSync(media) }
                     if (generation != scanGeneration) return@launch
                     mutableUiState.value = DocumentPhotosUiState(
@@ -116,7 +118,7 @@ class DocumentPhotosViewModel(
                             }
                         }
                 }
-                repository.scan(media) { progress ->
+                repository.scan(media, forceRescan = forceRescan) { progress ->
                     if (generation != scanGeneration) return@scan
                     mutableUiState.value = DocumentPhotosUiState(
                         matches = progress.matches,

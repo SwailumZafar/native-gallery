@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -161,13 +162,29 @@ internal fun MomentStory(card: MomentCard, onShowAllPhotos: () -> Unit = {}, onD
                     IconButton(close, enabled = !closing) { Icon(Icons.Filled.Close, "Close story", tint = Color.White) }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth().testTag("story-photo-stage")) {
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("story-photo-stage")) {
             // Keep an opaque photo under the incoming layer for every frame of the blend.
             previousPhoto?.let { previous ->
-                key(previous.media.id, "outgoing") { StoryPhotoImage(previous, Modifier.fillMaxSize()) }
+                key(previous.media.id, "outgoing") {
+                    StoryPhotoImage(
+                        previous,
+                        Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = 1.055f
+                            scaleY = 1.055f
+                        }
+                    )
+                }
             }
             key(displayed.media.id, "incoming") {
-                StoryPhotoImage(displayed, Modifier.fillMaxSize().graphicsLayer { alpha = photoBlend.value })
+                StoryPhotoImage(
+                    displayed,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val zoom = 1f + 0.055f * elapsed.floatValue.coerceIn(0f, 1f)
+                        scaleX = zoom
+                        scaleY = zoom
+                        alpha = photoBlend.value
+                    }
+                )
             }
             Box(Modifier.fillMaxSize().pointerInput(requestedIndex) {
                 detectTapGestures(onPress = { held = true; try { tryAwaitRelease() } finally { held = false } },

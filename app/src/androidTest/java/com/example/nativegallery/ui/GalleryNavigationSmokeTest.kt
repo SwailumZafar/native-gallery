@@ -35,9 +35,7 @@ class GalleryNavigationSmokeTest {
     @Test
     @SdkSuppress(minSdkVersion = 31)
     fun albumsSurvivesRootBackAndLauncherReturn() {
-        waitForPhotoHeader()
-        composeRule.onNodeWithContentDescription("Albums").performClick()
-        composeRule.waitForText("Search albums")
+        waitForAlbumsHeader()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val launch = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
@@ -57,7 +55,7 @@ class GalleryNavigationSmokeTest {
 
     @Test
     fun selectedTabSurvivesBackgroundAndActivityRecreation() {
-        waitForPhotoHeader()
+        waitForInitialGalleryReady()
         composeRule.onNodeWithContentDescription("Menu").performClick()
         composeRule.waitForText("Gallery settings and tools")
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -70,6 +68,9 @@ class GalleryNavigationSmokeTest {
 
     @Test
     fun primaryTabsRenderAndNavigate() {
+        waitForInitialGalleryReady()
+
+        composeRule.onNodeWithContentDescription("Photos").performClick()
         waitForPhotoHeader()
 
         composeRule.onNodeWithContentDescription("Albums").performClick()
@@ -82,7 +83,7 @@ class GalleryNavigationSmokeTest {
 
     @Test
     fun eachBottomNavigationDestinationRespondsToOneTap() {
-        waitForPhotoHeader()
+        waitForInitialGalleryReady()
 
         composeRule.onNodeWithContentDescription("Menu").performClick()
         composeRule.waitForText("Gallery settings and tools")
@@ -98,6 +99,8 @@ class GalleryNavigationSmokeTest {
 
     @Test
     fun photoHeaderFiltersSearchAndOptionsRemainReachable() {
+        waitForInitialGalleryReady()
+        composeRule.onNodeWithContentDescription("Photos").performClick()
         waitForPhotoHeader()
 
         listOf("Videos", "Favorites", "All").forEach { label ->
@@ -116,10 +119,36 @@ class GalleryNavigationSmokeTest {
         composeRule.onNode(hasText("Settings") and hasAnyAncestor(isPopup())).assertIsDisplayed()
     }
 
+    private fun waitForInitialGalleryReady() {
+        composeRule.waitUntil(timeoutMillis = NavigationTimeoutMillis) {
+            composeRule.onAllNodesWithContentDescription("Menu").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Menu").assertIsDisplayed()
+    }
+
+    private fun waitForAlbumsHeader() {
+        composeRule.waitUntil(timeoutMillis = NavigationTimeoutMillis) {
+            composeRule.onAllNodesWithText("Search albums").fetchSemanticsNodes().any { node ->
+                node.boundsInRoot.left >= 0f && node.boundsInRoot.left < 500f && node.boundsInRoot.right > 0f
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Search albums").assertIsDisplayed()
+    }
+
     private fun waitForPhotoHeader() {
         composeRule.waitUntil(timeoutMillis = NavigationTimeoutMillis) {
-            composeRule.onAllNodesWithContentDescription("Photo options").fetchSemanticsNodes().isNotEmpty()
+            val allOnscreen = composeRule.onAllNodesWithText("All").fetchSemanticsNodes().any { node ->
+                node.boundsInRoot.left >= 0f && node.boundsInRoot.left < 300f
+            }
+            val optionsOnscreen = composeRule.onAllNodesWithContentDescription("Photo options").fetchSemanticsNodes().any { node ->
+                node.boundsInRoot.left >= 0f && node.boundsInRoot.right > 0f
+            }
+            allOnscreen && optionsOnscreen
         }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Photo options").assertIsDisplayed()
     }
 

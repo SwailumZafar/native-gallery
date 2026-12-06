@@ -1,22 +1,40 @@
 package com.example.nativegallery.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,9 +50,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.VaultCredentialKind
+import com.example.nativegallery.ui.components.MotionSpecs
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -145,7 +163,6 @@ internal fun VaultSecurityDialog(state: LockedMediaSecurityUiState, model: Locke
     VaultSettingsSheet(state, model::changeCredential, model::configureRecovery, model::configureDecoy,
         model::removeDecoy, model::clearMessage, onDismiss)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VaultSettingsSheet(
     state: LockedMediaSecurityUiState,
@@ -160,6 +177,7 @@ internal fun VaultSettingsSheet(
     var kind by remember { mutableStateOf(state.credentialKind) }
     var first by remember { mutableStateOf("") }
     var value by remember(page, kind) { mutableStateOf("") }
+    var confirmRemoveDecoy by remember { mutableStateOf(false) }
     val busy = state.operationInProgress
     val confirming = page in setOf(VaultSettingsPage.ConfirmCredential, VaultSettingsPage.ConfirmRecovery, VaultSettingsPage.ConfirmDecoy)
     val recovery = page in setOf(VaultSettingsPage.Recovery, VaultSettingsPage.ConfirmRecovery)
@@ -167,99 +185,261 @@ internal fun VaultSettingsSheet(
     val fieldKind = if (recovery) VaultCredentialKind.Password else if (decoy) VaultCredentialKind.Pin else kind
     val valid = if (recovery) value.length in 12..128 && value.isNotBlank()
         else com.example.nativegallery.data.validVaultCredential(fieldKind, value)
-    fun navigate(next: VaultSettingsPage) { first = ""; value = ""; onClearMessage(); page = next }
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    var closing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visibility.isIdle, visibility.targetState) {
+        if (visibility.isIdle && !visibility.targetState) {
+            latestDismiss()
+        }
+    }
+
+    fun requestClose() {
+        if (busy || closing) return
+        closing = true
+        confirmRemoveDecoy = false
+        visibility.targetState = false
+    }
+
+    fun navigate(next: VaultSettingsPage) { first = ""; value = ""; confirmRemoveDecoy = false; onClearMessage(); page = next }
     fun back() = navigate(when (page) {
         VaultSettingsPage.Credential -> VaultSettingsPage.Methods
         VaultSettingsPage.ConfirmCredential -> VaultSettingsPage.Credential
         VaultSettingsPage.ConfirmRecovery -> VaultSettingsPage.Recovery
         VaultSettingsPage.ConfirmDecoy -> VaultSettingsPage.Decoy
+        VaultSettingsPage.DisableDecoy -> VaultSettingsPage.Decoy
         else -> VaultSettingsPage.Home
     })
+
     LaunchedEffect(state.settingsSavedEventId) {
-        if (state.settingsSavedEventId > 0) { first = ""; value = ""; page = VaultSettingsPage.Home }
-    }
-    BackHandler(page != VaultSettingsPage.Home && !busy) { back() }
-    ModalBottomSheet(onDismissRequest = { if (page != VaultSettingsPage.Home && !busy) back() else onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        modifier = Modifier.fillMaxHeight(0.92f).testTag("vault-settings-sheet"),
-        containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (page != VaultSettingsPage.Home) IconButton(onClick = ::back, enabled = !busy) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to vault settings")
-                }
-                Text(when (page) {
-                    VaultSettingsPage.Home -> "Vault settings"
-                    VaultSettingsPage.Methods -> "Unlock method"
-                    VaultSettingsPage.Credential, VaultSettingsPage.ConfirmCredential -> "${if (confirming) "Confirm" else "Set"} ${kind.label()}"
-                    VaultSettingsPage.Recovery, VaultSettingsPage.ConfirmRecovery -> "${if (confirming) "Confirm" else "Set"} recovery phrase"
-                    else -> "Decoy access"
-                }, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                if (page == VaultSettingsPage.Home) TextButton(onClick = onDismiss) { Text("Done") }
-            }
-            when (page) {
-                VaultSettingsPage.Home -> {
-                    Text("Choose how you protect your private photos and videos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    VaultSettingItem("Unlock method", state.credentialKind.label(), onClick = { navigate(VaultSettingsPage.Methods) })
-                    VaultSettingItem("Recovery", if (state.hasRecovery) "Recovery phrase saved" else "Not configured", icon = Icons.Filled.Restore,
-                        onClick = { navigate(VaultSettingsPage.Recovery) })
-                    VaultSettingItem("Decoy access", if (state.hasDecoyPin) "Separate PIN enabled" else "Off", icon = Icons.Filled.VisibilityOff,
-                        onClick = { navigate(VaultSettingsPage.Decoy) })
-                    Text("Locked media locks when you leave Photo Lane.", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                VaultSettingsPage.Methods -> {
-                    Text("Your saved method is shown when you unlock the vault.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    VaultCredentialKind.entries.forEach { option ->
-                        VaultSettingItem(option.label(), option.requirements(), selected = option == state.credentialKind) {
-                            kind = option; navigate(VaultSettingsPage.Credential)
-                        }
-                    }
-                }
-                VaultSettingsPage.DisableDecoy -> {
-                    Text("Disable the separate decoy PIN? Your media stays in Locked media.")
-                    Button(onClick = onRemoveDecoy, enabled = !busy) { Text("Disable decoy access") }
-                }
-                else -> {
-                    Text(if (confirming) "Enter it again to confirm." else when {
-                        recovery -> "Use a phrase of 12–128 characters. Keep a private copy outside this phone. It is required with your vault credential after repeated incorrect attempts."
-                        decoy -> "A separate PIN opens only the items you add to the decoy view. With a saved pattern or password, hold the lock icon on the unlock screen to enter this PIN. Your other private media stays hidden."
-                        else -> fieldKind.requirements()
-                    }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val label = when {
-                        recovery -> if (confirming) "Confirm recovery phrase" else "Recovery phrase"
-                        decoy -> if (confirming) "Confirm decoy PIN" else "Decoy PIN"
-                        else -> "${if (confirming) "Confirm" else "New"} ${kind.label()}"
-                    }
-                    fun submit() {
-                        if (busy || !valid || (confirming && first != value)) return
-                        if (!confirming) {
-                            first = value
-                            page = when (page) {
-                                VaultSettingsPage.Credential -> VaultSettingsPage.ConfirmCredential
-                                VaultSettingsPage.Recovery -> VaultSettingsPage.ConfirmRecovery
-                                else -> VaultSettingsPage.ConfirmDecoy
-                            }
-                        } else when {
-                            recovery -> onRecovery("Recovery phrase", first, value)
-                            decoy -> onDecoy(first, value)
-                            else -> onCredential(kind, first, value)
-                        }
-                    }
-                    VaultCredentialField(fieldKind, value, { value = it }, label, !busy, ::submit)
-                    if (confirming && value.isNotEmpty() && value != first) Text("Doesn’t match yet. Try again.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    Button(onClick = ::submit, enabled = !busy && valid && (!confirming || first == value), modifier = Modifier.fillMaxWidth()) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text(if (confirming) "Save" else "Continue")
-                    }
-                    if (page == VaultSettingsPage.Decoy && state.hasDecoyPin) TextButton(onClick = { navigate(VaultSettingsPage.DisableDecoy) }) { Text("Disable decoy access") }
-                }
-            }
-            state.authMessage?.let { Text(it, color = if (page == VaultSettingsPage.Home) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
-            Spacer(Modifier.height(24.dp))
+        if (state.settingsSavedEventId > 0) {
+            first = ""
+            value = ""
+            confirmRemoveDecoy = false
+            page = VaultSettingsPage.Home
         }
+    }
+
+    // Single unified BackHandler in the Activity window prevents Dialog-window back desync and double-back hangs.
+    BackHandler(enabled = !confirmRemoveDecoy) {
+        if (busy) return@BackHandler
+        if (page != VaultSettingsPage.Home) back() else requestClose()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visibleState = visibility,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180)),
+            label = "vault-settings-scrim"
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !busy
+                    ) {
+                        requestClose()
+                    }
+            )
+        }
+
+        AnimatedVisibility(
+            visibleState = visibility,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(MotionSpecs.AppleSpringSheetOffset) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
+            label = "vault-settings-panel"
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.90f)
+                    .testTag("vault-settings-sheet")
+                    .pointerInput(Unit) { detectTapGestures { } },
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 0.dp,
+                shadowElevation = 12.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 10.dp, bottom = 6.dp)
+                            .width(40.dp)
+                            .height(4.dp)
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
+                                RoundedCornerShape(50)
+                            )
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (page != VaultSettingsPage.Home) IconButton(onClick = ::back, enabled = !busy) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to vault settings")
+                        }
+                        Text(when (page) {
+                            VaultSettingsPage.Home -> "Vault settings"
+                            VaultSettingsPage.Methods -> "Unlock method"
+                            VaultSettingsPage.Credential, VaultSettingsPage.ConfirmCredential -> "${if (confirming) "Confirm" else "Set"} ${kind.label()}"
+                            VaultSettingsPage.Recovery, VaultSettingsPage.ConfirmRecovery -> "${if (confirming) "Confirm" else "Set"} recovery phrase"
+                            else -> "Decoy access"
+                        }, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                        if (page == VaultSettingsPage.Home) TextButton(onClick = ::requestClose, enabled = !closing) { Text("Done", fontWeight = FontWeight.SemiBold) }
+                    }
+                    AnimatedContent(
+                        targetState = page,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            (fadeIn(tween(170)) + slideInHorizontally(MotionSpecs.AppleSpringSheetOffset) {
+                                if (forward) it / 8 else -it / 8
+                            }) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) {
+                                if (forward) -it / 10 else it / 10
+                            })
+                        },
+                        label = "vault-settings-page"
+                    ) { currentPage ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            when (currentPage) {
+                                VaultSettingsPage.Home -> {
+                                    Text("Choose how you protect your private photos and videos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    VaultSettingItem("Unlock method", state.credentialKind.label(), onClick = { navigate(VaultSettingsPage.Methods) })
+                                    VaultSettingItem("Recovery", if (state.hasRecovery) "Recovery phrase saved" else "Not configured", icon = Icons.Filled.Restore,
+                                        onClick = { navigate(VaultSettingsPage.Recovery) })
+                                    VaultSettingItem("Decoy access", if (state.hasDecoyPin) "Separate PIN enabled" else "Off", icon = Icons.Filled.VisibilityOff,
+                                        onClick = { navigate(VaultSettingsPage.Decoy) })
+                                    Text("Locked media locks automatically when you leave Photo Lane.", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                VaultSettingsPage.Methods -> {
+                                    Text("Your saved method is shown when you unlock the vault.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    VaultCredentialKind.entries.forEach { option ->
+                                        VaultSettingItem(option.label(), option.requirements(), selected = option == state.credentialKind) {
+                                            kind = option; navigate(VaultSettingsPage.Credential)
+                                        }
+                                    }
+                                }
+                                VaultSettingsPage.DisableDecoy -> {
+                                    Text(
+                                        "Disabling the decoy PIN will remove decoy access and clear decoy-tagged views. Your private media stays safe in Locked media.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = { confirmRemoveDecoy = true },
+                                        enabled = !busy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError
+                                        )
+                                    ) {
+                                        Text("Remove decoy PIN")
+                                    }
+                                }
+                                else -> {
+                                    val pageConfirming = currentPage in setOf(VaultSettingsPage.ConfirmCredential, VaultSettingsPage.ConfirmRecovery, VaultSettingsPage.ConfirmDecoy)
+                                    val pageRecovery = currentPage in setOf(VaultSettingsPage.Recovery, VaultSettingsPage.ConfirmRecovery)
+                                    val pageDecoy = currentPage in setOf(VaultSettingsPage.Decoy, VaultSettingsPage.ConfirmDecoy)
+                                    val activeKind = if (pageRecovery) VaultCredentialKind.Password else if (pageDecoy) VaultCredentialKind.Pin else kind
+                                    Text(if (pageConfirming) "Enter it again to confirm." else when {
+                                        pageRecovery -> "Use a phrase of 12–128 characters. Keep a private copy outside this phone. It is required with your vault credential after repeated incorrect attempts."
+                                        pageDecoy -> "A separate PIN opens only the items you add to the decoy view. With a saved pattern or password, hold the lock icon on the unlock screen to enter this PIN. Your other private media stays hidden."
+                                        else -> activeKind.requirements()
+                                    }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val label = when {
+                                        pageRecovery -> if (pageConfirming) "Confirm recovery phrase" else "Recovery phrase"
+                                        pageDecoy -> if (pageConfirming) "Confirm decoy PIN" else "Decoy PIN"
+                                        else -> "${if (pageConfirming) "Confirm" else "New"} ${kind.label()}"
+                                    }
+                                    fun submit() {
+                                        if (busy || !valid || (pageConfirming && first != value)) return
+                                        if (!pageConfirming) {
+                                            first = value
+                                            page = when (currentPage) {
+                                                VaultSettingsPage.Credential -> VaultSettingsPage.ConfirmCredential
+                                                VaultSettingsPage.Recovery -> VaultSettingsPage.ConfirmRecovery
+                                                else -> VaultSettingsPage.ConfirmDecoy
+                                            }
+                                        } else when {
+                                            pageRecovery -> onRecovery("Recovery phrase", first, value)
+                                            pageDecoy -> onDecoy(first, value)
+                                            else -> onCredential(kind, first, value)
+                                        }
+                                    }
+                                    VaultCredentialField(activeKind, value, { value = it }, label, !busy, ::submit)
+                                    if (pageConfirming && value.isNotEmpty() && value != first) Text("Doesn’t match yet. Try again.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    Button(onClick = ::submit, enabled = !busy && valid && (!pageConfirming || first == value), modifier = Modifier.fillMaxWidth()) {
+                                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        else Text(if (pageConfirming) "Save" else "Continue")
+                                    }
+                                    if (currentPage == VaultSettingsPage.Decoy && state.hasDecoyPin) {
+                                        TextButton(
+                                            onClick = { confirmRemoveDecoy = true },
+                                            enabled = !busy
+                                        ) {
+                                            Text("Disable decoy access", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                            state.authMessage?.let {
+                                Text(it, color = if (currentPage == VaultSettingsPage.Home) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                            }
+                            Spacer(Modifier.height(24.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmRemoveDecoy) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmRemoveDecoy = false },
+            title = { Text("Remove decoy PIN?") },
+            text = {
+                Text("This will delete your decoy PIN and clear decoy item selections. Your locked photos and videos will stay safely inside Locked media.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmRemoveDecoy = false
+                        onRemoveDecoy()
+                    }
+                ) {
+                    Text("Remove decoy PIN", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { confirmRemoveDecoy = false }) {
+                    Text("Cancel")
+                }
+            },
+            shape = RoundedCornerShape(24.dp)
+        )
     }
 }
 
