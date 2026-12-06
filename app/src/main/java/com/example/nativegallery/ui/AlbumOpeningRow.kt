@@ -131,7 +131,7 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
                     if (item?.isVideo == true && item.contentUri != null) {
                         VideoBadge(
                             duration = videoDurationLabel(item, rememberVideoDurationMillis(item)),
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                         )
                     }
                 }

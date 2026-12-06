@@ -1,0 +1,2 @@
+OK (Gallery launch/aperture/Albums/warm return): introFrames=145, introP95GapMs=18.48849, introMaxGapMs=33.512187, maxGapAtMs=832.0646869999997, windowFrames=67; warmReturnTested=false; screenshotCapture=false; captures retained in externalFiles/launch-verification
+

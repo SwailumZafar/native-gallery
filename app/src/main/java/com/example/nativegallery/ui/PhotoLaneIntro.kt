@@ -95,8 +95,10 @@ internal fun PhotoLaneIntro(
 
 internal class IntroPainter(private val darkTheme: Boolean = true) {
     private val bgColor = if (darkTheme) 0xFF07080D.toInt() else 0xFFF5F7FC.toInt()
-    private val bladeStrokeColor = if (darkTheme) 0xFF394260.toInt() else 0xFFB8C2DC.toInt()
-    private val rimStrokeColor = if (darkTheme) 0xFF3B4566.toInt() else 0xFFC5CEE4.toInt()
+    private val bladeStrokeColor = if (darkTheme) 0xFF8F9AB9.toInt() else 0xFF566681.toInt()
+    private val rimStrokeColor = if (darkTheme) 0xFFBCC8E8.toInt() else 0xFF52617D.toInt()
+    private val bladeShadowColor = if (darkTheme) 0xFF02040A.toInt() else 0xFF7C89A5.toInt()
+    private val bladeHighlightColor = if (darkTheme) 0xFFDFE7FF.toInt() else 0xFFFFFFFF.toInt()
     private val bracketColor = if (darkTheme) 0xFF8C97B8.toInt() else 0xFF4F5B78.toInt()
     private val peakRimStrokeColor = if (darkTheme) 0x55C6C2FF else 0x55FFFFFF
     private val primaryWord = "Photo"
@@ -123,6 +125,8 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val coverPath = Path()
+    private val aperturePath = Path()
+    private val seamPath = Path()
     private val bladePath = Path()
     private val badgePath = Path()
     private val clipPath = Path()
@@ -167,7 +171,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private var primaryWordShader: LinearGradient? = null
     private var secondaryWordShader: LinearGradient? = null
     private var accentShader: LinearGradient? = null
-    private var bladeFillShader: LinearGradient? = null
+    private var bladeFillShaders = emptyArray<LinearGradient>()
     private var apertureFeatherShader: RadialGradient? = null
     private val shaderMatrix = Matrix()
 
@@ -341,14 +345,25 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
             floatArrayOf(0f, 0.16f, 0.42f, 0.70f, 0.86f, 1f),
             Shader.TileMode.CLAMP
         )
-        bladeFillShader = LinearGradient(
-            0f, 0f,
-            unit * 0.6f, unit * 0.6f,
-            if (darkTheme) intArrayOf(0xFF0A0C14.toInt(), 0xFF07080D.toInt())
-            else intArrayOf(0xFFEAEFF8.toInt(), 0xFFF5F7FC.toInt()),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        // Cache one directional finish per blade; no shaders/bitmaps are created per frame.
+        bladeFillShaders = Array(6) { index ->
+            val angle = (index + 0.5f) * PI.toFloat() / 3f
+            val shade = if (index % 2 == 0) {
+                if (darkTheme) 0xFF1B2234.toInt() else 0xFFCAD3E3.toInt()
+            } else {
+                if (darkTheme) 0xFF141B2A.toInt() else 0xFFDAE1ED.toInt()
+            }
+            LinearGradient(
+                cx, height * 0.5f,
+                cx + cos(angle) * unit * 3f, height * 0.5f + sin(angle) * unit * 3f,
+                intArrayOf(
+                    if (darkTheme) 0xFF3A4560.toInt() else 0xFFB4C0D5.toInt(),
+                    shade,
+                    bgColor
+                ),
+                floatArrayOf(0f, 0.40f, 1f), Shader.TileMode.CLAMP
+            )
+        }
         apertureFeatherShader = RadialGradient(
             cx, height * 0.5f,
             1f,
@@ -368,12 +383,24 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         val inner = diag * 0.58f * p
         val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
 
-        // Smooth circular optical aperture with tangential rotating diaphragm blades.
+        // Six gently curved edges match the actual blade lips, rather than a circular wipe.
+        aperturePath.reset()
+        for (i in 0 until 6) {
+            val a = rotation + i * PI.toFloat() / 3f
+            val b = a + PI.toFloat() / 3f
+            if (i == 0) aperturePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
+            aperturePath.quadTo(
+                cx + cos((a + b) * 0.5f) * inner * 1.02f,
+                midY + sin((a + b) * 0.5f) * inner * 1.02f,
+                cx + cos(b) * inner, midY + sin(b) * inner
+            )
+        }
+        aperturePath.close()
         coverPath.reset()
         coverPath.fillType = Path.FillType.EVEN_ODD
         coverPath.addRect(0f, 0f, width, height, Path.Direction.CW)
         if (inner > 0.5f) {
-            coverPath.addCircle(cx, midY, inner, Path.Direction.CCW)
+            coverPath.addPath(aperturePath)
         }
 
         fillPaint.shader = null
@@ -385,7 +412,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         if (bladeVis > 0f && inner > 1f) {
             canvas.save()
             canvas.clipPath(coverPath)
-            val sweepAngle = 60f
+            shaderMatrix.setRotate(rotation * 180f / PI.toFloat(), cx, midY)
             for (i in 0 until 6) {
                 val a = rotation + i * PI.toFloat() / 3f
                 val tang = a + 0.55f
@@ -396,35 +423,57 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
                 val tangB = b + 0.55f
                 bladePath.lineTo(cx + cos(tangB) * outer, midY + sin(tangB) * outer)
                 bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
+                bladePath.quadTo(
+                    cx + cos((a + b) * 0.5f) * inner * 1.02f,
+                    midY + sin((a + b) * 0.5f) * inner * 1.02f,
+                    cx + cos(a) * inner, midY + sin(a) * inner
+                )
                 bladePath.close()
 
-                if (i % 2 == 1) {
-                    fillPaint.shader = bladeFillShader
-                    fillPaint.alpha = (225f * bladeVis).toInt().coerceIn(0, 255)
-                    canvas.drawPath(bladePath, fillPaint)
-                }
+                val finish = bladeFillShaders[i]
+                finish.setLocalMatrix(shaderMatrix)
+                fillPaint.shader = finish
+                fillPaint.alpha = (255f * bladeVis).toInt().coerceIn(0, 255)
+                canvas.drawPath(bladePath, fillPaint)
 
+                seamPath.reset()
+                seamPath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
+                seamPath.lineTo(cx + cos(tang) * outer, midY + sin(tang) * outer)
+                // A broad contact shadow and a fine highlight give the overlapping leaves depth.
                 strokePaint.shader = null
+                strokePaint.color = bladeShadowColor
+                strokePaint.strokeWidth = (unit * 0.007f).coerceAtLeast(2f)
+                strokePaint.alpha = (95f * bladeVis).toInt().coerceIn(0, 255)
+                canvas.drawPath(seamPath, strokePaint)
                 strokePaint.color = bladeStrokeColor
-                strokePaint.strokeWidth = (unit * 0.0014f).coerceAtLeast(1f)
-                strokePaint.alpha = (175f * bladeVis * (1f - p * 0.55f)).toInt().coerceIn(0, 255)
-                if (strokePaint.alpha > 0) {
-                    canvas.drawLine(
-                        cx + cos(a) * inner,
-                        midY + sin(a) * inner,
-                        cx + cos(tang) * outer,
-                        midY + sin(tang) * outer,
-                        strokePaint
-                    )
-                }
+                strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
+                strokePaint.alpha = (190f * bladeVis).toInt().coerceIn(0, 255)
+                canvas.drawPath(seamPath, strokePaint)
+                canvas.save()
+                canvas.translate(-sin(a) * unit * 0.0028f, cos(a) * unit * 0.0028f)
+                strokePaint.color = bladeHighlightColor
+                strokePaint.strokeWidth = (unit * 0.001f).coerceAtLeast(0.8f)
+                strokePaint.alpha = (85f * bladeVis).toInt().coerceIn(0, 255)
+                canvas.drawPath(seamPath, strokePaint)
+                canvas.restore()
             }
-            // Delicate curved inner optical rim around the circular opening.
+            // Beveled inner lip and an inset machining line stay outside the revealed Gallery.
+            strokePaint.color = bladeShadowColor
+            strokePaint.strokeWidth = (unit * 0.010f).coerceAtLeast(3f)
+            strokePaint.alpha = (125f * bladeVis).toInt().coerceIn(0, 255)
+            canvas.drawPath(aperturePath, strokePaint)
             strokePaint.color = rimStrokeColor
-            strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
-            strokePaint.alpha = (160f * bladeVis * (1f - p * 0.65f)).toInt().coerceIn(0, 255)
-            if (strokePaint.alpha > 0 && sweepAngle > 0f) {
-                canvas.drawCircle(cx, midY, inner, strokePaint)
-            }
+            strokePaint.strokeWidth = (unit * 0.0024f).coerceAtLeast(1f)
+            strokePaint.alpha = (225f * bladeVis).toInt().coerceIn(0, 255)
+            canvas.drawPath(aperturePath, strokePaint)
+            canvas.save()
+            val rimScale = 1f + unit * 0.013f / inner
+            canvas.scale(rimScale, rimScale, cx, midY)
+            strokePaint.color = bladeHighlightColor
+            strokePaint.strokeWidth = (unit * 0.001f).coerceAtLeast(0.8f)
+            strokePaint.alpha = (65f * bladeVis).toInt().coerceIn(0, 255)
+            canvas.drawPath(aperturePath, strokePaint)
+            canvas.restore()
             canvas.restore()
 
             // Seamless circular vignette feather matching the circular aperture edge.

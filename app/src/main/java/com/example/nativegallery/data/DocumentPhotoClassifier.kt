@@ -7,6 +7,9 @@ enum class DocumentPhotoCategory(val label: String) {
     Menus("Menus"),
     FormsLetters("Forms & letters"),
     NotesTranscripts("Notes & transcripts"),
+    Identity("IDs & certificates"),
+    Medical("Medical"),
+    Tickets("Tickets & travel"),
     Other("Other")
 }
 
@@ -21,6 +24,12 @@ private val whitespaceRegex = Regex("""\s+""")
 private val nonAlphaNumericRegex = Regex("""[^\p{L}\p{N}]+""")
 
 private val categoryKeywords = mapOf(
+    DocumentPhotoCategory.Identity to setOf("passport", "cnic", "national identity", "identity card", "national id",
+        "aadhaar", "aadhar", "driving licence", "driving license", "birth certificate", "certificate", "nationality", "surname"),
+    DocumentPhotoCategory.Medical to setOf("prescription", "diagnosis", "patient", "hospital", "clinic", "doctor",
+        "laboratory", "lab report", "test result", "dosage", "medicine", "rx", "radiology"),
+    DocumentPhotoCategory.Tickets to setOf("boarding pass", "e ticket", "ticket", "flight", "departure", "arrival",
+        "booking reference", "reservation", "seat", "gate", "passenger", "admit card", "pnr"),
     DocumentPhotoCategory.BillsReceipts to setOf(
         "receipt", "invoice", "subtotal", "total", "tax", "amount", "balance",
         "payment", "paid", "quantity", "qty", "price", "account", "bill", "due",
@@ -35,7 +44,8 @@ private val categoryKeywords = mapOf(
         "special", "specials", "served", "restaurant", "main course", "mains",
         "drinks", "mocktails", "cocktails", "coffee", "biryani", "pizza", "pasta",
         "burger", "sandwich", "salad", "soup", "platter", "thali", "combo",
-        "takeaway", "dine in", "veg", "non veg", "allergens", "chef"
+        "takeaway", "dine in", "veg", "non veg", "allergens", "chef",
+        "chicken", "beef", "mutton", "karahi", "tikka", "kebab", "shawarma", "naan", "paratha", "chai", "tea", "fries", "grill"
     ),
     DocumentPhotoCategory.FormsLetters to setOf(
         "application", "applicant", "form", "signature", "address", "date of birth",
@@ -66,7 +76,7 @@ fun classifyDocumentPhoto(
         .replace(whitespaceRegex, " ")
         .trim()
     val meaningfulCharacterCount = normalized.count { it.isLetterOrDigit() }
-    if (meaningfulCharacterCount < 24 || lineCount < 2) return null
+    if (meaningfulCharacterCount < 12 || lineCount < 2) return null
 
     val keywordText = normalized
         .replace(nonAlphaNumericRegex, " ")
@@ -80,10 +90,26 @@ fun classifyDocumentPhoto(
     val scores = categoryKeywords.mapValues { (_, keywords) ->
         keywords.count(::containsKeyword)
     }
+    val explicitCategory = when {
+        listOf("national identity", "identity card", "national id", "cnic", "passport", "aadhaar", "aadhar",
+            "driving licence", "driving license", "birth certificate", "certificate").any(::containsKeyword) -> DocumentPhotoCategory.Identity
+        listOf("prescription", "diagnosis", "lab report", "laboratory", "radiology").any(::containsKeyword) ||
+            (scores.getValue(DocumentPhotoCategory.Medical) >= 2 && containsKeyword("patient")) -> DocumentPhotoCategory.Medical
+        listOf("boarding pass", "e ticket", "booking reference", "admit card", "pnr").any(::containsKeyword) ||
+            (containsKeyword("ticket") && scores.getValue(DocumentPhotoCategory.Tickets) >= 2) -> DocumentPhotoCategory.Tickets
+        listOf("application form", "dear sir", "dear madam").any(::containsKeyword) ||
+            (containsKeyword("dear") && listOf("sincerely", "regards", "subject").any(::containsKeyword)) -> DocumentPhotoCategory.FormsLetters
+        listOf("receipt", "invoice", "tax invoice", "cash memo", "grand total", "amount due", "subtotal").any(::containsKeyword) ||
+            (containsKeyword("paid") && containsKeyword("total")) ||
+            (containsKeyword("transaction") && containsKeyword("amount")) -> DocumentPhotoCategory.BillsReceipts
+        containsKeyword("menu") || scores.getValue(DocumentPhotoCategory.Menus) >= 3 -> DocumentPhotoCategory.Menus
+        listOf("academic transcript", "report card", "meeting minutes", "lecture notes", "syllabus").any(::containsKeyword) -> DocumentPhotoCategory.NotesTranscripts
+        else -> null
+    }
     val strongest = scores.maxByOrNull { it.value }
     val strongestScore = strongest?.value ?: 0
     val keywordHitCount = scores.values.sum()
-    val hasStrongDocumentPhrase =
+    val hasStrongDocumentPhrase = explicitCategory != null ||
         containsKeyword("receipt") ||
             containsKeyword("invoice") ||
             containsKeyword("tax invoice") ||
@@ -113,36 +139,18 @@ fun classifyDocumentPhoto(
     val hasDocumentVocabulary =
         (strongestScore >= 2 && meaningfulCharacterCount >= 26 && lineCount >= 2) ||
             (keywordHitCount >= 3 && meaningfulCharacterCount >= 28 && lineCount >= 2) ||
-            (hasStrongDocumentPhrase && meaningfulCharacterCount >= 26 && lineCount >= 2)
+            (hasStrongDocumentPhrase && meaningfulCharacterCount >= 14 && lineCount >= 2)
 
     if (!hasDocumentStructure && !hasDocumentVocabulary) return null
 
-    val strongPhraseCategory = when {
-        containsKeyword("receipt") ||
-            containsKeyword("invoice") ||
-            containsKeyword("tax invoice") ||
-            containsKeyword("cash memo") ||
-            containsKeyword("grand total") ||
-            containsKeyword("amount due") ||
-            containsKeyword("subtotal") -> DocumentPhotoCategory.BillsReceipts
-        containsKeyword("application form") ||
-            containsKeyword("prescription") ||
-            containsKeyword("dear sir") ||
-            containsKeyword("dear madam") -> DocumentPhotoCategory.FormsLetters
-        containsKeyword("academic transcript") ||
-            containsKeyword("report card") ||
-            containsKeyword("meeting minutes") ||
-            containsKeyword("lecture notes") -> DocumentPhotoCategory.NotesTranscripts
-        else -> null
-    }
     val category = when {
+        explicitCategory != null -> explicitCategory
         strongestScore >= 2 -> strongest!!.key
-        strongPhraseCategory != null -> strongPhraseCategory
         else -> DocumentPhotoCategory.Other
     }
     return DocumentPhotoClassification(
         category = category,
-        recognizedText = normalized.take(4_000),
+        recognizedText = text.trim().take(12_000),
         lineCount = lineCount
     )
 }

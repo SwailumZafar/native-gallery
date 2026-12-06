@@ -3531,6 +3531,7 @@ fun GalleryApp(
                                     sourceGridColumns = adaptivePolicy.utilityGridColumns) }
                             )
                             GalleryDestination.Documents -> DocumentPhotosScreen(
+                                onChangeCategory = documentPhotosViewModel::changeCategory,
                                 matches = documentPhotosUiState.matches,
                                 scanning = documentPhotosUiState.scanning,
                                 scannedCount = documentPhotosUiState.scannedCount,

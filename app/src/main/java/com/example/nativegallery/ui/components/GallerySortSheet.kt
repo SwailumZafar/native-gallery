@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -30,7 +31,10 @@ internal fun GallerySortSheet(
     choices: List<GallerySortChoice>,
     selectedKey: String,
     onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    subtitle: String = "Choose the order that works for you",
+    closeDescription: String = "Close sorting",
+    icon: ImageVector = Icons.AutoMirrored.Filled.Sort
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -48,13 +52,13 @@ internal fun GallerySortSheet(
             .padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Choose the order that works for you", style = MaterialTheme.typography.bodySmall,
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { close() }, enabled = !closing) { Icon(Icons.Filled.Close, "Close sorting") }
+                IconButton(onClick = { close() }, enabled = !closing) { Icon(Icons.Filled.Close, closeDescription) }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {

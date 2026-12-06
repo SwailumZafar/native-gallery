@@ -1,0 +1,36 @@
+{
+  "ocrDeviceTests": 1,
+  "introFrames": 145,
+  "device": "Realme RMX3852",
+  "optimizedLaunchPassed": true,
+  "artifacts": [
+    {
+      "file": "Gallery-0.9.61-debug.apk",
+      "sha256": "314320194480E97D09801D94266AF53AD5C41093D1583F79E09970F9F541585F"
+    },
+    {
+      "file": "Gallery-0.9.61-launch-tests.apk",
+      "sha256": "813B3EB0E33F36AA6C18A09E03AF5E63A789E1A5B6A53124CBE0EE126AFEC33D"
+    },
+    {
+      "file": "Gallery-0.9.61-optimized.apk",
+      "sha256": "FCA803A93F18F6EC9FCCC5265108C0E6F7018B5722D4D30EC355E5286356C81C"
+    },
+    {
+      "file": "Gallery-0.9.61-ui-tests.apk",
+      "sha256": "3425134C6493AA1D930C7C34A3987818A0732E6C6FD113BFB791870E7CED0812"
+    }
+  ],
+  "unitTests": 333,
+  "versionCode": 64,
+  "baseCommit": "4eabc27",
+  "introP95GapMillis": 18.48849,
+  "focusedDeviceTests": 13,
+  "warmReturnTested": false,
+  "appVersion": "0.9.61",
+  "introMaxGapMillis": 33.512187,
+  "date": "2026-12-06",
+  "menuOpenCloseCycles": 6,
+  "menuOverallP95Millis": 21,
+  "baselineMenuOverallP95Millis": 24
+}

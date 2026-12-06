@@ -13,6 +13,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -34,8 +39,11 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.SearchPill
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import com.example.nativegallery.ui.components.PremiumOverflowButton
+import com.example.nativegallery.ui.components.PremiumDropdownMenu
+import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
+import com.example.nativegallery.ui.components.GallerySortChoice
+import com.example.nativegallery.ui.components.GallerySortSheet
 
 internal data class DocumentSection(val category: DocumentPhotoCategory, val matches: List<DocumentPhotoMatch>)
 internal fun documentSections(matches: List<DocumentPhotoMatch>): List<DocumentSection> =
@@ -51,20 +59,24 @@ internal fun documentSectionAnchors(sections: List<DocumentSection>): Map<Docume
 fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, scannedCount: Int, totalCount: Int,
     errorMessage: String?, onBack: () -> Unit, onRescan: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, gridColumns: Int, baselineCount: Int = 0,
-    maxContentWidth: Dp = Dp.Unspecified, contentPadding: PaddingValues = PaddingValues()) {
-    val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
-    var scrollJob by remember { mutableStateOf<Job?>(null) }
+    maxContentWidth: Dp = Dp.Unspecified, contentPadding: PaddingValues = PaddingValues(),
+    onChangeCategory: (DocumentPhotoMatch, DocumentPhotoCategory) -> Unit = { _, _ -> }) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     val visible = remember(matches, query) {
         matches.filter { query.isBlank() || it.recognizedText.contains(query, true) || it.mediaItem.title.contains(query, true) || it.category.label.contains(query, true) }
     }
     val sections = remember(visible) { documentSections(visible) }
-    val anchors = remember(sections) { documentSectionAnchors(sections) }
-    LaunchedEffect(gridState) { snapshotFlow { gridState.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
+    val categoryTransition = updateTransition(selectedCategory, label = "document category")
+    val scrollingGrids = remember { mutableStateMapOf<String, Boolean>() }
+    var editingCategory by remember { mutableStateOf<DocumentPhotoMatch?>(null) }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(categoryTransition) {
+        snapshotFlow { categoryTransition.isRunning || scrollingGrids.values.any { it } }
+            .collect { PhotoAnalysisWork.setDocumentsScrolling(it) }
+    }
     DisposableEffect(Unit) { onDispose { PhotoAnalysisWork.setDocumentsScrolling(false) } }
-    val refreshRotation by rememberInfiniteTransition(label = "doc-refresh-spin").animateFloat(
+    val refreshRotation = if (scanning) rememberInfiniteTransition(label = "doc-refresh-spin").animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -72,7 +84,7 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
             repeatMode = RepeatMode.Restart
         ),
         label = "doc-refresh-angle"
-    )
+    ) else remember { mutableStateOf(0f) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = if (maxContentWidth == Dp.Unspecified) 840.dp else maxContentWidth)
             .fillMaxSize().statusBarsPadding().padding(bottom = contentPadding.calculateBottomPadding()).navigationBarsPadding()) {
@@ -83,7 +95,7 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                             Icons.Filled.Refresh,
                             "Scan document photos again",
                             modifier = Modifier.graphicsLayer {
-                                if (scanning) rotationZ = refreshRotation
+                                if (scanning) rotationZ = refreshRotation.value
                             }
                         )
                     }
@@ -96,8 +108,7 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = {
-                        selectedCategory = null; scrollJob?.cancel()
-                        scrollJob = scope.launch { gridState.animateScrollToItem(0) }
+                        selectedCategory = null
                     },
                     label = { Text("All (${visible.size})") },
                     colors = FilterChipDefaults.filterChipColors(
@@ -110,12 +121,10 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                     FilterChip(
                         selected = selectedCategory == category.name,
                         onClick = {
-                            selectedCategory = category.name; scrollJob?.cancel()
-                            val target = anchors[category] ?: 0
-                            scrollJob = scope.launch { gridState.animateScrollToItem(target) }
+                            selectedCategory = category.name
                         },
                         label = { Text("${category.label} ($count)") },
-                        enabled = count > 0,
+                        enabled = count > 0 || selectedCategory == category.name,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -141,25 +150,72 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                 )
             }
             errorMessage?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            LazyVerticalGrid(GridCells.Fixed(gridColumns.coerceAtLeast(2)), Modifier.weight(1f).testTag("document-sections"), state = gridState,
+            categoryTransition.AnimatedContent(
+                modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    (fadeIn(tween(220, 35)) + slideInHorizontally(tween(270, easing = FastOutSlowInEasing)) { it / 24 }) togetherWith
+                        (fadeOut(tween(110)) + slideOutHorizontally(tween(170)) { -it / 32 })
+                }
+            ) { activeCategory ->
+            val gridState = rememberLazyGridState()
+            val gridKey = activeCategory ?: "all"
+            LaunchedEffect(gridState) { snapshotFlow { gridState.isScrollInProgress }.collect { scrollingGrids[gridKey] = it } }
+            DisposableEffect(gridKey) { onDispose { scrollingGrids.remove(gridKey) } }
+            val activeSections = if (activeCategory == null) sections else sections.filter { it.category.name == activeCategory }
+            LazyVerticalGrid(GridCells.Fixed(gridColumns.coerceAtLeast(2)), Modifier.fillMaxSize().testTag("document-sections"), state = gridState,
                 contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (sections.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                if (activeSections.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     FeatureEmptyState(if (scanning) "Finding your documents…" else "No document photos here yet",
-                        if (query.isNotBlank()) "Try another word. Categories stay together on this page."
+                        if (query.isNotBlank()) "Try another word or choose All."
                         else "Photographed bills, receipts, menus, forms and notes appear in their own sections as scanning finds them.")
                 }
-                for (section in sections) {
+                for (section in activeSections) {
                     item(key = "section-${section.category.name}", span = { GridItemSpan(maxLineSpan) }) {
                         Text("${section.category.label} · ${section.matches.size}", Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp)
                             .testTag("document-section-${section.category.name}"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
                     items(section.matches, key = { it.mediaItem.id }, contentType = { "document-photo" }) { match ->
-                        MediaThumbnail(match.mediaItem, Modifier.fillMaxWidth().aspectRatio(1f)
-                            .animateItem(fadeInSpec = tween(160), placementSpec = null, fadeOutSpec = null), cornerRadius = 8.dp,
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f).testTag("document-card-${match.mediaItem.id}")
+                            .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.94f, stiffness = 420f), fadeOutSpec = tween(120))) {
+                        MediaThumbnail(match.mediaItem, Modifier.fillMaxSize(), cornerRadius = 8.dp,
                             onClickWithBounds = { onOpenMedia(match.mediaItem, section.matches.map { it.mediaItem }, it) })
+                        var options by remember { mutableStateOf(false) }
+                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                            PremiumOverflowButton(options, { options = !options }, "Document options", overMedia = true,
+                                buttonSize = 36.dp, modifier = Modifier.testTag("document-options-${match.mediaItem.id}"))
+                            PremiumDropdownMenu(options, { options = false }) {
+                                PremiumDropdownMenuItem(text = { Text("Change category") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                    onClick = { options = false; editingCategory = match })
+                                PremiumDropdownMenuItem(text = { Text("Copy text") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                    enabled = match.recognizedText.isNotBlank(),
+                                    onClick = { options = false; clipboard.setText(AnnotatedString(match.recognizedText)) })
+                            }
+                        }
+                        }
                     }
                 }
             }
+            }
         }
     }
+    editingCategory?.let { match ->
+        GallerySortSheet(
+            title = "Document category", selectedKey = match.category.name,
+            subtitle = "Your choice is kept after future scans", closeDescription = "Close categories", icon = Icons.Default.Folder,
+            choices = DocumentPhotoCategory.entries.map { GallerySortChoice(it.name, it.label, documentCategoryDescription(it)) },
+            onSelect = { name -> onChangeCategory(match, DocumentPhotoCategory.valueOf(name)) },
+            onDismiss = { editingCategory = null }
+        )
+    }
+}
+
+internal fun documentCategoryDescription(category: DocumentPhotoCategory): String = when (category) {
+    DocumentPhotoCategory.BillsReceipts -> "Purchases, invoices, payments and utility bills"
+    DocumentPhotoCategory.Menus -> "Restaurant menus, food and drink lists"
+    DocumentPhotoCategory.FormsLetters -> "Applications, correspondence and agreements"
+    DocumentPhotoCategory.NotesTranscripts -> "Study pages, notes and academic records"
+    DocumentPhotoCategory.Identity -> "Identity cards, passports, licences and certificates"
+    DocumentPhotoCategory.Medical -> "Prescriptions, laboratory results and medical papers"
+    DocumentPhotoCategory.Tickets -> "Boarding passes, bookings and admission tickets"
+    DocumentPhotoCategory.Other -> "Other photographed documents"
 }

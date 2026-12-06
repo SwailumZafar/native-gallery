@@ -321,9 +321,11 @@ fun HeaderActionButton(
     contentDescription: String,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
-        modifier = Modifier.solarTactile(scaleDown = 0.88f, onClick = onClick)
+        interactionSource = interactionSource,
+        modifier = Modifier.solarScale(interactionSource, scaleDown = 0.88f)
     ) {
         Icon(
             imageVector = icon,
@@ -626,7 +628,7 @@ fun MediaThumbnail(
             VideoBadge(
                 duration = videoDurationLabel(mediaItem, durationMillis),
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomStart)
                     .padding(6.dp)
             )
         } else if (mediaItem.isBurst && mediaItem.burstCount > 1) {

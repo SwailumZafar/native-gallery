@@ -55,6 +55,17 @@ data class DocumentPhotoScanProgress(
 class DocumentPhotoRepository(context: Context) {
     private val scanMutex = Mutex()
     private val appContext = context.applicationContext
+    private val categoryCorrections = appContext.getSharedPreferences("document_category_corrections", Context.MODE_PRIVATE)
+
+    internal fun applyCategoryCorrections(matches: List<DocumentPhotoMatch>): List<DocumentPhotoMatch> = matches.map { match ->
+        val saved = categoryCorrections.getString(match.mediaItem.id, null)
+        val category = DocumentPhotoCategory.entries.firstOrNull { it.name == saved }
+        if (category == null || category == match.category) match else match.copy(category = category)
+    }
+
+    suspend fun setCategory(mediaId: String, category: DocumentPhotoCategory) = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        check(categoryCorrections.edit().putString(mediaId, category.name).commit()) { "Category could not be saved" }
+    }
     private val resolver = appContext.contentResolver
     private val database = DocumentPhotoIndexDatabase(appContext)
     private val legacyIndexPreferences = appContext.getSharedPreferences(
@@ -481,8 +492,8 @@ class DocumentPhotoRepository(context: Context) {
         const val LEGACY_RECORD_PREFIX = "record_"
         const val LEGACY_INDEX_MIGRATION_KEY = "sqlite_index_migrated"
         const val LEGACY_FILE_BROWSER_REMOVAL_KEY = "file_browser_removed"
-        const val CLASSIFIER_VERSION = 5
-        const val MAX_ANALYSIS_EDGE = 1024
+        const val CLASSIFIER_VERSION = 6
+        const val MAX_ANALYSIS_EDGE = 1600
         const val SCAN_PARALLELISM = 4
         const val DATABASE_WRITE_BATCH_SIZE = 64
         val dbLock = Any()
@@ -527,7 +538,7 @@ private data class StoredDocumentPhotoRecord(
 private fun StoredDocumentPhotoRecord.upgradeClassifierPolicy(
     expectedFingerprint: String
 ): StoredDocumentPhotoRecord {
-    if (category == null || recognizedText.isBlank()) {
+    if (recognizedText.isBlank()) {
         return copy(fingerprint = expectedFingerprint)
     }
     val reclassified = classifyDocumentPhoto(
@@ -575,10 +586,10 @@ internal fun isDocumentPhotoAnalysisCandidate(item: MediaItem): Boolean {
     return longEdge.toFloat() / shortEdge.toFloat() <= MAX_ANALYSIS_ASPECT_RATIO
 }
 
-private const val MIN_ANALYSIS_FILE_BYTES = 24L * 1024L
-private const val MIN_ANALYSIS_SHORT_EDGE = 320
-private const val MIN_ANALYSIS_LONG_EDGE = 640
-private const val MAX_ANALYSIS_ASPECT_RATIO = 3.5f
+private const val MIN_ANALYSIS_FILE_BYTES = 4L * 1024L
+private const val MIN_ANALYSIS_SHORT_EDGE = 240
+private const val MIN_ANALYSIS_LONG_EDGE = 480
+private const val MAX_ANALYSIS_ASPECT_RATIO = 6f
 
 private class DocumentPhotoIndexDatabase(
     context: Context

@@ -216,7 +216,7 @@ class UsefulFeaturesUiTest {
         rule.onNodeWithText("Copy text").assertIsEnabled()
     }
 
-    @Test fun documentChipsScrollToSectionsWithoutFilteringOrThumbnailBadges() {
+    @Test fun documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections() {
         val bills = (0..35).map { DocumentPhotoMatch(media[0].copy(id = "bill-$it"), DocumentPhotoCategory.BillsReceipts, "Bill $it", 5) }
         val menus = (0..7).map { DocumentPhotoMatch(media[1].copy(id = "menu-$it"), DocumentPhotoCategory.Menus, "Menu $it", 5) }
         rule.setContent { GalleryTheme(darkTheme = false) {
@@ -227,10 +227,25 @@ class UsefulFeaturesUiTest {
         rule.onNodeWithTag("document-section-BillsReceipts").assertIsDisplayed()
         rule.onNodeWithText("Menus (8)").performScrollTo().performClick()
         rule.onNodeWithTag("document-section-Menus").assertIsDisplayed()
+        rule.onNodeWithTag("document-section-BillsReceipts").assertDoesNotExist()
         save("documents-fixture", "feature-ui-documents-fixture.png")
         rule.onNodeWithText("Bills & receipts (36)").performScrollTo().performClick()
         rule.onNodeWithTag("document-section-BillsReceipts").assertIsDisplayed()
         rule.onNodeWithText("Bill 0").assertDoesNotExist()
+    }
+
+    @Test fun documentCardOffersTextAndCategoryCorrection() {
+        var match by mutableStateOf(DocumentPhotoMatch(media[0].copy(id = "correct-category"), DocumentPhotoCategory.BillsReceipts, "Invoice Total 42", 3))
+        rule.setContent { GalleryTheme(darkTheme = false) {
+            DocumentPhotosScreen(listOf(match), false, 1, 1, null, {}, {}, { _, _, _ -> }, 3,
+                onChangeCategory = { item, category -> match = item.copy(category = category) })
+        } }
+        rule.onNodeWithTag("document-options-correct-category").performClick()
+        rule.onNodeWithText("Copy text").assertIsEnabled()
+        rule.onNodeWithText("Change category").performClick()
+        rule.onNodeWithText("Medical").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(DocumentPhotoCategory.Medical, match.category) }
+        rule.onNodeWithTag("document-section-Medical").assertIsDisplayed()
     }
 
     @Test fun scanCounterWalksEveryNumberInsteadOfJumpingABatch() {

@@ -157,7 +157,7 @@ class DocumentPhotoClassifierTest {
             lineCount = 4,
             blockCount = 2
         )
-        assertEquals(DocumentPhotoCategory.FormsLetters, rx?.category)
+        assertEquals(DocumentPhotoCategory.Medical, rx?.category)
 
         val study = classifyDocumentPhoto(
             text = "Physics Syllabus\nChapter 4 Equations\nHomework Exercise 2\nMarks 25",
@@ -165,6 +165,30 @@ class DocumentPhotoClassifierTest {
             blockCount = 2
         )
         assertEquals(DocumentPhotoCategory.NotesTranscripts, study?.category)
+    }
+
+    @Test fun specificDocumentEvidenceWinsOverSharedPriceAndAccountWords() {
+        val cases = listOf(
+            "Dinner menu\nChicken karahi Rs 900\nTea Rs 100\nPrice includes tax\nCard payment accepted" to DocumentPhotoCategory.Menus,
+            "Restaurant receipt\nChicken pizza tea\nSubtotal 900\nTax 90\nTotal paid 990" to DocumentPhotoCategory.BillsReceipts,
+            "National Identity Card\nCNIC 12345\nName Ali\nDate of birth 01 02 2000" to DocumentPhotoCategory.Identity,
+            "City Laboratory\nPatient Ali\nLab report\nTest result hemoglobin 14" to DocumentPhotoCategory.Medical,
+            "Boarding pass\nPassenger Ali\nFlight PK123\nSeat 4A Gate 5\nBooking reference AB123" to DocumentPhotoCategory.Tickets,
+            "Dear Sir\nSubject Account request\nPlease update the address on my account\nRegards Ali" to DocumentPhotoCategory.FormsLetters,
+            "Invoice 21\nTotal Rs 500" to DocumentPhotoCategory.BillsReceipts
+        )
+        for ((text, expected) in cases) assertEquals(text, expected, classifyDocumentPhoto(text, text.lines().size, 1)?.category)
+    }
+
+    @Test fun compressedCopiesAndLongReceiptsCanReachOcr() {
+        assertTrue(isDocumentPhotoAnalysisCandidate(mediaItem(320, 1600).copy(fileSizeBytes = 12_000)))
+        assertTrue(isDocumentPhotoAnalysisCandidate(mediaItem(480, 640).copy(fileSizeBytes = 8_000)))
+        assertFalse(isDocumentPhotoAnalysisCandidate(mediaItem(200, 200)))
+    }
+
+    @Test fun recognizedTextKeepsItsReadableCaseAndLineBreaks() {
+        val text = "Invoice 21\nTotal Rs 500\nPaid Thank You"
+        assertEquals(text, classifyDocumentPhoto(text, 3, 1)?.recognizedText)
     }
 
     private fun mediaItem(width: Int, height: Int) = MediaItem(

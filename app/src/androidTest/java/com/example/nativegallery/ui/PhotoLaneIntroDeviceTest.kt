@@ -9,6 +9,37 @@ import org.junit.Test
 import java.io.File
 
 class PhotoLaneIntroDeviceTest {
+    @Test fun apertureLeavesHaveVisibleDepthInBothThemesAndClearEveryPixelAtTheEnd() {
+        val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "intro-verification").apply { mkdirs() }
+        for (dark in listOf(true, false)) {
+            for ((width, height) in listOf(720 to 1440, 1440 to 720)) {
+                val painter = IntroPainter(darkTheme = dark)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val background = if (dark) Color.rgb(16, 17, 22) else Color.rgb(248, 249, 253)
+                try {
+                    bitmap.eraseColor(background)
+                    painter.draw(Canvas(bitmap), width.toFloat(), height.toFloat(), PhotoLaneIntroMotion.AssemblyMillis, 0.45f)
+                    assertEquals("The center reveals Gallery without a theme tint", background, bitmap.getPixel(width / 2, height / 2))
+                    val cover = if (dark) Color.rgb(7, 8, 13) else Color.rgb(245, 247, 252)
+                    var visibleDetail = 0
+                    for (y in 4 until height step 4) for (x in 4 until width step 4) {
+                        val pixel = bitmap.getPixel(x, y)
+                        if (pixel != background && kotlin.math.abs(Color.red(pixel) - Color.red(cover)) > 18) visibleDetail++
+                    }
+                    File(folder, "aperture-${if (dark) "dark" else "light"}-${width}x$height.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    assertTrue("Blade shading and bevels must remain visible in ${if (dark) "dark" else "light"} mode ($visibleDetail samples)", visibleDetail > width * height / 400)
+                    bitmap.eraseColor(background)
+                    painter.draw(Canvas(bitmap), width.toFloat(), height.toFloat(), PhotoLaneIntroMotion.AssemblyMillis, 1f)
+                    for (y in 0 until height step 7) for (x in 0 until width step 7) {
+                        assertEquals("No opaque final frame or corner sliver", background, bitmap.getPixel(x, y))
+                    }
+                } finally { bitmap.recycle() }
+            }
+        }
+    }
+
     @Test fun theOpticalBadgeAndWordmarkOpenThroughSixBladesWithoutAnOpaqueLastFrame() {
         val painter = IntroPainter()
         val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "intro-verification").apply { mkdirs() }

@@ -1,19 +1,16 @@
 package com.example.nativegallery.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -47,11 +44,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -71,7 +70,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
-private val MenuOpenScaleEasing = CubicBezierEasing(0.18f, 0.90f, 0.28f, 1.0f)
+private val MenuOpenEasing = CubicBezierEasing(0.20f, 0f, 0.20f, 1f)
 
 private class MatureMenuPositionProvider(
     private val contentOffset: DpOffset,
@@ -131,22 +130,27 @@ fun PremiumDropdownMenu(
     offset: DpOffset = DpOffset.Zero,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val visibleState = remember { MutableTransitionState(expanded) }
-    visibleState.targetState = expanded
+    // Start hidden even when a caller first mounts an already-expanded menu.
+    val visibleState = remember { MutableTransitionState(false) }
+    if (!expanded) visibleState.targetState = false
 
-    if (expanded || visibleState.currentState || visibleState.targetState) {
+    if (expanded || !visibleState.isIdle || visibleState.currentState) {
         val density = LocalDensity.current
         var transformOrigin by remember { mutableStateOf(TransformOrigin(0.92f, 0.05f)) }
+        var positioned by remember { mutableStateOf(false) }
         val positionProvider = remember(offset, density) {
             MatureMenuPositionProvider(
                 contentOffset = offset,
                 density = density,
-                onTransformOriginCalculated = { transformOrigin = it }
+                onTransformOriginCalculated = {
+                    transformOrigin = it
+                    positioned = true
+                }
             )
         }
         val colors = MaterialTheme.colorScheme
         val isDark = colors.surface.luminance() < 0.5f
-        val containerColor = if (isDark) Color(0xFF1A1D24) else colors.surfaceContainerLowest
+        val containerColor = if (isDark) colors.surfaceContainerLow else colors.surfaceContainerLowest
         val borderColor = if (isDark) {
             Color.White.copy(alpha = 0.09f)
         } else {
@@ -158,22 +162,32 @@ fun PremiumDropdownMenu(
             onDismissRequest = onDismissRequest,
             properties = PopupProperties(focusable = true)
         ) {
-            AnimatedVisibility(
-                visibleState = visibleState,
-                enter = fadeIn(tween(durationMillis = 140, easing = FastOutSlowInEasing)) +
-                    scaleIn(
-                        animationSpec = tween(durationMillis = 200, easing = MenuOpenScaleEasing),
-                        initialScale = 0.88f,
-                        transformOrigin = transformOrigin
-                    ),
-                exit = fadeOut(tween(durationMillis = 110, easing = FastOutSlowInEasing)) +
-                    scaleOut(
-                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                        targetScale = 0.93f,
-                        transformOrigin = transformOrigin
-                    ),
-                label = "mature-overflow-menu"
-            ) {
+            LaunchedEffect(expanded, positioned) {
+                if (expanded && positioned) {
+                    // Let the full-sized, transparent popup commit its anchor/pivot first.
+                    // Window creation must not consume the visible opening animation.
+                    withFrameNanos { }
+                    visibleState.targetState = true
+                }
+            }
+            val transition = rememberTransition(visibleState, label = "overflow-menu")
+            val progress = transition.animateFloat(
+                transitionSpec = {
+                    tween(durationMillis = if (targetState) 280 else 180, easing = MenuOpenEasing)
+                },
+                label = "overflow reveal"
+            ) { if (it) 1f else 0f }
+            val pivot = transformOrigin
+            val travel = with(density) { 6.dp.toPx() } * if (pivot.pivotFractionY < 0.5f) -1f else 1f
+            // Animate a single layer; row geometry and popup placement stay fixed throughout.
+            Box(Modifier.graphicsLayer {
+                val amount = progress.value
+                alpha = amount
+                scaleX = 0.94f + 0.06f * amount
+                scaleY = scaleX
+                translationY = travel * (1f - amount)
+                this.transformOrigin = pivot
+            }) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = containerColor,
@@ -187,7 +201,6 @@ fun PremiumDropdownMenu(
                             .width(IntrinsicSize.Max)
                             .verticalScroll(rememberScrollState())
                             .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
                         content = content
                     )
                 }
@@ -199,7 +212,7 @@ fun PremiumDropdownMenu(
 @Composable
 fun PremiumDropdownDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
-        modifier = modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+        modifier = modifier.padding(horizontal = 12.dp),
         thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)
     )
@@ -232,7 +245,7 @@ fun PremiumDropdownMenuItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 46.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .solarScale(
                 interactionSource = interactionSource,
                 scaleDown = 0.975f,
@@ -300,6 +313,11 @@ fun PremiumOverflowButton(
     contentColor: Color? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    val iconTurn = animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(durationMillis = if (expanded) 280 else 180, easing = MenuOpenEasing),
+        label = "overflow icon turn"
+    )
     val resolvedContainer by animateColorAsState(
         targetValue = when {
             containerColor != null && expanded && overMedia -> colors.primaryContainer
@@ -343,7 +361,9 @@ fun PremiumOverflowButton(
                 imageVector = Icons.Filled.MoreVert,
                 contentDescription = contentDescription,
                 tint = resolvedTint,
-                modifier = Modifier.size(if (overMedia) 20.dp else 22.dp)
+                modifier = Modifier
+                    .size(if (overMedia) 20.dp else 22.dp)
+                    .graphicsLayer { rotationZ = iconTurn.value }
             )
         }
     }

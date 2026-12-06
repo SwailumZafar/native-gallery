@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.nativegallery.data.DocumentPhotoMatch
+import com.example.nativegallery.data.DocumentPhotoCategory
 import com.example.nativegallery.data.DocumentPhotoRepository
 import com.example.nativegallery.data.UnifiedMediaIndexCoordinator
 import com.example.nativegallery.model.MediaItem
@@ -73,6 +74,18 @@ class DocumentPhotosViewModel(
         launchScan(forceRescan = true)
     }
 
+    fun changeCategory(match: DocumentPhotoMatch, category: DocumentPhotoCategory) {
+        viewModelScope.launch {
+            try {
+                repository.setCategory(match.mediaItem.id, category)
+                mutableUiState.value = mutableUiState.value.copy(matches = repository.applyCategoryCorrections(mutableUiState.value.matches))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                mutableUiState.value = mutableUiState.value.copy(errorMessage = "Could not save that category. Please try again.")
+            }
+        }
+    }
+
     private fun launchScan(forceRescan: Boolean = false) {
         val previous = scanJob
         previous?.cancel()
@@ -93,7 +106,7 @@ class DocumentPhotosViewModel(
                     val initialCached = withContext(Dispatchers.IO) { repository.cachedProgressSync(media) }
                     if (generation != scanGeneration) return@launch
                     mutableUiState.value = DocumentPhotosUiState(
-                        matches = initialCached.matches,
+                        matches = repository.applyCategoryCorrections(initialCached.matches),
                         scanning = true,
                         scannedCount = initialCached.scannedCount,
                         totalCount = initialCached.totalCount,
@@ -110,7 +123,7 @@ class DocumentPhotosViewModel(
                             val updated = withContext(Dispatchers.IO) { repository.cachedProgressSync(media) }
                             if (generation == scanGeneration) {
                                 mutableUiState.value = mutableUiState.value.copy(
-                                    matches = updated.matches,
+                                    matches = repository.applyCategoryCorrections(updated.matches),
                                     scanning = true,
                                     scannedCount = updated.scannedCount,
                                     totalCount = updated.totalCount
@@ -121,7 +134,7 @@ class DocumentPhotosViewModel(
                 repository.scan(media, forceRescan = forceRescan) { progress ->
                     if (generation != scanGeneration) return@scan
                     mutableUiState.value = DocumentPhotosUiState(
-                        matches = progress.matches,
+                        matches = repository.applyCategoryCorrections(progress.matches),
                         scanning = progress.scanning,
                         scannedCount = progress.scannedCount,
                         totalCount = progress.totalCount,

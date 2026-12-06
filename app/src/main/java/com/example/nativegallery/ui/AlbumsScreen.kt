@@ -6,6 +6,9 @@
 
 package com.example.nativegallery.ui
 
+import androidx.compose.animation.animateColorAsState
+import com.example.nativegallery.ui.components.solarTactile
+
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
@@ -1215,14 +1218,23 @@ internal fun LayoutSelector(
     val layoutModes = AlbumLayoutChoices
     val currentLabel = layoutModes.firstOrNull { it.first == layoutMode }?.second ?: "Layout"
     val arrow = animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.9f, stiffness = 500f), label = "layout-arrow")
+    val colors = MaterialTheme.colorScheme
+    val container by animateColorAsState(
+        if (expanded) colors.primary.copy(alpha = 0.10f) else colors.surfaceContainerLow,
+        tween(180), label = "layout selector color"
+    )
+    val outline by animateColorAsState(
+        if (expanded) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant.copy(alpha = 0.55f),
+        tween(180), label = "layout selector outline"
+    )
 
     Box {
         Surface(
-            modifier = Modifier.clickable { onExpandedChange(true) },
-            color = if (expanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.solarTactile(scaleDown = 0.97f) { onExpandedChange(true) },
+            color = container,
             shape = RoundedCornerShape(22.dp),
             shadowElevation = 0.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(0.75.dp, outline)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1235,7 +1247,7 @@ internal fun LayoutSelector(
                         AlbumLayoutMode.List -> Icons.Filled.Folder
                     },
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = colors.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(10.dp))
@@ -1282,7 +1294,7 @@ private fun AlbumLayoutMenu(layoutMode: AlbumLayoutMode, expanded: Boolean, onDi
             AlbumLayoutChoices.forEach { (mode, label, desc) ->
                 PremiumDropdownMenuItem(
                     modifier = Modifier.background(
-                        if (layoutMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                        if (layoutMode == mode) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
                         RoundedCornerShape(12.dp)),
                     text = {
                         Column {
@@ -2363,7 +2375,7 @@ private fun AlbumDetailPreviewRow(
                     VideoBadge(
                         duration = mediaItem.durationLabel.orEmpty(),
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
+                            .align(Alignment.BottomStart)
                             .padding(6.dp)
                     )
                 }
