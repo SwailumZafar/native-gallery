@@ -109,18 +109,18 @@ class NewFeaturesUnitTest {
 
     @Test
     fun hiddenAlbumsLabelsAndOrderingRespectSingularPluralAndSortHiddenFirst() {
-        assertEquals("None hidden", hiddenAlbumsBadgeLabel(0))
-        assertEquals("1 album hidden", hiddenAlbumsBadgeLabel(1))
-        assertEquals("3 albums hidden", hiddenAlbumsBadgeLabel(3))
+        assertEquals("0 hidden", hiddenAlbumsBadgeLabel(0))
+        assertEquals("1 hidden", hiddenAlbumsBadgeLabel(1))
+        assertEquals("3 hidden", hiddenAlbumsBadgeLabel(3))
 
-        assertEquals("Choose albums to hide from Photos and Albums.", hiddenAlbumsSummary(0, 0))
-        assertEquals("1 album and 1 item is hidden from the gallery.", hiddenAlbumsSummary(1, 1))
-        assertEquals("1 album and 5 items are hidden from the gallery.", hiddenAlbumsSummary(1, 5))
-        assertEquals("2 albums and 14 items are hidden from the gallery.", hiddenAlbumsSummary(2, 14))
+        assertEquals("No albums hidden", hiddenAlbumsSummary(0, 0))
+        assertEquals("1 album · 1 item hidden", hiddenAlbumsSummary(1, 1))
+        assertEquals("1 album · 5 items hidden", hiddenAlbumsSummary(1, 5))
+        assertEquals("2 albums · 14 items hidden", hiddenAlbumsSummary(2, 14))
 
         assertEquals("1 item", hiddenAlbumRowLabel(1, checked = false))
-        assertEquals("Hidden album · 1 item", hiddenAlbumRowLabel(1, checked = true))
-        assertEquals("Hidden album · 12 items", hiddenAlbumRowLabel(12, checked = true))
+        assertEquals("1 item", hiddenAlbumRowLabel(1, checked = true))
+        assertEquals("12 items", hiddenAlbumRowLabel(12, checked = true))
 
         val albums = listOf(
             com.example.nativegallery.model.Album("a", "Camera", 10, emptyList()),

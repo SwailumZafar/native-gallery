@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
@@ -94,8 +96,8 @@ fun HiddenItemsScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        item(key = "hidden-albums-list", contentType = "hidden-albums-list") {
-            if (orderedAlbums.isEmpty()) {
+        if (orderedAlbums.isEmpty()) {
+            item(key = "hidden-empty") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.surface,
@@ -109,32 +111,26 @@ fun HiddenItemsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else {
+            }
+        } else {
+            itemsIndexed(orderedAlbums, key = { _, album -> album.id }, contentType = { _, _ -> "hidden-album" }) { index, album ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(26.dp),
-                    shadowElevation = 1.dp
+                    shape = RoundedCornerShape(
+                        topStart = if (index == 0) 26.dp else 0.dp, topEnd = if (index == 0) 26.dp else 0.dp,
+                        bottomStart = if (index == orderedAlbums.lastIndex) 26.dp else 0.dp,
+                        bottomEnd = if (index == orderedAlbums.lastIndex) 26.dp else 0.dp
+                    )
                 ) {
-                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                        orderedAlbums.forEachIndexed { index, album ->
-                            key(album.id) {
-                                HiddenAlbumRow(
-                                    album = album,
-                                    checked = hiddenStates[album.id] == true,
-                                    onCheckedChange = { checked -> onHiddenChange(album, checked) }
-                                )
-                            }
-                            if (index != orderedAlbums.lastIndex) {
-                                Spacer(Modifier.height(1.dp))
-                            }
-                        }
-                    }
+                    HiddenAlbumRow(album, hiddenStates[album.id] == true, { checked -> onHiddenChange(album, checked) })
                 }
             }
+        }
+        item(key = "hidden-footer") {
             Spacer(Modifier.height(24.dp))
             Text(
-                text = "Hidden albums are separate from locked photos and videos.",
+                text = "Your albums stay on this device. Use Locked media to protect photos and videos with a PIN.",
                 modifier = Modifier.padding(horizontal = 14.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -153,11 +149,13 @@ private fun HiddenAlbumsHeader(
         onBack = onBack,
         trailingContent = {
             Surface(
+                modifier = Modifier.width(104.dp),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
                 shape = RoundedCornerShape(20.dp)
             ) {
                 Text(
                     text = hiddenAlbumsBadgeLabel(hiddenAlbumCount),
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary
@@ -191,12 +189,14 @@ private fun HiddenAlbumsSummary(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = hiddenAlbumsSummary(hiddenAlbumCount, hiddenItemCount),
+                    minLines = 2,
+                    maxLines = 2,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Use locked media for individual photos or videos that need authentication.",
+                    text = "Turn on a switch to hide an album from Photos and Albums.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -231,7 +231,7 @@ private fun HiddenAlbumRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowTint)
-            .bouncyClickable { toggle(!checked) }
+            .bouncyClickable(pressedScale = 1f) { toggle(!checked) }
             .padding(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -251,20 +251,15 @@ private fun HiddenAlbumRow(
                 text = album.name,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(8.dp))
-            AnimatedContent(
-                targetState = checked,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                label = "hidden-album-row-status"
-            ) { isChecked ->
                 Text(
-                    text = hiddenAlbumRowLabel(album.itemCount, isChecked),
+                    text = hiddenAlbumRowLabel(album.itemCount, checked),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
         }
         Switch(
             checked = checked,
@@ -280,11 +275,10 @@ private fun HiddenAlbumRow(
 }
 
 internal fun hiddenAlbumsSummary(hiddenAlbumCount: Int, hiddenItemCount: Int): String {
-    if (hiddenAlbumCount <= 0) return "Choose albums to hide from Photos and Albums."
+    if (hiddenAlbumCount <= 0) return "No albums hidden"
     val albumNoun = if (hiddenAlbumCount == 1) "album" else "albums"
     val itemNoun = if (hiddenItemCount == 1) "item" else "items"
-    val verb = if (hiddenAlbumCount == 1 && hiddenItemCount <= 1) "is" else "are"
-    return "%1$,d $albumNoun and %2$,d $itemNoun $verb hidden from the gallery.".format(
+    return "%1$,d $albumNoun · %2$,d $itemNoun hidden".format(
         hiddenAlbumCount,
         hiddenItemCount
     )
@@ -292,15 +286,13 @@ internal fun hiddenAlbumsSummary(hiddenAlbumCount: Int, hiddenItemCount: Int): S
 
 internal fun hiddenAlbumsBadgeLabel(hiddenAlbumCount: Int): String {
     return when {
-        hiddenAlbumCount <= 0 -> "None hidden"
-        hiddenAlbumCount == 1 -> "1 album hidden"
-        else -> "%1$,d albums hidden".format(hiddenAlbumCount)
+        else -> "%1$,d hidden".format(hiddenAlbumCount.coerceAtLeast(0))
     }
 }
 
 internal fun hiddenAlbumRowLabel(itemCount: Int, checked: Boolean): String {
     val itemLabel = if (itemCount == 1) "1 item" else "%1$,d items".format(itemCount)
-    return if (checked) "Hidden album · $itemLabel" else itemLabel
+    return itemLabel
 }
 
 internal fun orderAlbumsForHiddenItems(

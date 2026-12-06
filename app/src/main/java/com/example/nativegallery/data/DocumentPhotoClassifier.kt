@@ -10,6 +10,8 @@ enum class DocumentPhotoCategory(val label: String) {
     Identity("IDs & certificates"),
     Medical("Medical"),
     Tickets("Tickets & travel"),
+    Resumes("CVs & résumés"),
+    Jobs("Job posts"),
     Other("Other")
 }
 
@@ -23,7 +25,14 @@ data class DocumentPhotoClassification(
 private val whitespaceRegex = Regex("""\s+""")
 private val nonAlphaNumericRegex = Regex("""[^\p{L}\p{N}]+""")
 
+internal fun documentCategoryAllowedInScreenshot(category: DocumentPhotoCategory): Boolean =
+    category == DocumentPhotoCategory.Resumes || category == DocumentPhotoCategory.Jobs
+
 private val categoryKeywords = mapOf(
+    DocumentPhotoCategory.Resumes to setOf("curriculum vitae", "resume", "résumé", "cv", "professional summary", "work experience",
+        "employment history", "education", "skills", "references", "career objective", "certifications", "portfolio"),
+    DocumentPhotoCategory.Jobs to setOf("hiring", "vacancy", "vacancies", "apply now", "job opening", "job openings", "join our team",
+        "salary", "full time", "part time", "walk in interview", "send your cv", "apply online", "job description", "qualifications", "recruitment"),
     DocumentPhotoCategory.Identity to setOf("passport", "cnic", "national identity", "identity card", "national id",
         "aadhaar", "aadhar", "driving licence", "driving license", "birth certificate", "certificate", "nationality", "surname"),
     DocumentPhotoCategory.Medical to setOf("prescription", "diagnosis", "patient", "hospital", "clinic", "doctor",
@@ -69,7 +78,8 @@ private val categoryKeywords = mapOf(
 fun classifyDocumentPhoto(
     text: String,
     lineCount: Int,
-    blockCount: Int
+    blockCount: Int,
+    fileName: String? = null
 ): DocumentPhotoClassification? {
     val normalized = text
         .lowercase()
@@ -91,6 +101,11 @@ fun classifyDocumentPhoto(
         keywords.count(::containsKeyword)
     }
     val explicitCategory = when {
+        listOf("we are hiring", "job opening", "job openings", "vacancies", "walk in interview", "send your cv", "join our team").any(::containsKeyword) ||
+            scores.getValue(DocumentPhotoCategory.Jobs) >= 3 -> DocumentPhotoCategory.Jobs
+        listOf("curriculum vitae", "professional summary", "employment history", "career objective").any(::containsKeyword) ||
+            (containsKeyword("work experience") && scores.getValue(DocumentPhotoCategory.Resumes) >= 2) ||
+            (fileName?.lowercase()?.replace(nonAlphaNumericRegex, " ")?.split(' ')?.any { it in setOf("cv", "resume", "résumé") } == true) -> DocumentPhotoCategory.Resumes
         listOf("national identity", "identity card", "national id", "cnic", "passport", "aadhaar", "aadhar",
             "driving licence", "driving license", "birth certificate", "certificate").any(::containsKeyword) -> DocumentPhotoCategory.Identity
         listOf("prescription", "diagnosis", "lab report", "laboratory", "radiology").any(::containsKeyword) ||

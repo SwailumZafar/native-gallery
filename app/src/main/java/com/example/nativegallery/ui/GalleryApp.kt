@@ -1548,12 +1548,17 @@ fun GalleryApp(
         openAlbums()
     }
 
-    fun albumSourceCornerRadius(album: Album, bounds: Rect): Float = when {
+    fun albumSourceCornerRadius(album: Album, bounds: Rect): Float {
+        val source = albumTransitionSources.get(album.id)
+        source?.cornerRadiusDp?.let { return it * bounds.width / source.size.width.coerceAtLeast(1) }
+        return when {
         album.id.startsWith("person:") -> with(albumCoverDensity) { minOf(bounds.width, bounds.height).toDp().value / 2f }
-        albumLayoutMode == AlbumLayoutMode.Basic || albumLayoutMode == AlbumLayoutMode.Compact -> 18f
-        albumLayoutMode == AlbumLayoutMode.List -> 14f
+        albumLayoutMode == AlbumLayoutMode.Basic -> 18f
+        albumLayoutMode == AlbumLayoutMode.Compact -> 14f
+        albumLayoutMode == AlbumLayoutMode.List -> 12f
         bounds.width > bounds.height * 1.35f -> 24f
         else -> 22f
+        }
     }
 
     fun startAlbumOpen(album: Album, bounds: Rect) {
@@ -1579,7 +1584,9 @@ fun GalleryApp(
                 return
             }
         }
-        val tileBounds = bounds.takeIf { it != Rect.Zero } ?: albumTileBounds[album.id]
+        val capturedSource = albumTransitionSources.get(album.id)
+        val tileBounds = capturedSource?.boundsInWindow?.takeIf { it.isUsableTransitionBounds() }
+            ?: bounds.takeIf { it != Rect.Zero } ?: albumTileBounds[album.id]
         albumDetailListState.requestScrollToItem(0)
         val openingMedia = mediaForAlbumFast(album, visibleMedia, visibleMediaByAlbum, favoriteMedia)
         val openingColumns = (
@@ -1620,7 +1627,7 @@ fun GalleryApp(
                 sourceCornerRadiusDp = albumSourceCornerRadius(album, tileBounds),
                 mode = AlbumTransitionMode.Opening,
                 classicAnimation = settings.useClassicAlbumAnimation,
-                source = albumTransitionSources.get(album.id),
+                source = capturedSource,
                 previewBitmap = DisplayedBitmapCache.get(album.coverUri),
                 sortMode = albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
             )
@@ -1657,7 +1664,8 @@ fun GalleryApp(
         }
         selectedMediaIds = emptySet()
         val closingAlbum = selectedAlbum ?: currentTransition?.album
-        val rawBounds = (selectedAlbumId ?: closingAlbum?.id)?.let(albumTileBounds::get)
+        val rawBounds = closingAlbum?.let { albumTransitionSources.get(it.id)?.boundsInWindow?.takeIf { it.isUsableTransitionBounds() } }
+            ?: (selectedAlbumId ?: closingAlbum?.id)?.let(albumTileBounds::get)
         val closingBounds = if (rawBounds != null && rawBounds.isUsableTransitionBounds()) {
             rawBounds
         } else {
@@ -3531,7 +3539,6 @@ fun GalleryApp(
                                     sourceGridColumns = adaptivePolicy.utilityGridColumns) }
                             )
                             GalleryDestination.Documents -> DocumentPhotosScreen(
-                                onChangeCategory = documentPhotosViewModel::changeCategory,
                                 matches = documentPhotosUiState.matches,
                                 scanning = documentPhotosUiState.scanning,
                                 scannedCount = documentPhotosUiState.scannedCount,

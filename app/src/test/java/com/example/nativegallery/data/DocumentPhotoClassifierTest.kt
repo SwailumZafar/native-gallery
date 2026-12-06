@@ -191,6 +191,19 @@ class DocumentPhotoClassifierTest {
         assertEquals(text, classifyDocumentPhoto(text, 3, 1)?.recognizedText)
     }
 
+    @Test fun cvsAndJobPostsAreSeparateEvenWhenTheAdvertMentionsSendingACv() {
+        val cv = "Curriculum Vitae\nAli Khan\nProfessional summary Software engineer\nWork experience Developer\nEducation University\nSkills Kotlin SQL"
+        val job = "We are hiring\nSoftware Developer\nSalary PKR 100000\nFull time\nApply now send your CV\nQualifications Graduate"
+        assertEquals(DocumentPhotoCategory.Resumes, classifyDocumentPhoto(cv, 6, 2)?.category)
+        assertEquals(DocumentPhotoCategory.Jobs, classifyDocumentPhoto(job, 6, 2)?.category)
+        assertEquals(DocumentPhotoCategory.Resumes,
+            classifyDocumentPhoto("Ali Khan\nDeveloper\nKotlin and SQL\nThree years experience", 4, 1, "Ali_CV.jpg")?.category)
+        assertTrue(hasDocumentFilenameHint(mediaItem(800, 1200).copy(title = "Ali_CV.jpg")))
+        assertTrue(documentCategoryAllowedInScreenshot(DocumentPhotoCategory.Jobs))
+        assertTrue(documentCategoryAllowedInScreenshot(DocumentPhotoCategory.Resumes))
+        assertFalse(documentCategoryAllowedInScreenshot(DocumentPhotoCategory.BillsReceipts))
+    }
+
     private fun mediaItem(width: Int, height: Int) = MediaItem(
         id = "photo-$width-$height",
         albumId = "camera",

@@ -9,6 +9,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -20,6 +23,10 @@ import kotlin.math.roundToInt
 internal class AlbumTransitionSource<Layer : Any>(val layer: Layer) {
     var available by mutableStateOf(false)
     var size = IntSize.Zero
+    var coordinates: LayoutCoordinates? = null
+    val boundsInWindow: Rect
+        get() = coordinates?.takeIf { it.isAttached }?.albumBoundsInWindow() ?: Rect.Zero
+    var cornerRadiusDp: Float? = null
 }
 
 internal class AlbumTransitionSources<Layer : Any> {
@@ -39,15 +46,17 @@ internal val LocalAlbumTransitionSources = staticCompositionLocalOf<AlbumTransit
 internal fun Modifier.albumTransitionSource(
     albumId: String,
     activeAlbumId: State<String?>?,
-    contentKey: Any? = null
+    contentKey: Any? = null,
+    cornerRadiusDp: Float? = null
 ): Modifier {
     val sources = LocalAlbumTransitionSources.current ?: return this
     val layer = rememberGraphicsLayer()
     val source = remember(layer, contentKey) { AlbumTransitionSource(layer) }
+    source.cornerRadiusDp = cornerRadiusDp
     DisposableEffect(sources, albumId, source) {
         onDispose { sources.remove(albumId, source) }
     }
-    return drawWithContent {
+    return onGloballyPositioned { source.coordinates = it }.drawWithContent {
         val hidden = activeAlbumId?.value == albumId
         if (!hidden || !source.available) {
             layer.record { this@drawWithContent.drawContent() }

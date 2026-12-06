@@ -85,7 +85,9 @@ class PhotoAnalysisSchedulingTest {
         PhotoAnalysisWork.setInteractionBusy(false)
         try {
             val repository = PeopleRepository(isolated)
-            repository.scan(emptyList()) { _, _, _ -> }
+            // This case measures cache reuse, independently of Gallery's foreground policy.
+            // The other two cases exercise the production interaction/quiet-window gates.
+            withTimeout(15_000) { repository.scan(emptyList(), awaitPermit = {}) { _, _, _ -> } }
             val photos = (1..18000).map { i ->
                 MediaItem("cached-$i", "fixture", MediaType.Photo, "cached", "Today",
                     contentUri = Uri.parse("file:///absent-$i.jpg"), dateModifiedMillis = 1, fileSizeBytes = 100)
@@ -104,12 +106,12 @@ class PhotoAnalysisSchedulingTest {
                 } finally { db.endTransaction() }
             }
             var publications = 0
-            repository.scan(photos) { groups, scanned, total ->
+            withTimeout(15_000) { repository.scan(photos, awaitPermit = {}) { groups, scanned, total ->
                 publications++
                 assertTrue(groups.isEmpty())
                 assertEquals(18000, scanned)
                 assertEquals(18000, total)
-            }
+            } }
             assertEquals(1, publications)
         } finally {
             PhotoAnalysisWork.setPeopleAllowed(false)

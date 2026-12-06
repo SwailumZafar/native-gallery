@@ -7,6 +7,10 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.testTag
 import com.example.nativegallery.ui.components.solarTactile
 
 import androidx.compose.foundation.rememberScrollState
@@ -362,7 +366,6 @@ fun AlbumsScreen(
     val hapticFeedback = LocalHapticFeedback.current
     var overflowExpanded by rememberSaveable { mutableStateOf(false) }
     var layoutExpanded by rememberSaveable { mutableStateOf(false) }
-    var headerLayoutExpanded by rememberSaveable { mutableStateOf(false) }
     var showSortDialog by rememberSaveable { mutableStateOf(false) }
     var showSmartAlbums by rememberSaveable { mutableStateOf(false) }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
@@ -675,16 +678,28 @@ fun AlbumsScreen(
             },
             modifier = Modifier.fillMaxSize()
         ) {
+            val transitionSources = LocalAlbumTransitionSources.current
+            AnimatedContent(
+                targetState = layoutMode,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { fadeIn(tween(260, 35)) togetherWith fadeOut(tween(160)) },
+                label = "album layout change"
+            ) { displayedLayout ->
+            // An exiting layout must not replace the target layout's capture or scroll state.
+            val displayedListState = if (displayedLayout == layoutMode) listState else rememberLazyListState(
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            CompositionLocalProvider(LocalAlbumTransitionSources provides transitionSources.takeIf { displayedLayout == layoutMode }) {
             LazyColumn(
-        state = listState,
+        modifier = Modifier.testTag("albums-layout-${displayedLayout.name}"),
+        state = displayedListState,
         contentPadding = PaddingValues(
-            start = when (layoutMode) {
+            start = when (displayedLayout) {
                 AlbumLayoutMode.Basic, AlbumLayoutMode.Compact -> 8.dp
                 AlbumLayoutMode.List -> 14.dp
                 else -> 18.dp
             },
             top = galleryHeaderTop(),
-            end = when (layoutMode) {
+            end = when (displayedLayout) {
                 AlbumLayoutMode.Basic, AlbumLayoutMode.Compact -> 8.dp
                 AlbumLayoutMode.List -> 14.dp
                 else -> 18.dp
@@ -713,22 +728,6 @@ fun AlbumsScreen(
                     contentDescription = "Create album",
                     onClick = { showCreateDialog = true }
                 )
-                Box {
-                HeaderActionButton(
-                    icon = when (layoutMode) {
-                        AlbumLayoutMode.Hero, AlbumLayoutMode.BigTiles -> Icons.Filled.GridView
-                        AlbumLayoutMode.Medium, AlbumLayoutMode.Basic, AlbumLayoutMode.Compact -> Icons.Filled.Apps
-                        AlbumLayoutMode.List -> Icons.Filled.Folder
-                    },
-                    contentDescription = "Switch layout",
-                    onClick = {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        layoutExpanded = false
-                        headerLayoutExpanded = true
-                    }
-                )
-                AlbumLayoutMenu(layoutMode, headerLayoutExpanded, { headerLayoutExpanded = false }, onLayoutModeChange)
-                }
                 Box {
                     PremiumOverflowButton(
                         expanded = overflowExpanded,
@@ -803,7 +802,7 @@ fun AlbumsScreen(
 
         if (isLoading) {
             item(key = "albums-loading", contentType = "albums-loading") {
-                AlbumsLoadingState(layoutMode = layoutMode)
+                AlbumsLoadingState(layoutMode = displayedLayout)
             }
         } else if (sortedAlbums.isEmpty()) {
             item(key = "albums-empty", contentType = "albums-empty") {
@@ -815,7 +814,7 @@ fun AlbumsScreen(
                 )
             }
         } else {
-            when (layoutMode) {
+            when (displayedLayout) {
                 AlbumLayoutMode.Hero -> {
                     heroAlbumRows(
                         albums = sortedAlbums,
@@ -919,6 +918,8 @@ fun AlbumsScreen(
             }
         }
     }
+            }
+            }
         }
         if (!isLoading) {
             GalleryFastScroller(
@@ -1219,22 +1220,14 @@ internal fun LayoutSelector(
     val currentLabel = layoutModes.firstOrNull { it.first == layoutMode }?.second ?: "Layout"
     val arrow = animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.9f, stiffness = 500f), label = "layout-arrow")
     val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        if (expanded) colors.primary.copy(alpha = 0.10f) else colors.surfaceContainerLow,
-        tween(180), label = "layout selector color"
-    )
-    val outline by animateColorAsState(
-        if (expanded) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant.copy(alpha = 0.55f),
-        tween(180), label = "layout selector outline"
-    )
 
     Box {
         Surface(
             modifier = Modifier.solarTactile(scaleDown = 0.97f) { onExpandedChange(true) },
-            color = container,
+            color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(22.dp),
             shadowElevation = 0.dp,
-            border = BorderStroke(0.75.dp, outline)
+            border = BorderStroke(0.75.dp, colors.outlineVariant.copy(alpha = 0.55f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1275,7 +1268,7 @@ internal fun LayoutSelector(
 
 private val AlbumLayoutChoices = listOf(
     Triple(AlbumLayoutMode.Hero, "Hero", "Single large card"),
-    Triple(AlbumLayoutMode.BigTiles, "Big tiles", "Featured hero + large tiles"),
+    Triple(AlbumLayoutMode.BigTiles, "Big tiles", "Hero + large tiles"),
     Triple(AlbumLayoutMode.Medium, "Medium", "2-column album covers"),
     Triple(AlbumLayoutMode.Basic, "Basic", "Standard 3-column view"),
     Triple(AlbumLayoutMode.Compact, "Compact", "Dense 4-column tiles"),
@@ -1598,7 +1591,8 @@ private fun BasicAlbumRow(
                                         albumBounds.value = bounds
                                         onAlbumBoundsChanged(album, bounds)
                                     }
-                                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri),
+                                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri,
+                                        cornerRadiusDp = if (columns >= 4) 14f else 18f),
                                 cornerRadius = if (columns >= 4) 14.dp else 18.dp,
                                 thumbnailSize = 384,
                                 animatedPlaceholder = false,
@@ -1686,7 +1680,7 @@ private fun AlbumListRow(
                         albumBounds.value = bounds
                         onAlbumBoundsChanged(album, bounds)
                     }
-                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri),
+                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = 12f),
                 cornerRadius = 12.dp,
                 thumbnailSize = 256,
                 animatedPlaceholder = false,
@@ -2376,7 +2370,6 @@ private fun AlbumDetailPreviewRow(
                         duration = mediaItem.durationLabel.orEmpty(),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(6.dp)
                     )
                 }
             }
@@ -2580,7 +2573,7 @@ private fun AlbumImageCard(
             // Pickup already lifts the whole card. Shrinking only this inner layer
             // exposes a square cover inside the fixed rounded frame.
             .bouncyClickable(pressedScale = 1f) { onAlbumClick(album, albumBounds.value) }
-            .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri)
+            .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = cornerRadius.value)
     ) {
         GalleryImage(
             sharpenThumbnail = true,

@@ -43,7 +43,7 @@ class DocumentPhotosViewModel(
 
     fun updateLibrary(mediaItems: List<MediaItem>) {
         val photos = mediaItems
-            .filterNot { it.isVideo || com.example.nativegallery.data.isScreenshotMedia(it) }
+            .filterNot { it.isVideo }
             .distinctBy { it.id }
             .sortedByDescending { it.sortTimestampMillis }
         val nextKey = photos.joinToString(separator = "|") { item ->

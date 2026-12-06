@@ -45,7 +45,7 @@ internal object PhotoLaneIntroMotion {
 
     fun easeAperture(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
-        return easeInOutCubic(t) * 0.45f + easeOutQuart(t) * 0.55f
+        return t * t * (3f - 2f * t)
     }
 
     fun spanProgress(millis: Long, startMillis: Long, durationMillis: Long): Float =
@@ -172,6 +172,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private var secondaryWordShader: LinearGradient? = null
     private var accentShader: LinearGradient? = null
     private var bladeFillShaders = emptyArray<LinearGradient>()
+    private var originalBladeShader: LinearGradient? = null
     private var apertureFeatherShader: RadialGradient? = null
     private val shaderMatrix = Matrix()
 
@@ -364,6 +365,8 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
                 floatArrayOf(0f, 0.40f, 1f), Shader.TileMode.CLAMP
             )
         }
+        originalBladeShader = LinearGradient(0f, 0f, unit * 0.6f, unit * 0.6f,
+            intArrayOf(0xFF0A0C14.toInt(), 0xFF07080D.toInt()), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
         apertureFeatherShader = RadialGradient(
             cx, height * 0.5f,
             1f,
@@ -376,6 +379,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
 
     fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
         prepare(width, height)
+        if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open) else {
         val p = PhotoLaneIntroMotion.easeAperture(open)
         val midY = height * 0.5f
         val diag = hypot(width, height)
@@ -487,6 +491,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
             }
         }
 
+        }
         val exitT = (open / 0.34f).coerceIn(0f, 1f)
         val contentExitAlpha = 1f - PhotoLaneIntroMotion.easeInOutCubic(exitT)
         if (contentExitAlpha <= 0f) return
@@ -509,6 +514,57 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         drawWordmarkAndAccent(canvas, millis, contentExitAlpha)
 
         canvas.restore()
+    }
+
+    private fun drawOriginalDarkAperture(canvas: Canvas, width: Float, height: Float, open: Float) {
+        val p = PhotoLaneIntroMotion.easeAperture(open)
+        val midY = height * 0.5f
+        val outer = hypot(width, height) * 2f
+        val inner = hypot(width, height) * 0.58f * p
+        val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
+        coverPath.reset()
+        coverPath.fillType = Path.FillType.EVEN_ODD
+        coverPath.addRect(0f, 0f, width, height, Path.Direction.CW)
+        if (inner > 0.5f) coverPath.addCircle(cx, midY, inner, Path.Direction.CCW)
+        fillPaint.shader = null
+        fillPaint.color = bgColor
+        fillPaint.alpha = 255
+        canvas.drawPath(coverPath, fillPaint)
+        val presence = (open * 8f).coerceIn(0f, 1f) * (1f - (open - 0.80f).coerceAtLeast(0f) / 0.16f).coerceIn(0f, 1f)
+        if (presence <= 0f || inner <= 1f) return
+        canvas.save()
+        canvas.clipPath(coverPath)
+        for (i in 0 until 6) {
+            val a = rotation + i * PI.toFloat() / 3f
+            val b = a + PI.toFloat() / 3f
+            bladePath.reset()
+            bladePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
+            bladePath.lineTo(cx + cos(a + 0.55f) * outer, midY + sin(a + 0.55f) * outer)
+            bladePath.lineTo(cx + cos(b + 0.55f) * outer, midY + sin(b + 0.55f) * outer)
+            bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
+            bladePath.close()
+            if (i % 2 == 1) {
+                fillPaint.shader = originalBladeShader
+                fillPaint.alpha = (225f * presence).toInt()
+                canvas.drawPath(bladePath, fillPaint)
+            }
+            strokePaint.shader = null
+            strokePaint.color = 0xFF394260.toInt()
+            strokePaint.strokeWidth = (unit * 0.0014f).coerceAtLeast(1f)
+            strokePaint.alpha = (175f * presence * (1f - p * 0.55f)).toInt()
+            canvas.drawLine(cx + cos(a) * inner, midY + sin(a) * inner,
+                cx + cos(a + 0.55f) * outer, midY + sin(a + 0.55f) * outer, strokePaint)
+        }
+        strokePaint.color = 0xFF3B4566.toInt()
+        strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
+        strokePaint.alpha = (160f * presence * (1f - p * 0.65f)).toInt()
+        canvas.drawCircle(cx, midY, inner, strokePaint)
+        canvas.restore()
+        shaderMatrix.setScale(inner, inner, cx, midY)
+        apertureFeatherShader?.setLocalMatrix(shaderMatrix)
+        fillPaint.shader = apertureFeatherShader
+        fillPaint.alpha = (255f * presence * (1f - p * 0.82f)).toInt()
+        canvas.drawCircle(cx, midY, inner, fillPaint)
     }
 
     private fun drawViewfinderBrackets(canvas: Canvas, millis: Long, exitT: Float, contentExitAlpha: Float) {

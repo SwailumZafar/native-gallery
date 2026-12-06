@@ -6,6 +6,13 @@
 
 package com.example.nativegallery.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.testTag
+
 import androidx.compose.foundation.gestures.scrollBy
 
 import androidx.activity.compose.BackHandler
@@ -716,34 +723,44 @@ internal fun PhotoFilterBar(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // Keep every label and touch target usable on narrow screens and at larger text sizes.
         val filtersPerRow = if (maxWidth / fontScale < 320.dp) 2 else 4
+        val cellWidth = (maxWidth - 8.dp - 4.dp * (filtersPerRow - 1)) / filtersPerRow
+        val rowHeight = maxOf(48.dp, (24f + 20f * fontScale).dp)
+        val selectedIndex = PhotoGridFilter.entries.indexOf(selectedFilter)
+        val indicatorX = animateDpAsState((cellWidth + 4.dp) * (selectedIndex % filtersPerRow),
+            spring(dampingRatio = 0.94f, stiffness = 380f), label = "photo filter x")
+        val indicatorY = animateDpAsState((rowHeight + 4.dp) * (selectedIndex / filtersPerRow),
+            spring(dampingRatio = 0.94f, stiffness = 380f), label = "photo filter y")
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
         ) {
+            Box(Modifier.padding(4.dp)) {
+                Box(Modifier.offset { IntOffset(indicatorX.value.roundToPx(), indicatorY.value.roundToPx()) }
+                    .width(cellWidth).height(rowHeight)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+                    .testTag("photo-filter-indicator"))
             Column(
-                modifier = Modifier.padding(4.dp).selectableGroup(),
+                modifier = Modifier.selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 PhotoGridFilter.entries.chunked(filtersPerRow).forEach { filters ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         filters.forEach { filterOption ->
                             val isSelected = selectedFilter == filterOption
-                            Surface(
+                            val labelColor by animateColorAsState(
+                                if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tween(180), label = "photo filter label")
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
+                                    .height(rowHeight)
                                     .solarTactile(scaleDown = 0.94f) { onFilterSelected(filterOption) }
                                     .semantics {
                                         role = Role.Tab
                                         selected = isSelected
                                     },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    androidx.compose.ui.graphics.Color.Transparent
-                                }
+                                contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
@@ -756,17 +773,14 @@ internal fun PhotoFilterBar(
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                         ),
                                         maxLines = 1,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        color = labelColor
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -1,0 +1,33 @@
+{
+  "introMaxGapMillis": 25.651979,
+  "artifacts": [
+    {
+      "sha256": "7888A854B3490761E0536F47D5EF9C5E63BA643AF14F51BAD330B22AF5A1639F",
+      "file": "Gallery-0.9.62-debug.apk"
+    },
+    {
+      "sha256": "6AD9618F7B67C3066A75ED7E1A9027DFE1136F4943345FBC75B9111FD23C5433",
+      "file": "Gallery-0.9.62-launch-tests.apk"
+    },
+    {
+      "sha256": "CDCE549FFFFD016C46F4978B5EA4F45677FFCD594C4442A26E863F05F80126EF",
+      "file": "Gallery-0.9.62-optimized.apk"
+    },
+    {
+      "sha256": "87055CC25656031AD959B7DD4D29F8966D0DE089FC18C2D1DFA5DF0FC052A679",
+      "file": "Gallery-0.9.62-ui-tests.apk"
+    }
+  ],
+  "introP95GapMillis": 16.636407,
+  "warmReturnTested": true,
+  "lintWarnings": 21,
+  "introFrames": 158,
+  "optimizedLaunchPassed": true,
+  "unitTests": 334,
+  "baseCommit": "f541c1c",
+  "versionCode": 65,
+  "focusedDeviceTests": 21,
+  "date": "2026-12-06",
+  "appVersion": "0.9.62",
+  "lintErrors": 0
+}

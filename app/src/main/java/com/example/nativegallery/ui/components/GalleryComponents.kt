@@ -629,7 +629,6 @@ fun MediaThumbnail(
                 duration = videoDurationLabel(mediaItem, durationMillis),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(6.dp)
             )
         } else if (mediaItem.isBurst && mediaItem.burstCount > 1) {
             BurstBadge(
@@ -956,7 +955,7 @@ fun VideoBadge(
     Surface(
         modifier = modifier,
         color = Color.Black.copy(alpha = 0.42f),
-        shape = CircleShape
+        shape = RoundedCornerShape(topEnd = 8.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),

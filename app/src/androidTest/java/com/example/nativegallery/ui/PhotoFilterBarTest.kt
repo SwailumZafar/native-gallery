@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -34,6 +35,22 @@ import org.junit.runner.RunWith
 class PhotoFilterBarTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test fun theSelectionIndicatorTravelsThroughIntermediatePositions() {
+        val selected = mutableStateOf(PhotoGridFilter.All)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent { GalleryTheme { PhotoFilterBar(selected.value, { selected.value = it }) } }
+            fun x() = composeRule.onNodeWithTag("photo-filter-indicator").fetchSemanticsNode().boundsInRoot.left
+            val start = x()
+            composeRule.runOnIdle { selected.value = PhotoGridFilter.Photos }
+            composeRule.mainClock.advanceTimeBy(80)
+            val middle = x()
+            composeRule.mainClock.advanceTimeBy(600)
+            val end = x()
+            assertTrue("The pill must glide rather than jump: $start / $middle / $end", middle > start + 1f && middle < end - 1f)
+        } finally { composeRule.mainClock.autoAdvance = true }
+    }
 
     @Test
     fun filtersAnnounceSelectionAndDispatchEachTapOnce() {

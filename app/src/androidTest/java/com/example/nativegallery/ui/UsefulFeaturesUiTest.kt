@@ -234,18 +234,13 @@ class UsefulFeaturesUiTest {
         rule.onNodeWithText("Bill 0").assertDoesNotExist()
     }
 
-    @Test fun documentCardOffersTextAndCategoryCorrection() {
-        var match by mutableStateOf(DocumentPhotoMatch(media[0].copy(id = "correct-category"), DocumentPhotoCategory.BillsReceipts, "Invoice Total 42", 3))
+    @Test fun documentCardsHaveCleanPreviewsWithoutOverflowMenus() {
+        val match = DocumentPhotoMatch(media[0].copy(id = "clean-document"), DocumentPhotoCategory.BillsReceipts, "Invoice Total 42", 3)
         rule.setContent { GalleryTheme(darkTheme = false) {
-            DocumentPhotosScreen(listOf(match), false, 1, 1, null, {}, {}, { _, _, _ -> }, 3,
-                onChangeCategory = { item, category -> match = item.copy(category = category) })
+            DocumentPhotosScreen(listOf(match), false, 1, 1, null, {}, {}, { _, _, _ -> }, 3)
         } }
-        rule.onNodeWithTag("document-options-correct-category").performClick()
-        rule.onNodeWithText("Copy text").assertIsEnabled()
-        rule.onNodeWithText("Change category").performClick()
-        rule.onNodeWithText("Medical").performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(DocumentPhotoCategory.Medical, match.category) }
-        rule.onNodeWithTag("document-section-Medical").assertIsDisplayed()
+        rule.onNodeWithTag("document-card-clean-document").assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("Document options").assertCountEquals(0)
     }
 
     @Test fun scanCounterWalksEveryNumberInsteadOfJumpingABatch() {

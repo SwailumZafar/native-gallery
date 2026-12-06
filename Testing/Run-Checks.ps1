@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Video','Collage','All','Packaged','Resume','Launch','Intro','Interaction')][string]$Check = 'All',
+    [ValidateSet('Video','Collage','All','Packaged','Resume','Launch','Intro','Interaction','Refinements')][string]$Check = 'All',
     [string]$Version,
     [string]$InspectAlbum,
     [string]$InspectTitle,
@@ -9,7 +9,7 @@ param(
     [string]$AdbPath = (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')
 )
 $ErrorActionPreference = 'Stop'
-$version = if ($Version) { $Version } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
+$version = if ($Version) { $Version } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
 $artifacts = Join-Path $PSScriptRoot $version
 if (-not (Test-Path -LiteralPath $AdbPath)) { throw "ADB was not found: $AdbPath" }
 if (-not $Device) {
@@ -42,6 +42,10 @@ function Install-MatchingApk([string]$file, [string]$package) {
 }
 Install-MatchingApk $app 'com.swailumzafar.nativegallery'
 Install-MatchingApk $helper 'com.swailumzafar.nativegallery.test'
+if ($Check -eq 'Refinements') {
+    # Keep a retained MainActivity's background scan policy out of isolated fixture tests.
+    & $AdbPath -P $AdbPort -s $Device shell am force-stop 'com.swailumzafar.nativegallery'
+}
 & $AdbPath -P $AdbPort -s $Device shell cmd statusbar collapse
 & $AdbPath -P $AdbPort -s $Device shell input keyevent KEYCODE_WAKEUP
 $logDirectory = Join-Path $PSScriptRoot 'logs'
@@ -62,7 +66,8 @@ if ($Check -eq 'Launch') {
     $resume = 'com.example.nativegallery.ui.GalleryResumePreviewDeviceTest,com.example.nativegallery.ui.PhotoPreviewGeometryDeviceTest,com.example.nativegallery.ui.PhotoLaneIntroDeviceTest,com.example.nativegallery.ui.GalleryResumeUiDeviceTest,com.example.nativegallery.ui.LiveMediaArrivalTest,com.example.nativegallery.ui.GalleryResumeRevisionTest,com.example.nativegallery.ui.GalleryArrivalDeviceTest,com.example.nativegallery.ui.AlbumRowActivationTest,com.example.nativegallery.ui.GalleryImagePerformanceTest,com.example.nativegallery.ui.PeopleTransitionSourceTest'
     $intro = 'com.example.nativegallery.ui.PhotoLaneIntroDeviceTest,com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest'
     $interaction = "com.example.nativegallery.ui.LockedMediaSourceDeviceTest,com.example.nativegallery.data.PhotoAnalysisSchedulingTest,$intro,com.example.nativegallery.ui.GalleryImagePerformanceTest,com.example.nativegallery.ui.GalleryResumeRevisionTest"
-    $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } }
+    $refinements = "$intro,com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest,com.example.nativegallery.ui.PhotoFilterBarTest,com.example.nativegallery.ui.GalleryRefinementDeviceTest,com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentCardsHaveCleanPreviewsWithoutOverflowMenus,com.example.nativegallery.data.PhotoAnalysisSchedulingTest,com.example.nativegallery.data.PhotoAnalysisPerformanceTest#coldAndCachedScanning"
+    $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } 'Refinements' { $refinements } }
     & $AdbPath -P $AdbPort -s $Device shell am instrument -w -r -e class $classes 'com.swailumzafar.nativegallery.test/androidx.test.runner.AndroidJUnitRunner' 2>&1 | Tee-Object -FilePath $log
 }
 $text = Get-Content -LiteralPath $log -Raw

@@ -59,8 +59,7 @@ internal fun documentSectionAnchors(sections: List<DocumentSection>): Map<Docume
 fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, scannedCount: Int, totalCount: Int,
     errorMessage: String?, onBack: () -> Unit, onRescan: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit, gridColumns: Int, baselineCount: Int = 0,
-    maxContentWidth: Dp = Dp.Unspecified, contentPadding: PaddingValues = PaddingValues(),
-    onChangeCategory: (DocumentPhotoMatch, DocumentPhotoCategory) -> Unit = { _, _ -> }) {
+    maxContentWidth: Dp = Dp.Unspecified, contentPadding: PaddingValues = PaddingValues()) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     val visible = remember(matches, query) {
@@ -69,8 +68,6 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
     val sections = remember(visible) { documentSections(visible) }
     val categoryTransition = updateTransition(selectedCategory, label = "document category")
     val scrollingGrids = remember { mutableStateMapOf<String, Boolean>() }
-    var editingCategory by remember { mutableStateOf<DocumentPhotoMatch?>(null) }
-    val clipboard = LocalClipboardManager.current
     LaunchedEffect(categoryTransition) {
         snapshotFlow { categoryTransition.isRunning || scrollingGrids.values.any { it } }
             .collect { PhotoAnalysisWork.setDocumentsScrolling(it) }
@@ -88,7 +85,7 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = if (maxContentWidth == Dp.Unspecified) 840.dp else maxContentWidth)
             .fillMaxSize().statusBarsPadding().padding(bottom = contentPadding.calculateBottomPadding()).navigationBarsPadding()) {
-            GalleryScreenHeader("Document photos", onBack, subtitle = "Paper documents, receipts, menus and notes",
+            GalleryScreenHeader("Document photos", onBack, subtitle = "Documents, CVs and job posts",
                 trailingContent = {
                     IconButton(onRescan, enabled = !scanning) {
                         Icon(
@@ -100,7 +97,7 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                         )
                     }
                 })
-            Text("App screenshots have their own shelf in Useful screenshots.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            Text("Browse categories or search the text inside your images.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SearchPill(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), "Search your document photos", query, onQueryChange = { query = it })
             val chipScrollState = rememberScrollState()
@@ -179,33 +176,12 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                             .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.94f, stiffness = 420f), fadeOutSpec = tween(120))) {
                         MediaThumbnail(match.mediaItem, Modifier.fillMaxSize(), cornerRadius = 8.dp,
                             onClickWithBounds = { onOpenMedia(match.mediaItem, section.matches.map { it.mediaItem }, it) })
-                        var options by remember { mutableStateOf(false) }
-                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                            PremiumOverflowButton(options, { options = !options }, "Document options", overMedia = true,
-                                buttonSize = 36.dp, modifier = Modifier.testTag("document-options-${match.mediaItem.id}"))
-                            PremiumDropdownMenu(options, { options = false }) {
-                                PremiumDropdownMenuItem(text = { Text("Change category") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
-                                    onClick = { options = false; editingCategory = match })
-                                PremiumDropdownMenuItem(text = { Text("Copy text") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                                    enabled = match.recognizedText.isNotBlank(),
-                                    onClick = { options = false; clipboard.setText(AnnotatedString(match.recognizedText)) })
-                            }
-                        }
                         }
                     }
                 }
             }
             }
         }
-    }
-    editingCategory?.let { match ->
-        GallerySortSheet(
-            title = "Document category", selectedKey = match.category.name,
-            subtitle = "Your choice is kept after future scans", closeDescription = "Close categories", icon = Icons.Default.Folder,
-            choices = DocumentPhotoCategory.entries.map { GallerySortChoice(it.name, it.label, documentCategoryDescription(it)) },
-            onSelect = { name -> onChangeCategory(match, DocumentPhotoCategory.valueOf(name)) },
-            onDismiss = { editingCategory = null }
-        )
     }
 }
 
@@ -217,5 +193,7 @@ internal fun documentCategoryDescription(category: DocumentPhotoCategory): Strin
     DocumentPhotoCategory.Identity -> "Identity cards, passports, licences and certificates"
     DocumentPhotoCategory.Medical -> "Prescriptions, laboratory results and medical papers"
     DocumentPhotoCategory.Tickets -> "Boarding passes, bookings and admission tickets"
+    DocumentPhotoCategory.Resumes -> "CVs, résumés and professional profiles"
+    DocumentPhotoCategory.Jobs -> "Vacancies, recruitment notices and job advertisements"
     DocumentPhotoCategory.Other -> "Other photographed documents"
 }

@@ -86,7 +86,7 @@ class DocumentPhotoRepository(context: Context) {
             migrateLegacyStorage()
             val photos = mediaItems
                 .asSequence()
-                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .filterNot { it.isVideo }
                 .distinctBy { it.id }
                 .sortedByDescending { it.sortTimestampMillis }
                 .toList()
@@ -109,7 +109,7 @@ class DocumentPhotoRepository(context: Context) {
                     record.fingerprint == expectedFingerprint -> record
                     hasSameDocumentPhotoSource(record.fingerprint, expectedFingerprint) -> {
                         if (record.category != null || record.recognizedText.isNotBlank()) {
-                            record.upgradeClassifierPolicy(expectedFingerprint).also(upgradedRecords::add)
+                            record.upgradeClassifierPolicy(expectedFingerprint, item.title).also(upgradedRecords::add)
                         } else {
                             // Version upgrade: re-check previously skipped items with the updated prefilter/classifier.
                             null
@@ -123,7 +123,7 @@ class DocumentPhotoRepository(context: Context) {
                         upgradedRecords += usableRecord.copy(sourceModifiedMillis = item.dateModifiedMillis)
                     }
                     scannedCount += 1
-                    usableRecord.category?.let { category ->
+                    usableRecord.category?.takeIf { !isScreenshotMedia(item) || documentCategoryAllowedInScreenshot(it) }?.let { category ->
                         matches += DocumentPhotoMatch(
                             mediaItem = item,
                             category = category,
@@ -257,7 +257,7 @@ class DocumentPhotoRepository(context: Context) {
             migrateLegacyStorage()
             val photos = mediaItems
                 .asSequence()
-                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .filterNot { it.isVideo }
                 .distinctBy { it.id }
                 .toList()
             val headers = database.loadHeaders()
@@ -310,7 +310,7 @@ class DocumentPhotoRepository(context: Context) {
             migrateLegacyStorage()
             val photos = mediaItems
                 .asSequence()
-                .filterNot { it.isVideo || isScreenshotMedia(it) }
+                .filterNot { it.isVideo }
                 .distinctBy { it.id }
                 .sortedByDescending { it.sortTimestampMillis }
                 .toList()
@@ -323,11 +323,11 @@ class DocumentPhotoRepository(context: Context) {
                 val usable = when {
                     record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis -> null
                     record.fingerprint == expected -> record
-                    hasSameDocumentPhotoSource(record.fingerprint, expected) -> record.upgradeClassifierPolicy(expected)
+                    hasSameDocumentPhotoSource(record.fingerprint, expected) -> record.upgradeClassifierPolicy(expected, item.title)
                     else -> null
                 } ?: return@forEach
                 scannedCount += 1
-                usable.category?.let { category ->
+                usable.category?.takeIf { !isScreenshotMedia(item) || documentCategoryAllowedInScreenshot(it) }?.let { category ->
                     matches += DocumentPhotoMatch(
                         mediaItem = item,
                         category = category,
@@ -350,7 +350,7 @@ class DocumentPhotoRepository(context: Context) {
     internal fun cachedSearchText(mediaItems: List<MediaItem>): Map<String, String> = synchronized(dbLock) {
         migrateLegacyStorage()
         val records = database.loadAll()
-        mediaItems.asSequence().filterNot { it.isVideo || isScreenshotMedia(it) }.mapNotNull { item ->
+        mediaItems.asSequence().filterNot { it.isVideo }.mapNotNull { item ->
             val record = records[item.id] ?: return@mapNotNull null
             if (record.sourceModifiedMillis != null && record.sourceModifiedMillis != item.dateModifiedMillis) return@mapNotNull null
             val expected = fingerprint(item)
@@ -366,8 +366,9 @@ class DocumentPhotoRepository(context: Context) {
                 classifyDocumentPhoto(
                     text = text.text,
                     lineCount = text.lines.size,
-                    blockCount = text.blockCount
-                )
+                    blockCount = text.blockCount,
+                    fileName = item.title
+                )?.takeIf { !isScreenshotMedia(item) || documentCategoryAllowedInScreenshot(it.category) }
             } else {
                 null
             }
@@ -398,8 +399,9 @@ class DocumentPhotoRepository(context: Context) {
             classifyDocumentPhoto(
                 text = result.text,
                 lineCount = result.textBlocks.sumOf { it.lines.size },
-                blockCount = result.textBlocks.size
-            ) to result.text.take(12_000)
+                blockCount = result.textBlocks.size,
+                fileName = item.title
+            )?.takeIf { !isScreenshotMedia(item) || documentCategoryAllowedInScreenshot(it.category) } to result.text.take(12_000)
         } finally {
             bitmap.recycle()
         }
@@ -492,7 +494,7 @@ class DocumentPhotoRepository(context: Context) {
         const val LEGACY_RECORD_PREFIX = "record_"
         const val LEGACY_INDEX_MIGRATION_KEY = "sqlite_index_migrated"
         const val LEGACY_FILE_BROWSER_REMOVAL_KEY = "file_browser_removed"
-        const val CLASSIFIER_VERSION = 6
+        const val CLASSIFIER_VERSION = 7
         const val MAX_ANALYSIS_EDGE = 1600
         const val SCAN_PARALLELISM = 4
         const val DATABASE_WRITE_BATCH_SIZE = 64
@@ -511,6 +513,7 @@ private val DOCUMENT_FILENAME_HINTS = arrayOf(
 internal fun hasDocumentFilenameHint(item: MediaItem): Boolean {
     val rel = item.relativePath
     val title = item.title
+    if (EMPLOYMENT_FILENAME_HINT.containsMatchIn(title) || (rel != null && EMPLOYMENT_FILENAME_HINT.containsMatchIn(rel))) return true
     for (hint in DOCUMENT_FILENAME_HINTS) {
         if ((rel != null && rel.contains(hint, ignoreCase = true)) ||
             title.contains(hint, ignoreCase = true)
@@ -520,6 +523,8 @@ internal fun hasDocumentFilenameHint(item: MediaItem): Boolean {
     }
     return false
 }
+
+private val EMPLOYMENT_FILENAME_HINT = Regex("(?:^|[\\W_])(?:cv|resume|résumé|job|jobs|vacancy|hiring)(?:$|[\\W_])", RegexOption.IGNORE_CASE)
 
 private data class DocumentHeaderRow(
     val fingerprint: String,
@@ -536,7 +541,8 @@ private data class StoredDocumentPhotoRecord(
 )
 
 private fun StoredDocumentPhotoRecord.upgradeClassifierPolicy(
-    expectedFingerprint: String
+    expectedFingerprint: String,
+    fileName: String? = null
 ): StoredDocumentPhotoRecord {
     if (recognizedText.isBlank()) {
         return copy(fingerprint = expectedFingerprint)
@@ -546,7 +552,8 @@ private fun StoredDocumentPhotoRecord.upgradeClassifierPolicy(
         lineCount = lineCount,
         // Version 2 did not persist block geometry. A positive cached record had already
         // passed OCR structure checks, so two blocks is a conservative migration value.
-        blockCount = 2
+        blockCount = 2,
+        fileName = fileName
     )
     return copy(
         fingerprint = expectedFingerprint,
@@ -568,7 +575,7 @@ internal fun hasSameDocumentPhotoSource(
 }
 
 internal fun isDocumentPhotoAnalysisCandidate(item: MediaItem): Boolean {
-    if (item.isVideo || isScreenshotMedia(item)) return false
+    if (item.isVideo) return false
     val mimeType = item.mimeType
     if (mimeType != null && (mimeType.equals("image/gif", ignoreCase = true) ||
             mimeType.equals("image/vnd.wap.wbmp", ignoreCase = true))

@@ -84,7 +84,8 @@ class UnifiedMediaIndexTest {
 
         val shotPlan = buildUnifiedItemPlan(shot, emptySet(), includePeople = false, indexedState = empty)
         assertFalse(shotPlan.needMomentEvidence)
-        assertFalse(shotPlan.needDocumentOcr)
+        // Employment documents reuse the screenshot's OCR in the same analysis pass.
+        assertTrue(shotPlan.needDocumentOcr)
         assertFalse(shotPlan.docNonCandidateNegative)
         assertTrue(shotPlan.needScreenshotOcr)
         assertFalse(shotPlan.needPrivateRegions)
@@ -133,7 +134,7 @@ class UnifiedMediaIndexTest {
         assertEquals(setOf("1", "2", "3", "4"), store.peopleIds)
         assertEquals(setOf("1", "2"), store.momentIds)
         assertEquals(setOf("4"), store.shotIds)
-        assertEquals(setOf("1", "2", "3"), store.docIds)
+        assertEquals(setOf("1", "2", "3", "4"), store.docIds)
 
         store.analyzeCallsById.clear()
         val cachedRun = UnifiedScanEngine.runSinglePass(
