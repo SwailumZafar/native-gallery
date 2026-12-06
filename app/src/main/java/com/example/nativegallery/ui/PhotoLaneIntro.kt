@@ -1,8 +1,16 @@
 package com.example.nativegallery.ui
 
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -11,25 +19,40 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.*
 
-/** Shared timing keeps the assembly and the shutter continuous, including slow library starts. */
+/** Shared timing for the optical emblem reveal, wordmark lock, and 6-blade iris portal. */
 internal object PhotoLaneIntroMotion {
-    const val AssemblyMillis = 1220L
-    const val ApertureMillis = 880L
+    const val Title = "Photo Lane"
+    const val AssemblyMillis = 900L
+    const val ApertureMillis = 600L
     const val TotalMillis = AssemblyMillis + ApertureMillis
-    fun ease(value: Float): Float = 1f - (1f - value.coerceIn(0f, 1f)).pow(4)
-    fun arrival(index: Int, millis: Long): Float {
-        val t = ((millis - 80L - (index / 4) * 45L).toFloat() / 1050f).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
+
+    fun easeOutCubic(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        val inv = 1f - c
+        return 1f - inv * inv * inv
     }
-    fun offset(index: Int, distance: Float): Pair<Float, Float> = when (index % 4) {
-        0 -> -distance to 0f
-        1 -> 0f to -distance
-        2 -> distance to 0f
-        else -> 0f to distance
+
+    fun easeOutQuart(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        val inv = 1f - c
+        return 1f - inv * inv * inv * inv
     }
+
+    fun easeInOutCubic(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        return if (c < 0.5f) 4f * c * c * c else 1f - (-2f * c + 2f).pow(3) / 2f
+    }
+
+    fun easeAperture(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return easeInOutCubic(t) * 0.55f + easeOutCubic(t) * 0.45f
+    }
+
+    fun spanProgress(millis: Long, startMillis: Long, durationMillis: Long): Float =
+        ((millis - startMillis).toFloat() / durationMillis.coerceAtLeast(1L)).coerceIn(0f, 1f)
 }
 
-/** Vector lettering and six iris blades; no video/bitmap decoding on the launch path. */
+/** Vector viewfinder emblem, typographic reveal, and six iris blades on an independent surface. */
 @Composable
 internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished: () -> Unit) {
     val context = LocalContext.current
@@ -47,9 +70,12 @@ internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished
     }
     AndroidView(
         factory = {
-            PhotoLaneIntroSurfaceView(it, reducedMotion,
+            PhotoLaneIntroSurfaceView(
+                it,
+                reducedMotion,
                 onFirstFrame = { latestFirstFrame.value() },
-                onFinished = { latestFinished.value() })
+                onFinished = { latestFinished.value() }
+            )
         },
         modifier = Modifier.fillMaxSize(),
         onReset = null,
@@ -59,103 +85,541 @@ internal fun PhotoLaneIntro(ready: Boolean, onFirstFrame: () -> Unit, onFinished
 }
 
 internal class IntroPainter {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-black", Typeface.BOLD) }
-    private val blade = Path()
-    private val cover = Path()
-    private val palette = intArrayOf(0xFF53DCE9.toInt(), 0xFFFFD35C.toInt(), 0xFF6359EC.toInt(),
-        0xFF263CC6.toInt(), 0xFFFF4F80.toInt())
-    private val title = "Photo Lane"
-    private val glyphs = Array(title.length) { Path() }
-    private val advances = FloatArray(title.length)
-    private val positions = FloatArray(title.length)
+    private val bgColor = 0xFF07080D.toInt()
+    private val primaryWord = "Photo"
+    private val secondaryWord = "Lane"
+
+    private val primaryTypeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Typeface.create(Typeface.SANS_SERIF, 600, false)
+    } else {
+        Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val secondaryTypeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Typeface.create(Typeface.SANS_SERIF, 400, false)
+    } else {
+        Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private val coverPath = Path()
+    private val bladePath = Path()
+    private val badgePath = Path()
+    private val clipPath = Path()
+    private val backPeakPath = Path()
+    private val frontPeakPath = Path()
+    private val lanePath = Path()
+    private val rimGlowPath = Path()
+    private val textClipRect = RectF()
+    private val badgeRect = RectF()
+    private val accentRect = RectF()
+    private val textBounds = Rect()
+
     private var preparedWidth = -1f
-    private var baseline = 0f
-    private var glyphHeight = 0f
     private var preparedHeight = -1f
+    private var unit = 0f
+    private var cx = 0f
+    private var centerY = 0f
+    private var badgeSize = 0f
+    private var badgeCorner = 0f
+    private var badgeLeft = 0f
+    private var badgeTop = 0f
+    private var badgeCenterY = 0f
+    private var wordBaseline = 0f
+    private var wordVisualTop = 0f
+    private var wordVisualBottom = 0f
+    private var primaryWidth = 0f
+    private var spaceWidth = 0f
+    private var secondaryWidth = 0f
+    private var totalWordWidth = 0f
+    private var accentY = 0f
+    private var accentHalfWidth = 0f
+    private var accentHalfHeight = 0f
+
+    private var backdropHaloShader: RadialGradient? = null
+    private var skyShader: LinearGradient? = null
+    private var sunShader: RadialGradient? = null
+    private var backPeakShader: LinearGradient? = null
+    private var frontPeakShader: LinearGradient? = null
+    private var laneShader: LinearGradient? = null
+    private var badgeBorderShader: LinearGradient? = null
+    private var glintShader: LinearGradient? = null
+    private var primaryWordShader: LinearGradient? = null
+    private var secondaryWordShader: LinearGradient? = null
+    private var accentShader: LinearGradient? = null
+    private var bladeFillShader: LinearGradient? = null
+    private var apertureFeatherShader: RadialGradient? = null
+    private val shaderMatrix = Matrix()
 
     private fun prepare(width: Float, height: Float) {
         if (preparedWidth == width && preparedHeight == height) return
-        preparedWidth = width; preparedHeight = height
-        paint.textSize = 100f
-        paint.textSize = 100f * width * .84f / paint.measureText(title)
-        val metrics = paint.fontMetrics
-        glyphHeight = metrics.descent - metrics.ascent
-        baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f
-        var x = (width - paint.measureText(title)) / 2f
-        for (index in title.indices) {
-            positions[index] = x
-            advances[index] = paint.measureText(title, index, index + 1)
-            glyphs[index].reset()
-            paint.getTextPath(title, index, index + 1, 0f, 0f, glyphs[index])
-            x += advances[index]
-        }
+        preparedWidth = width
+        preparedHeight = height
+        unit = min(width, height).coerceAtLeast(1f)
+        cx = width * 0.5f
+        centerY = height * 0.485f
+
+        badgeSize = unit * 0.195f
+        badgeCorner = badgeSize * 0.27f
+        badgeLeft = cx - badgeSize * 0.5f
+        badgeCenterY = centerY - unit * 0.105f
+        badgeTop = badgeCenterY - badgeSize * 0.5f
+        badgeRect.set(badgeLeft, badgeTop, badgeLeft + badgeSize, badgeTop + badgeSize)
+
+        badgePath.reset()
+        badgePath.addRoundRect(badgeRect, badgeCorner, badgeCorner, Path.Direction.CW)
+
+        val s = badgeSize / 108f
+        backPeakPath.reset()
+        backPeakPath.moveTo(-18f * s, 114f * s)
+        backPeakPath.lineTo(34f * s, 31f * s)
+        backPeakPath.quadTo(38f * s, 25f * s, 42f * s, 31f * s)
+        backPeakPath.lineTo(104f * s, 114f * s)
+        backPeakPath.close()
+
+        rimGlowPath.reset()
+        rimGlowPath.moveTo(34f * s, 31f * s)
+        rimGlowPath.quadTo(38f * s, 25f * s, 42f * s, 31f * s)
+        rimGlowPath.lineTo(74f * s, 74f * s)
+
+        frontPeakPath.reset()
+        frontPeakPath.moveTo(36f * s, 114f * s)
+        frontPeakPath.lineTo(75f * s, 50f * s)
+        frontPeakPath.quadTo(79f * s, 44f * s, 84f * s, 50f * s)
+        frontPeakPath.lineTo(126f * s, 114f * s)
+        frontPeakPath.close()
+
+        lanePath.reset()
+        lanePath.moveTo(28f * s, 122f * s)
+        lanePath.cubicTo(20f * s, 94f * s, 71f * s, 85f * s, 72f * s, 70f * s)
+        lanePath.cubicTo(73f * s, 61f * s, 63f * s, 57f * s, 57f * s, 53f * s)
+        lanePath.cubicTo(76f * s, 57f * s, 87f * s, 64f * s, 84f * s, 74f * s)
+        lanePath.cubicTo(80f * s, 92f * s, 49f * s, 96f * s, 52f * s, 122f * s)
+        lanePath.close()
+
+        // Measure and fit editorial typography cleanly against unit dimension.
+        val targetWordWidth = unit * 0.44f
+        wordPaint.textSize = 100f
+        wordPaint.typeface = primaryTypeface
+        val p100 = wordPaint.measureText(primaryWord)
+        val sp100 = wordPaint.measureText(" ") * 0.78f
+        wordPaint.typeface = secondaryTypeface
+        val s100 = wordPaint.measureText(secondaryWord)
+        val raw100 = (p100 + sp100 + s100).coerceAtLeast(1f)
+        val textSize = 100f * targetWordWidth / raw100
+        wordPaint.textSize = textSize
+
+        wordPaint.typeface = primaryTypeface
+        primaryWidth = wordPaint.measureText(primaryWord)
+        spaceWidth = wordPaint.measureText(" ") * 0.78f
+        wordPaint.getTextBounds(primaryWord, 0, primaryWord.length, textBounds)
+        wordVisualTop = textBounds.top.toFloat()
+        wordVisualBottom = textBounds.bottom.toFloat()
+
+        wordPaint.typeface = secondaryTypeface
+        secondaryWidth = wordPaint.measureText(secondaryWord)
+        totalWordWidth = primaryWidth + spaceWidth + secondaryWidth
+
+        val titleCenterY = centerY + unit * 0.102f
+        wordBaseline = titleCenterY - (wordVisualTop + wordVisualBottom) * 0.5f
+
+        accentY = titleCenterY + unit * 0.052f
+        accentHalfWidth = unit * 0.084f
+        accentHalfHeight = (unit * 0.0020f).coerceAtLeast(1.5f)
+
+        // Pre-build static shaders (zero per-frame shader allocations).
+        backdropHaloShader = RadialGradient(
+            cx, centerY,
+            unit * 0.56f,
+            intArrayOf(0x281B2344, 0x1011162B, 0x0007080D),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        skyShader = LinearGradient(
+            badgeLeft, badgeTop,
+            badgeLeft, badgeTop + badgeSize * 0.85f,
+            intArrayOf(0xFF10223D.toInt(), 0xFF1B577E.toInt(), 0xFF39B4CC.toInt()),
+            floatArrayOf(0f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        sunShader = RadialGradient(
+            0f, 0f,
+            badgeSize * 0.24f,
+            intArrayOf(0xFFFFF6D6.toInt(), 0xFFFAD06E.toInt(), 0x44F7B85B, 0x00F7B85B),
+            floatArrayOf(0f, 0.42f, 0.64f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        backPeakShader = LinearGradient(
+            0f, 24f * s,
+            0f, 110f * s,
+            intArrayOf(0xFF6860EE.toInt(), 0xFF362E98.toInt()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        frontPeakShader = LinearGradient(
+            0f, 44f * s,
+            0f, 112f * s,
+            intArrayOf(0xFF314CE0.toInt(), 0xFF17236E.toInt()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        laneShader = LinearGradient(
+            26f * s, 118f * s,
+            82f * s, 54f * s,
+            intArrayOf(0xFFEA4C84.toInt(), 0xFFF3758D.toInt(), 0xFFF6C270.toInt()),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        badgeBorderShader = LinearGradient(
+            badgeLeft, badgeTop,
+            badgeLeft + badgeSize, badgeTop + badgeSize,
+            intArrayOf(0x88FFFFFF.toInt(), 0x2AB8C8F2, 0x16FFFFFF),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        glintShader = LinearGradient(
+            0f, 0f,
+            badgeSize * 0.42f, badgeSize * 0.42f,
+            intArrayOf(0x00FFFFFF, 0x3CFFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        primaryWordShader = LinearGradient(
+            0f, wordVisualTop,
+            0f, wordVisualBottom,
+            intArrayOf(0xFFFFFFFF.toInt(), 0xFFD9DFEE.toInt()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        secondaryWordShader = LinearGradient(
+            0f, wordVisualTop,
+            0f, wordVisualBottom,
+            intArrayOf(0xFFC5CEE2.toInt(), 0xFF9AA5BF.toInt()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        accentShader = LinearGradient(
+            cx - accentHalfWidth, accentY,
+            cx + accentHalfWidth, accentY,
+            intArrayOf(
+                0x0056D8E8,
+                0xCC62D9EA.toInt(),
+                0xDD7B6CF2.toInt(),
+                0xDDF06794.toInt(),
+                0xCCF5CB6E.toInt(),
+                0x00F5CB6E
+            ),
+            floatArrayOf(0f, 0.16f, 0.42f, 0.70f, 0.86f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        bladeFillShader = LinearGradient(
+            0f, 0f,
+            unit * 0.6f, unit * 0.6f,
+            intArrayOf(0xFF0A0C14.toInt(), 0xFF07080D.toInt()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        apertureFeatherShader = RadialGradient(
+            cx, height * 0.5f,
+            1f,
+            intArrayOf(0x0007080D, 0x0007080D, 0x6207080D),
+            floatArrayOf(0f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
-    fun draw(canvas: android.graphics.Canvas, width: Float, height: Float, millis: Long, open: Float) {
+    fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
         prepare(width, height)
-        val p = PhotoLaneIntroMotion.ease(open)
-        val cx = width / 2f
-        val cy = height / 2f
-        val outer = hypot(width, height) * 2f
-        val inner = hypot(width, height) * .58f * p
-        val rotation = (-30f + 32f * p) * PI.toFloat() / 180f
-        // One continuous mask prevents subpixel gaps between adjacent blades.
-        cover.reset()
-        cover.fillType = Path.FillType.EVEN_ODD
-        cover.addRect(0f, 0f, width, height, Path.Direction.CW)
-        for (i in 0 until 6) {
-            val angle = rotation + i * PI.toFloat() / 3f
-            val x = cx + cos(angle) * inner
-            val y = cy + sin(angle) * inner
-            if (i == 0) cover.moveTo(x, y) else cover.lineTo(x, y)
+        val p = PhotoLaneIntroMotion.easeAperture(open)
+        val midY = height * 0.5f
+        val diag = hypot(width, height)
+        val outer = diag * 2f
+        val inner = diag * 0.56f * p
+        val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
+
+        // Smooth circular optical aperture with tangential rotating diaphragm blades.
+        coverPath.reset()
+        coverPath.fillType = Path.FillType.EVEN_ODD
+        coverPath.addRect(0f, 0f, width, height, Path.Direction.CW)
+        if (inner > 0.5f) {
+            coverPath.addCircle(cx, midY, inner, Path.Direction.CCW)
         }
-        cover.close()
-        paint.style = Paint.Style.FILL
-        paint.color = 0xFF0B0D16.toInt()
-        paint.alpha = 255
-        canvas.drawPath(cover, paint)
-        for (i in 0 until 6) {
-            val a = rotation + i * PI.toFloat() / 3f
-            val b = a + PI.toFloat() / 3f
-            blade.reset()
-            blade.moveTo(cx + cos(a) * inner, cy + sin(a) * inner)
-            blade.lineTo(cx + cos(a) * outer, cy + sin(a) * outer)
-            blade.lineTo(cx + cos(b) * outer, cy + sin(b) * outer)
-            blade.lineTo(cx + cos(b) * inner, cy + sin(b) * inner)
-            blade.close()
-            paint.style = Paint.Style.FILL
-            paint.color = if (i % 2 == 0) 0xFF0B0D16.toInt() else 0xFF0D0F19.toInt()
-            paint.alpha = 255
-            canvas.drawPath(blade, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = width / 1600f
-            paint.color = 0xFF25283A.toInt()
-            paint.alpha = (min(1f, open * 8f) * (1f - p) * 180).toInt()
-            canvas.drawPath(blade, paint)
-        }
-        paint.style = Paint.Style.FILL
-        for ((index, letter) in title.withIndex()) {
-            if (letter != ' ') {
-                val arrived = PhotoLaneIntroMotion.arrival(index, millis)
-                val x = positions[index]
-                val distance = when (index % 4) {
-                    0 -> x + advances[index] + width * .06f
-                    1 -> baseline + glyphHeight
-                    2 -> width - x + width * .06f
-                    else -> height - baseline + glyphHeight
-                } * (1f - arrived)
-                paint.color = palette[index % palette.size]
-                paint.alpha = (255f * min(1f, arrived * 3f) * (1f - (open * 5f).coerceIn(0f, 1f))).toInt()
-                canvas.save()
-                when (index % 4) {
-                    0 -> canvas.translate(x - distance, baseline)
-                    1 -> canvas.translate(x, baseline - distance)
-                    2 -> canvas.translate(x + distance, baseline)
-                    else -> canvas.translate(x, baseline + distance)
+
+        fillPaint.shader = null
+        fillPaint.color = bgColor
+        fillPaint.alpha = 255
+        canvas.drawPath(coverPath, fillPaint)
+
+        val bladeVis = (open * 10f).coerceIn(0f, 1f) * (1f - (open - 0.85f).coerceAtLeast(0f) / 0.15f).coerceIn(0f, 1f)
+        if (bladeVis > 0f && inner > 1f) {
+            canvas.save()
+            canvas.clipPath(coverPath)
+            val sweepAngle = 60f
+            for (i in 0 until 6) {
+                val a = rotation + i * PI.toFloat() / 3f
+                val tang = a + 0.55f
+                bladePath.reset()
+                bladePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
+                bladePath.lineTo(cx + cos(tang) * outer, midY + sin(tang) * outer)
+                val b = a + PI.toFloat() / 3f
+                val tangB = b + 0.55f
+                bladePath.lineTo(cx + cos(tangB) * outer, midY + sin(tangB) * outer)
+                bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
+                bladePath.close()
+
+                if (i % 2 == 1) {
+                    fillPaint.shader = bladeFillShader
+                    fillPaint.alpha = (225f * bladeVis).toInt().coerceIn(0, 255)
+                    canvas.drawPath(bladePath, fillPaint)
                 }
-                canvas.drawPath(glyphs[index], paint)
-                canvas.restore()
+
+                strokePaint.shader = null
+                strokePaint.color = 0xFF394260.toInt()
+                strokePaint.strokeWidth = (unit * 0.0014f).coerceAtLeast(1f)
+                strokePaint.alpha = (175f * bladeVis * (1f - p * 0.55f)).toInt().coerceIn(0, 255)
+                if (strokePaint.alpha > 0) {
+                    canvas.drawLine(
+                        cx + cos(a) * inner,
+                        midY + sin(a) * inner,
+                        cx + cos(tang) * outer,
+                        midY + sin(tang) * outer,
+                        strokePaint
+                    )
+                }
             }
+            // Delicate curved inner optical rim around the circular opening.
+            strokePaint.color = 0xFF3B4566.toInt()
+            strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
+            strokePaint.alpha = (160f * bladeVis * (1f - p * 0.65f)).toInt().coerceIn(0, 255)
+            if (strokePaint.alpha > 0 && sweepAngle > 0f) {
+                canvas.drawCircle(cx, midY, inner, strokePaint)
+            }
+            canvas.restore()
+
+            // Seamless circular vignette feather matching the circular aperture edge.
+            val featherAlpha = (255f * bladeVis * (1f - p * 0.65f)).toInt().coerceIn(0, 255)
+            if (featherAlpha > 0) {
+                shaderMatrix.setScale(inner, inner, cx, midY)
+                apertureFeatherShader?.setLocalMatrix(shaderMatrix)
+                fillPaint.shader = apertureFeatherShader
+                fillPaint.alpha = featherAlpha
+                canvas.drawCircle(cx, midY, inner, fillPaint)
+            }
+        }
+
+        val exitT = (open / 0.34f).coerceIn(0f, 1f)
+        val contentExitAlpha = 1f - PhotoLaneIntroMotion.easeInOutCubic(exitT)
+        if (contentExitAlpha <= 0f) return
+
+        // Ambient studio backlight behind the optical badge and typography.
+        val haloPresence = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 0L, 480L))
+        val haloAlpha = (255f * haloPresence * contentExitAlpha).toInt().coerceIn(0, 255)
+        if (haloAlpha > 0) {
+            fillPaint.shader = backdropHaloShader
+            fillPaint.alpha = haloAlpha
+            canvas.drawRect(0f, 0f, width, height, fillPaint)
+        }
+
+        val contentScale = 1f - 0.04f * PhotoLaneIntroMotion.easeOutCubic(exitT)
+        canvas.save()
+        if (contentScale != 1f) canvas.scale(contentScale, contentScale, cx, centerY)
+
+        drawViewfinderBrackets(canvas, millis, exitT, contentExitAlpha)
+        drawGlassBadge(canvas, millis, contentExitAlpha)
+        drawWordmarkAndAccent(canvas, millis, contentExitAlpha)
+
+        canvas.restore()
+    }
+
+    private fun drawViewfinderBrackets(canvas: Canvas, millis: Long, exitT: Float, contentExitAlpha: Float) {
+        val enterEase = PhotoLaneIntroMotion.easeOutQuart(PhotoLaneIntroMotion.spanProgress(millis, 0L, 420L))
+        val enterFade = (PhotoLaneIntroMotion.spanProgress(millis, 0L, 180L) * 255f).coerceIn(0f, 255f)
+        val bracketAlpha = (enterFade * contentExitAlpha).toInt().coerceIn(0, 255)
+        if (bracketAlpha <= 0) return
+
+        val baseHalf = badgeSize * 0.64f
+        val expandIn = baseHalf * (1f + 0.34f * (1f - enterEase))
+        val expandOut = baseHalf * (1f + 0.75f * PhotoLaneIntroMotion.easeOutCubic(exitT))
+        val half = if (exitT > 0f) expandOut else expandIn
+        val arm = badgeSize * 0.19f
+        val cornerR = unit * 0.008f
+
+        strokePaint.shader = null
+        strokePaint.color = 0xFF8C97B8.toInt()
+        strokePaint.strokeWidth = (unit * 0.0036f).coerceAtLeast(1.5f)
+        strokePaint.alpha = (bracketAlpha * 0.85f).toInt().coerceIn(0, 255)
+
+        val left = cx - half
+        val right = cx + half
+        val top = badgeCenterY - half
+        val bottom = badgeCenterY + half
+
+        // Top-left bracket
+        canvas.drawLine(left + cornerR, top, left + arm, top, strokePaint)
+        canvas.drawLine(left, top + cornerR, left, top + arm, strokePaint)
+        canvas.drawArc(left, top, left + cornerR * 2f, top + cornerR * 2f, 180f, 90f, false, strokePaint)
+        // Top-right bracket
+        canvas.drawLine(right - arm, top, right - cornerR, top, strokePaint)
+        canvas.drawLine(right, top + cornerR, right, top + arm, strokePaint)
+        canvas.drawArc(right - cornerR * 2f, top, right, top + cornerR * 2f, 270f, 90f, false, strokePaint)
+        // Bottom-left bracket
+        canvas.drawLine(left + cornerR, bottom, left + arm, bottom, strokePaint)
+        canvas.drawLine(left, bottom - arm, left, bottom - cornerR, strokePaint)
+        canvas.drawArc(left, bottom - cornerR * 2f, left + cornerR * 2f, bottom, 90f, 90f, false, strokePaint)
+        // Bottom-right bracket
+        canvas.drawLine(right - arm, bottom, right - cornerR, bottom, strokePaint)
+        canvas.drawLine(right, bottom - arm, right, bottom - cornerR, strokePaint)
+        canvas.drawArc(right - cornerR * 2f, bottom - cornerR * 2f, right, bottom, 0f, 90f, false, strokePaint)
+    }
+
+    private fun drawGlassBadge(canvas: Canvas, millis: Long, contentExitAlpha: Float) {
+        val badgeEase = PhotoLaneIntroMotion.easeOutQuart(PhotoLaneIntroMotion.spanProgress(millis, 40L, 380L))
+        val badgeAlpha = (PhotoLaneIntroMotion.spanProgress(millis, 40L, 200L) * contentExitAlpha).coerceIn(0f, 1f)
+        if (badgeAlpha <= 0f) return
+
+        val badgeScale = 0.84f + 0.16f * badgeEase
+        val s = badgeSize / 108f
+
+        canvas.save()
+        canvas.scale(badgeScale, badgeScale, cx, badgeCenterY)
+
+        // Clip interior landscape layers cleanly inside the squircle badge.
+        canvas.save()
+        canvas.clipPath(badgePath)
+
+        fillPaint.shader = skyShader
+        fillPaint.alpha = (255f * badgeAlpha).toInt().coerceIn(0, 255)
+        canvas.drawPath(badgePath, fillPaint)
+
+        // Warm rising sun.
+        val sunEase = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 120L, 420L))
+        val sunX = badgeLeft + 71f * s
+        val sunY = badgeTop + (58f - 23f * sunEase) * s
+        val sunGlowAlpha = (255f * badgeAlpha * PhotoLaneIntroMotion.spanProgress(millis, 120L, 240L)).toInt().coerceIn(0, 255)
+        if (sunGlowAlpha > 0) {
+            shaderMatrix.setTranslate(sunX, sunY)
+            sunShader?.setLocalMatrix(shaderMatrix)
+            fillPaint.shader = sunShader
+            fillPaint.alpha = sunGlowAlpha
+            canvas.drawCircle(sunX, sunY, badgeSize * 0.24f, fillPaint)
+        }
+
+        // Back peak.
+        val backEase = PhotoLaneIntroMotion.easeOutQuart(PhotoLaneIntroMotion.spanProgress(millis, 70L, 360L))
+        val backDy = badgeSize * 0.12f * (1f - backEase)
+        canvas.save()
+        canvas.translate(badgeLeft, badgeTop + backDy)
+        fillPaint.shader = backPeakShader
+        fillPaint.alpha = (255f * badgeAlpha).toInt().coerceIn(0, 255)
+        canvas.drawPath(backPeakPath, fillPaint)
+        strokePaint.shader = null
+        strokePaint.color = 0x55C6C2FF
+        strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
+        strokePaint.alpha = (110f * badgeAlpha).toInt().coerceIn(0, 255)
+        canvas.drawPath(rimGlowPath, strokePaint)
+        canvas.restore()
+
+        // Front peak.
+        val frontEase = PhotoLaneIntroMotion.easeOutQuart(PhotoLaneIntroMotion.spanProgress(millis, 110L, 360L))
+        val frontDy = badgeSize * 0.16f * (1f - frontEase)
+        canvas.save()
+        canvas.translate(badgeLeft, badgeTop + frontDy)
+        fillPaint.shader = frontPeakShader
+        fillPaint.alpha = (255f * badgeAlpha).toInt().coerceIn(0, 255)
+        canvas.drawPath(frontPeakPath, fillPaint)
+        canvas.restore()
+
+        // Sweeping luminous Photo Lane path from bottom curve toward horizon.
+        val laneT = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 200L, 400L))
+        if (laneT > 0f) {
+            canvas.save()
+            val clipBottom = badgeTop + badgeSize + 4f * s
+            val clipTop = clipBottom - (badgeSize * 0.62f * laneT)
+            canvas.clipRect(badgeLeft, clipTop, badgeLeft + badgeSize, clipBottom)
+            canvas.translate(badgeLeft, badgeTop)
+            fillPaint.shader = laneShader
+            fillPaint.alpha = (255f * badgeAlpha * min(1f, laneT * 1.8f)).toInt().coerceIn(0, 255)
+            canvas.drawPath(lanePath, fillPaint)
+            canvas.restore()
+        }
+
+        // Subtle optical glass sheen sweep across the badge face.
+        val glintT = PhotoLaneIntroMotion.spanProgress(millis, 430L, 360L)
+        if (glintT > 0f && glintT < 1f) {
+            val glintOffset = -badgeSize * 0.5f + badgeSize * 1.6f * glintT
+            shaderMatrix.setTranslate(badgeLeft + glintOffset, badgeTop + glintOffset * 0.5f)
+            glintShader?.setLocalMatrix(shaderMatrix)
+            fillPaint.shader = glintShader
+            fillPaint.alpha = (255f * sin(PI.toFloat() * glintT) * badgeAlpha).toInt().coerceIn(0, 255)
+            canvas.drawRect(badgeRect, fillPaint)
+        }
+
+        canvas.restore() // end badge clip
+
+        // Machined glass bezel stroke.
+        strokePaint.shader = badgeBorderShader
+        strokePaint.strokeWidth = (unit * 0.0024f).coerceAtLeast(1.2f)
+        strokePaint.alpha = (255f * badgeAlpha).toInt().coerceIn(0, 255)
+        canvas.drawPath(badgePath, strokePaint)
+
+        canvas.restore()
+    }
+
+    private fun drawWordmarkAndAccent(canvas: Canvas, millis: Long, contentExitAlpha: Float) {
+        val wordEase = PhotoLaneIntroMotion.easeOutQuart(PhotoLaneIntroMotion.spanProgress(millis, 260L, 420L))
+        val wordAlpha = (PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 260L, 260L)) * contentExitAlpha).coerceIn(0f, 1f)
+        if (wordAlpha > 0f) {
+            val glyphH = (wordVisualBottom - wordVisualTop).coerceAtLeast(1f)
+            val riseOffset = glyphH * 0.62f * (1f - wordEase)
+            val spreadPx = unit * 0.018f * (1f - wordEase)
+
+            val pad = unit * 0.02f
+            textClipRect.set(
+                0f,
+                wordBaseline + wordVisualTop - pad * 0.35f,
+                preparedWidth,
+                wordBaseline + wordVisualBottom + pad * 0.45f
+            )
+
+            canvas.save()
+            canvas.clipRect(textClipRect)
+
+            val leftStart = cx - totalWordWidth * 0.5f
+            val primaryX = leftStart - spreadPx * 0.5f
+            val secondaryX = leftStart + primaryWidth + spaceWidth + spreadPx * 0.5f
+            val baselineY = wordBaseline + riseOffset
+            shaderMatrix.setTranslate(0f, baselineY)
+            primaryWordShader?.setLocalMatrix(shaderMatrix)
+            secondaryWordShader?.setLocalMatrix(shaderMatrix)
+
+            wordPaint.typeface = primaryTypeface
+            wordPaint.shader = primaryWordShader
+            wordPaint.alpha = (255f * wordAlpha).toInt().coerceIn(0, 255)
+            canvas.drawText(primaryWord, primaryX, baselineY, wordPaint)
+
+            wordPaint.typeface = secondaryTypeface
+            wordPaint.shader = secondaryWordShader
+            wordPaint.alpha = (255f * wordAlpha).toInt().coerceIn(0, 255)
+            canvas.drawText(secondaryWord, secondaryX, baselineY, wordPaint)
+
+            canvas.restore()
+        }
+
+        val accentEase = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 360L, 380L))
+        val accentAlpha = (accentEase * contentExitAlpha).coerceIn(0f, 1f)
+        if (accentAlpha > 0f) {
+            val halfW = accentHalfWidth * accentEase
+            accentRect.set(cx - halfW, accentY - accentHalfHeight, cx + halfW, accentY + accentHalfHeight)
+            accentPaint.shader = accentShader
+            accentPaint.alpha = (255f * accentAlpha).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(accentRect, accentHalfHeight, accentHalfHeight, accentPaint)
         }
     }
 }

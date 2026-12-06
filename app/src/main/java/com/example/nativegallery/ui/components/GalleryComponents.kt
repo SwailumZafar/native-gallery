@@ -1407,9 +1407,19 @@ private suspend fun loadPersistedThumbnail(
     return fitted
 }
 
-private fun loadHighQualityBitmap(context: Context, imageUri: Uri, maxSide: Int): Bitmap? {
+private fun loadHighQualityBitmap(
+    context: Context,
+    imageUri: Uri,
+    maxSide: Int,
+    allowHardware: Boolean = true
+): Bitmap? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return loadSampledBitmap(context, imageUri, maxSide)
-    for (allocator in intArrayOf(ImageDecoder.ALLOCATOR_HARDWARE, ImageDecoder.ALLOCATOR_SOFTWARE)) {
+    val allocators = if (allowHardware) {
+        intArrayOf(ImageDecoder.ALLOCATOR_HARDWARE, ImageDecoder.ALLOCATOR_SOFTWARE)
+    } else {
+        intArrayOf(ImageDecoder.ALLOCATOR_SOFTWARE, ImageDecoder.ALLOCATOR_HARDWARE)
+    }
+    for (allocator in allocators) {
         val decoded = runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, imageUri)) { decoder, info, _ ->
                 decoder.allocator = allocator
@@ -1463,9 +1473,9 @@ internal fun loadThumbnail(
     val resolver = context.contentResolver
     val videoSource = isVideo
     if (!videoSource) {
-        // Use the same oriented original as the detail pass. OEM loadThumbnail crops can
-        // differ from it, making tall photos visibly reframe when the sharper image arrives.
-        loadHighQualityBitmap(context, imageUri, thumbnailSize)?.let { return it }
+        // Use the same oriented original as the detail pass, decoded in software so ThumbnailDiskCache
+        // can persist it cleanly instead of dropping HARDWARE bitmaps during compress().
+        loadHighQualityBitmap(context, imageUri, thumbnailSize, allowHardware = false)?.let { return it }
     }
     val platformThumbnail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         runCatching {

@@ -4,25 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoLaneIntroMotionTest {
-    @Test fun introIsExactlyHalfASecondLonger() {
-        assertEquals(2100L, PhotoLaneIntroMotion.TotalMillis)
-        assertEquals(500L, PhotoLaneIntroMotion.TotalMillis - 1600L)
+    @Test fun introIsSnappyAndFasterThanPrevious2100MsDuration() {
+        assertEquals(900L, PhotoLaneIntroMotion.AssemblyMillis)
+        assertEquals(600L, PhotoLaneIntroMotion.ApertureMillis)
+        assertEquals(1500L, PhotoLaneIntroMotion.TotalMillis)
+        assertTrue(PhotoLaneIntroMotion.TotalMillis <= 1600L)
     }
 
-    @Test fun lettersKeepMovingThroughTheLastPartOfTheirArrival() {
-        val lastQuarterStart = PhotoLaneIntroMotion.arrival(0, 80L + 1050L * 3 / 4)
-        val nearEnd = PhotoLaneIntroMotion.arrival(0, 80L + 1050L * 9 / 10)
-        assertTrue(lastQuarterStart < .9f)
-        assertTrue(nearEnd - lastQuarterStart > .1f)
-        assertEquals(1f, PhotoLaneIntroMotion.arrival(9, PhotoLaneIntroMotion.AssemblyMillis), 0f)
-    }
-    @Test fun simultaneousGroupsTravelFromAllFourEdgesAndFinishBeforeTheIris() {
-        assertEquals(listOf(-1f to 0f, 0f to -1f, 1f to 0f, 0f to 1f),
-            (0..3).map { PhotoLaneIntroMotion.offset(it, 1f) })
-        for (i in 0..9) {
-            assertEquals(0f, PhotoLaneIntroMotion.arrival(i, 0), 0f)
-            assertTrue(PhotoLaneIntroMotion.arrival(i, 400) in .01f.. .99f)
-            assertEquals(1f, PhotoLaneIntroMotion.arrival(i, PhotoLaneIntroMotion.AssemblyMillis), 0f)
+    @Test fun easingCurvesStayBoundedAndMonotonic() {
+        var prevOut = 0f
+        var prevAperture = 0f
+        for (step in 0..20) {
+            val t = step / 20f
+            val out = PhotoLaneIntroMotion.easeOutCubic(t)
+            val ap = PhotoLaneIntroMotion.easeAperture(t)
+            assertTrue(out in 0f..1f)
+            assertTrue(ap in 0f..1f)
+            assertTrue(out >= prevOut)
+            assertTrue(ap >= prevAperture)
+            prevOut = out
+            prevAperture = ap
         }
+        assertEquals(0f, PhotoLaneIntroMotion.easeAperture(0f), 0f)
+        assertEquals(1f, PhotoLaneIntroMotion.easeAperture(1f), 0f)
+        assertTrue(PhotoLaneIntroMotion.easeAperture(0.3f) in 0.20f..0.55f)
+    }
+
+    @Test fun spanProgressClampsCleanlyAcrossTimeline() {
+        assertEquals(0f, PhotoLaneIntroMotion.spanProgress(100L, 220L, 460L), 0f)
+        assertEquals(0.5f, PhotoLaneIntroMotion.spanProgress(450L, 220L, 460L), 0.001f)
+        assertEquals(1f, PhotoLaneIntroMotion.spanProgress(PhotoLaneIntroMotion.AssemblyMillis, 220L, 460L), 0f)
     }
 }

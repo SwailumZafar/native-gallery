@@ -51,14 +51,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            installDirectLaunchGate()
-        }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val freshLauncher = savedInstanceState == null &&
             intent.action == Intent.ACTION_MAIN &&
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (savedInstanceState == null && !freshLauncher) {
+            // Fresh launches open directly into the dark intro surface; only non-intro cold starts wait for the gallery snapshot.
+            installDirectLaunchGate()
+        }
         setContent {
             var introVisible by remember { mutableStateOf(freshLauncher) }
             var galleryStarted by remember { mutableStateOf(!freshLauncher) }
@@ -123,7 +124,7 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0B0D16))
+                    .background(Color(0xFF07080D))
                     .drawWithContent {
                         if (themeSnapshotPending) {
                             previousThemeFrame.record {
