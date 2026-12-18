@@ -95,6 +95,21 @@ internal class GalleryMediaViewModel(
         }
     }
 
+    /** Completion belongs to the actual query, so pull-to-refresh cannot show a premature tick. */
+    suspend fun refreshFromPull(): Boolean {
+        scheduledRefresh?.join()
+        val access = _uiState.value.mediaAccess
+        if (!access.hasAccess || mutationGate.isWriting) return false
+        return try {
+            refreshMutex.withLock { refreshLatestPage(access) }
+            true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            Log.w("GalleryMedia", "Pull refresh failed", error)
+            false
+        }
+    }
+
     fun requestFullRefresh() {
         if (mutationGate.isWriting) { observerRefreshPending = true; return }
         if (scheduledRefresh?.isActive == true) return

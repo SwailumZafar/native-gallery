@@ -7,6 +7,21 @@ import org.junit.Test
 import com.example.nativegallery.ui.components.GalleryMotion
 
 class AlbumContainerGeometryTest {
+    @Test fun mediumUsesAMonotonicCenteredApertureWithoutTheSmallTileHeightStretch() {
+        val source = Rect(54f, 802f, 614f, 1326f)
+        assertEquals(1f, albumCenteredApertureFraction(source, 1264f), 0.001f)
+        assertEquals(0f, albumCenteredApertureFraction(Rect(24f, 800f, 402f, 1178f), 1264f), 0.001f)
+        var lastBottom = source.bottom
+        for (i in 0..100) {
+            val progress = i / 100f
+            val t = albumSmoothFraction(progress)
+            val frame = albumContainerFrame(source, 1264f, 2780f, progress, true)
+            assertEquals(source.height + (2780f - source.height) * t, frame.bounds.height, 0.01f)
+            assertEquals(frame.bounds.center.y, frame.translation.y + 2780f * frame.contentScale / 2f, 0.01f)
+            assertTrue(frame.bounds.bottom >= lastBottom - 0.01f)
+            lastBottom = frame.bounds.bottom
+        }
+    }
     @Test fun sharedPacingPreservesTheHeroAndKeepsOtherPagesAndCoversAligned() {
         val hero = Rect(54f, 802f, 1210f, 1326f)
         for (step in 0..100) {
@@ -65,8 +80,8 @@ class AlbumContainerGeometryTest {
         }
     }
 
-    @Test fun miniaturePageKeepsItsRowsUntilTheFinalCollapseIntoTheCover() {
-        for (source in listOf(Rect(450f, 497f, 816f, 863f), Rect(54f, 802f, 614f, 1326f))) {
+    @Test fun smallerBasicAndCompactPagesKeepTheirRowsUntilTheFinalCollapseIntoTheCover() {
+        for (source in listOf(Rect(450f, 497f, 816f, 863f), Rect(54f, 802f, 334f, 1082f))) {
             for (progress in listOf(0.22f, 0.35f, 0.6f, 0.9f)) {
                 val frame = albumContainerFrame(source, 1264f, 2780f, progress)
                 assertEquals(1264f / 2780f, frame.bounds.width / frame.bounds.height, 0.001f)

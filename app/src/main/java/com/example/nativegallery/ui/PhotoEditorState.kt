@@ -66,6 +66,7 @@ internal class PhotoEditorPreviewSession(val source: Bitmap) {
     private var previous: Bitmap?=null
     private val displayed=mutableMapOf<Bitmap,Int>()
     private var sequence=0L
+    suspend fun setPortraitMask(mask: Bitmap) = mutex.withLock { renderer.portraitMask = mask }
     suspend fun render(recipe: PhotoEditRecipe, checkpoint: ()->Unit): EditorPreviewFrame = mutex.withLock {
         val geometry=PhotoEditGeometry.create(source.width,source.height,recipe)
         val target=synchronized(pool) {

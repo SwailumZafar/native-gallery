@@ -1,0 +1,4 @@
+Performing Streamed Install
+Success
+OK (Gallery launch/aperture/Albums/warm return): introFrames=149, introP95GapMs=17.605417, introMaxGapMs=45.017396, maxGapAtMs=150.843906, windowFrames=122; warmReturnTested=true; screenshotCapture=false; captures retained in externalFiles/launch-verification
+

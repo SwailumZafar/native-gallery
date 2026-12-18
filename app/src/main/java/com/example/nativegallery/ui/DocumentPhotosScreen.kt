@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@file:OptIn(androidx.compose.animation.ExperimentalAnimationApi::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 
 package com.example.nativegallery.ui
 
@@ -147,12 +147,9 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                 )
             }
             errorMessage?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            categoryTransition.AnimatedContent(
+            categoryTransition.Crossfade(
                 modifier = Modifier.weight(1f),
-                transitionSpec = {
-                    (fadeIn(tween(220, 35)) + slideInHorizontally(tween(270, easing = FastOutSlowInEasing)) { it / 24 }) togetherWith
-                        (fadeOut(tween(110)) + slideOutHorizontally(tween(170)) { -it / 32 })
-                }
+                animationSpec = tween(240)
             ) { activeCategory ->
             val gridState = rememberLazyGridState()
             val gridKey = activeCategory ?: "all"
@@ -172,8 +169,9 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
                             .testTag("document-section-${section.category.name}"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
                     items(section.matches, key = { it.mediaItem.id }, contentType = { "document-photo" }) { match ->
-                        Box(Modifier.fillMaxWidth().aspectRatio(1f).testTag("document-card-${match.mediaItem.id}")
-                            .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.94f, stiffness = 420f), fadeOutSpec = tween(120))) {
+                        // Grid item placement animation conflicts with the enclosing gallery
+                        // lookahead during entry and scan updates. The category pane owns motion.
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f).testTag("document-card-${match.mediaItem.id}")) {
                         MediaThumbnail(match.mediaItem, Modifier.fillMaxSize(), cornerRadius = 8.dp,
                             onClickWithBounds = { onOpenMedia(match.mediaItem, section.matches.map { it.mediaItem }, it) })
                         }

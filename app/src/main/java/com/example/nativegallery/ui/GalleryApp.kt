@@ -3,6 +3,11 @@
 
 package com.example.nativegallery.ui
 
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.MotionDurationScale
+
 import android.app.Activity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.graphics.Bitmap
@@ -633,7 +638,9 @@ fun GalleryApp(
             listOf(moving, blockVideoDecoder, listScrolling)
         }.collect { (moving, blockVideoDecoder, listScrolling) ->
             com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(
-                blockVideoDecoder || listScrolling
+                blockVideoDecoder || listScrolling ||
+                    (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        (destination == GalleryDestination.PhotoReview || destination == GalleryDestination.PhotoEditor))
             )
             com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(
                 analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -660,42 +667,28 @@ fun GalleryApp(
         albumDetailGridModes.clear()
     }
 
-    LaunchedEffect(destination, selectedTab) {
-        if (destination != GalleryDestination.Main || selectedTab == GalleryTab.Menu) {
-            bottomNavigationVisible = true
-            return@LaunchedEffect
-        }
-        val listState = if (selectedTab == GalleryTab.Photos) photosListState else albumsListState
-        bottomNavigationVisible = true
-        var anchorIndex = listState.firstVisibleItemIndex
-        var anchorOffset = listState.firstVisibleItemScrollOffset
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (index == 0 && offset < 48) {
-                    bottomNavigationVisible = true
-                    anchorIndex = 0
-                    anchorOffset = offset
-                } else if (index > anchorIndex + 1) {
-                    bottomNavigationVisible = false
-                    anchorIndex = index
-                    anchorOffset = offset
-                } else if (index < anchorIndex - 1) {
-                    bottomNavigationVisible = true
-                    anchorIndex = index
-                    anchorOffset = offset
-                } else {
-                    val delta = (index - anchorIndex) * 200 + (offset - anchorOffset)
-                    if (delta > 80) {
-                        bottomNavigationVisible = false
-                        anchorIndex = index
-                        anchorOffset = offset
-                    } else if (delta < -60) {
-                        bottomNavigationVisible = true
-                        anchorIndex = index
-                        anchorOffset = offset
+    val scrollDensity = LocalDensity.current
+    val navigationScroll = remember(scrollDensity.density) {
+        NavigationScrollVisibility(with(scrollDensity) { 40.dp.toPx() }, with(scrollDensity) { 24.dp.toPx() })
+    }
+    val canScrollNavigation by rememberUpdatedState(destination == GalleryDestination.Main && selectedTab != GalleryTab.Menu && !viewerVisible)
+    val currentNavigationList by rememberUpdatedState(if (selectedTab == GalleryTab.Photos) photosListState else albumsListState)
+    val navigationScrollConnection = remember(navigationScroll) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (canScrollNavigation) {
+                    if (currentNavigationList.firstVisibleItemIndex == 0 && currentNavigationList.firstVisibleItemScrollOffset == 0) {
+                        navigationScroll.reset(); bottomNavigationVisible = true
                     }
+                    else navigationScroll.consume(-consumed.y)?.let { bottomNavigationVisible = it }
                 }
+                return Offset.Zero
             }
+        }
+    }
+    LaunchedEffect(destination, selectedTab, viewerVisible) {
+        navigationScroll.reset()
+        bottomNavigationVisible = true
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -807,7 +800,7 @@ fun GalleryApp(
     }
 
     LaunchedEffect(destination, lockedTransitionHeld) {
-        mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted)
+        mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted || destination == GalleryDestination.PhotoReview)
         // Wait until the LockedMedia exit animation completes before flipping back to the PIN lock UI.
         if (destination != GalleryDestination.LockedMedia && !lockedTransitionHeld) {
             lockedSecurityViewModel.lock()
@@ -1744,7 +1737,8 @@ fun GalleryApp(
     }
     LaunchedEffect(albumTransition?.key) {
         val watchedTransition = albumTransition ?: return@LaunchedEffect
-        delay(900L)
+        val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        delay((900L * durationScale.coerceAtLeast(1f)).toLong())
         if (albumTransition?.key != watchedTransition.key) return@LaunchedEffect
 
         // A lifecycle interruption must not leave the source album invisible or block every
@@ -2823,7 +2817,8 @@ fun GalleryApp(
 
     // A canceled edge gesture must not mutate the scene or rebuild the large grids.
     // Android owns its edge indicator; the app starts its return motion on commit.
-    BackHandler(enabled = backAction != GalleryBackAction.System || (peopleGridOpen && destination == GalleryDestination.Main)) {
+    val photoReviewHandlesBack = destination == GalleryDestination.PhotoReview && !viewerVisible && navigationTransitionIdle
+    BackHandler(enabled = !photoReviewHandlesBack && (backAction != GalleryBackAction.System || (peopleGridOpen && destination == GalleryDestination.Main))) {
         if (currentBackAction == GalleryBackAction.System && peopleGridOpen) {
             showAllPeople = false
         } else {
@@ -2933,7 +2928,7 @@ fun GalleryApp(
                 val galleryVisibilityScope = this
 
                 Scaffold(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(navigationScrollConnection),
                     containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
                         if (!adaptivePolicy.useNavigationRail) {
@@ -3109,6 +3104,8 @@ fun GalleryApp(
                                                 onCompareSelected = ::compareSelectedMedia,
                                                 onCollageSelected = ::collageSelectedMedia,
                                                 onRefresh = mediaViewModel::requestQuickRefresh,
+                                                refreshStyle = settings.refreshStyle,
+                                                refreshAction = mediaViewModel::refreshFromPull,
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onMediaBoundsChanged = { mediaItem, bounds ->
                                                     if (destination == GalleryDestination.Main && selectedTab == GalleryTab.Photos &&
@@ -3143,6 +3140,7 @@ fun GalleryApp(
                                                 }
                                             )
                                             GalleryTab.Albums -> AlbumsScreen(
+                                                layoutTransitionScope = sharedTransitionScope,
                                                 albums = searchedVisibleAlbums,
                                                 onPreloadAlbums = { albums ->
                                                     val previews = withContext(Dispatchers.Default) {
@@ -3217,6 +3215,8 @@ fun GalleryApp(
                                                 },
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onRefresh = mediaViewModel::requestQuickRefresh,
+                                                refreshStyle = settings.refreshStyle,
+                                                refreshAction = mediaViewModel::refreshFromPull,
                                                 hiddenAlbumCount = hiddenAlbumCount,
                                                 hiddenItemCount = hiddenAlbumItemCount,
                                                 lockedItemCount = lockedItemCount,
@@ -3274,6 +3274,7 @@ fun GalleryApp(
                                                     }
                                                 },
                                                 onOpenUsefulScreenshots = { navigateToOverlay(GalleryDestination.UsefulScreenshots) },
+                                                onOpenPhotoReview = { navigateToOverlay(GalleryDestination.PhotoReview) },
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onOpenCleanup = ::openCleanup
                                             )
@@ -3530,6 +3531,25 @@ fun GalleryApp(
                                         collageVisible = true
                                     }
                                 }
+                            )
+                            GalleryDestination.PhotoReview -> PhotoReviewScreen(
+                                media = visibleMedia,
+                                libraryReady = !isLoadingMedia,
+                                albums = visibleAlbums,
+                                albumMedia = visibleMediaByAlbum + (FavoritesAlbumId to favoriteMedia),
+                                onBack = { returnFromOverlay(GalleryTab.Menu) },
+                                onTrash = { items -> requestMediaStoreDeleteConfirmation(
+                                    PendingMediaStoreWriteAction(MediaStoreWriteMode.Trash, items)) },
+                                deletedItems = recentlyDeletedItems,
+                                onOpenDeleted = { entry, bounds -> startViewerOpen(
+                                    mediaItem = entry.mediaItem,
+                                    mediaItems = recentlyDeletedItems.map { it.mediaItem },
+                                    bounds = bounds,
+                                    actionMode = ViewerActionMode.RecentlyDeleted,
+                                    sourceGridColumns = adaptivePolicy.utilityGridColumns) },
+                                onRestoreDeleted = ::restoreDeletedMediaItems,
+                                onDeleteForever = ::deleteDeletedMediaItems,
+                                backEnabled = photoReviewHandlesBack
                             )
                             GalleryDestination.UsefulScreenshots -> UsefulScreenshotsScreen(
                                 media = visibleMedia,
@@ -4403,6 +4423,9 @@ internal fun GallerySettingsSheet(
                     }
                 }
                 GallerySettingsGroup("Motion") {
+                    com.example.nativegallery.ui.components.RefreshStyleSetting(settings.refreshStyle) {
+                        onSettingsChange(settings.copy(refreshStyle = it))
+                    }
                     SettingsSwitchRow("Launch aperture animation", "Show the viewfinder shutter intro when opening Photo Lane",
                         settings.showLaunchIntro,
                         { onSettingsChange(settings.copy(showLaunchIntro = it)) })
@@ -4859,6 +4882,7 @@ private fun GalleryMenuScreen(
     onOpenPlaces: () -> Unit,
     onOpenCollage: () -> Unit,
     onOpenUsefulScreenshots: () -> Unit,
+    onOpenPhotoReview: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenCleanup: () -> Unit
 ) {
@@ -4946,6 +4970,13 @@ private fun GalleryMenuScreen(
                     label = "Collage studio",
                     description = "Arrange photos in a collage",
                     onClick = onOpenCollage,
+                    showDivider = true
+                )
+                GalleryMenuRow(
+                    icon = Icons.Filled.Image,
+                    label = "Swipe review",
+                    description = "Swipe left to trash, right to keep",
+                    onClick = onOpenPhotoReview,
                     showDivider = true
                 )
                 GalleryMenuRow(
@@ -6192,8 +6223,8 @@ internal fun GalleryBottomBar(
     val visibilityProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = if (albumReturnVisibility != null) snap() else spring(
-            dampingRatio = 0.76f,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = 1f,
+            stiffness = 320f
         ),
         label = "bottom nav visibility"
     )
@@ -6273,8 +6304,8 @@ internal fun GalleryBottomBar(
             .graphicsLayer {
                 // The bar belongs to the retained Albums page. Reveal it as that
                 // area is uncovered, without a second entrance after the hero lands.
-                val reveal = albumReturnVisibility?.invoke() ?: visibilityProgress
-                alpha = reveal.coerceIn(0f, 1f)
+                val reveal = (albumReturnVisibility?.invoke() ?: visibilityProgress).coerceIn(0f, 1f)
+                alpha = reveal
                 val scale = if (albumReturnVisibility != null) 1f else 0.88f + 0.12f * reveal
                 scaleX = scale
                 scaleY = scale

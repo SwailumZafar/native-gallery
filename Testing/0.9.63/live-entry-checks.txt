@@ -1,0 +1,8 @@
+Real Medium source is visible.
+Navigation bar returned after reversing the real Albums scroll.
+Medium album opened and closed into its retained source.
+Document Photos entry/category/back 1: passed; process retained.
+Document Photos entry/category/back 2: passed; process retained.
+Document Photos entry/category/back 3: passed; process retained.
+PASS: Gallery 0.9.63 real-library entry, Medium return and navigation scroll checks.
+No hidden-album preferences or media files were changed.

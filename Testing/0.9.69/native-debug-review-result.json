@@ -1,0 +1,11 @@
+{
+  "version": "0.9.69",
+  "optimized": false,
+  "menuActions": true,
+  "sharedTrash": true,
+  "returnedToReview": true,
+  "gestureNavigation": true,
+  "trashPreviewBack": true,
+  "deckBackToPicker": true,
+  "personalMediaChanged": false
+}

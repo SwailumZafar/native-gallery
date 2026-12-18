@@ -1,0 +1,9 @@
+{
+  "version": "0.9.68",
+  "optimized": false,
+  "menuActions": true,
+  "sharedTrash": true,
+  "returnedToReview": true,
+  "personalMediaChanged": false
+}
+PASS: native menu, Swipe review trash and return navigation; no media changes.

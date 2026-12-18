@@ -9,6 +9,8 @@ package com.example.nativegallery.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.testTag
 import com.example.nativegallery.ui.components.solarTactile
@@ -361,7 +363,10 @@ fun AlbumsScreen(
     bigTileColumns: Int = 2,
     basicTileColumns: Int = 3,
     heroHeight: androidx.compose.ui.unit.Dp = 176.dp,
-    onPreloadAlbums: suspend (List<Album>) -> Unit = {}
+    onPreloadAlbums: suspend (List<Album>) -> Unit = {},
+    layoutTransitionScope: SharedTransitionScope? = null,
+    refreshStyle: com.example.nativegallery.data.GalleryRefreshStyle = com.example.nativegallery.data.GalleryRefreshStyle.SyncSpin,
+    refreshAction: (suspend () -> Boolean)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var overflowExpanded by rememberSaveable { mutableStateOf(false) }
@@ -666,15 +671,10 @@ fun AlbumsScreen(
                 }
             }
     ) {
-        PullToRefreshBox(
-            isRefreshing = isRefreshing.value,
+        com.example.nativegallery.ui.components.GalleryRefreshBox(
+            style = refreshStyle,
             onRefresh = {
-                isRefreshing.value = true
-                onRefresh()
-                reorderScope.launch {
-                    delay(800)
-                    isRefreshing.value = false
-                }
+                refreshAction?.invoke() ?: run { onRefresh(); true }
             },
             modifier = Modifier.fillMaxSize()
         ) {
@@ -682,13 +682,16 @@ fun AlbumsScreen(
             AnimatedContent(
                 targetState = layoutMode,
                 modifier = Modifier.fillMaxSize(),
-                transitionSpec = { fadeIn(tween(260, 35)) togetherWith fadeOut(tween(160)) },
+                transitionSpec = { (fadeIn(tween(150)) togetherWith fadeOut(tween(150))).using(null) },
                 label = "album layout change"
             ) { displayedLayout ->
             // An exiting layout must not replace the target layout's capture or scroll state.
             val displayedListState = if (displayedLayout == layoutMode) listState else rememberLazyListState(
                 listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-            CompositionLocalProvider(LocalAlbumTransitionSources provides transitionSources.takeIf { displayedLayout == layoutMode }) {
+            CompositionLocalProvider(
+                LocalAlbumTransitionSources provides transitionSources.takeIf { displayedLayout == layoutMode },
+                LocalAlbumLayoutSharedMotion provides layoutTransitionScope?.let { AlbumLayoutSharedMotion(it, this) }
+            ) {
             LazyColumn(
         modifier = Modifier.testTag("albums-layout-${displayedLayout.name}"),
         state = displayedListState,

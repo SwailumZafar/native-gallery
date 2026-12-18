@@ -1,0 +1,5 @@
+java.lang.AssertionError: No clickable parent
+	at com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation.click(GalleryLaunchReleaseInstrumentation.java:65)
+	at com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation.onStart(GalleryLaunchReleaseInstrumentation.java:102)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2628)
+

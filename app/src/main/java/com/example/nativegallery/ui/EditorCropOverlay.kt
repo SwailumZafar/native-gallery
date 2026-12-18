@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.NormalizedCropRect
 import kotlin.math.hypot
@@ -21,6 +22,7 @@ internal fun EditorCropOverlay(
     sourceAspect: Float,
     cropRect: NormalizedCropRect,
     interactive: Boolean,
+    lockedAspect: Float? = null,
     onCropRectChange: (NormalizedCropRect) -> Unit
 ) {
     val latestCropRect by rememberUpdatedState(cropRect)
@@ -33,7 +35,8 @@ internal fun EditorCropOverlay(
     Canvas(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(interactive, sourceAspect) {
+            .testTag("editor-crop-overlay")
+            .pointerInput(interactive, sourceAspect, lockedAspect) {
                 if (!interactive) return@pointerInput
                 var dragHandle: CropDragHandle? = null
                 detectDragGestures(
@@ -53,7 +56,13 @@ internal fun EditorCropOverlay(
                             containerHeight = size.height.toFloat(),
                             sourceAspect = sourceAspect
                         )
-                        val next = adjustCropRect(
+                        val next = if (lockedAspect != null && handle != CropDragHandle.Move) resizePortraitCrop(
+                            latestCropRect,
+                            handle == CropDragHandle.TopRight || handle == CropDragHandle.BottomRight,
+                            handle == CropDragHandle.BottomLeft || handle == CropDragHandle.BottomRight,
+                            dragAmount.x / imageFrame.width.coerceAtLeast(1f),
+                            dragAmount.y / imageFrame.height.coerceAtLeast(1f), lockedAspect / sourceAspect
+                        ) else adjustCropRect(
                             cropRect = latestCropRect,
                             handle = handle,
                             deltaX = dragAmount.x / imageFrame.width.coerceAtLeast(1f),

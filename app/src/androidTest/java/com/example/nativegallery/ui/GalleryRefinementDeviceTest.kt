@@ -1,4 +1,9 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package com.example.nativegallery.ui
+
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -114,12 +119,14 @@ class GalleryRefinementDeviceTest {
         val order = listOf(AlbumLayoutMode.Hero, AlbumLayoutMode.BigTiles, AlbumLayoutMode.Medium,
             AlbumLayoutMode.Basic, AlbumLayoutMode.Compact, AlbumLayoutMode.List, AlbumLayoutMode.Hero)
         val mode = mutableStateOf(order.first())
+        lateinit var motion: SharedTransitionScope
         val albums = (0..11).map { Album("layout-$it", "Fixture $it", 17, emptyList()) }
-        rule.setContent { GalleryTheme {
+        rule.setContent { GalleryTheme { SharedTransitionLayout {
+            SideEffect { motion = this }
             AlbumsScreen(albums, mode.value, { mode.value = it }, {}, {}, {},
                 onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
-                contentPadding = PaddingValues(0.dp), listState = rememberLazyListState())
-        } }
+                contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(), layoutTransitionScope = this)
+        } } }
         rule.onAllNodesWithContentDescription("Switch layout").assertCountEquals(0)
         rule.mainClock.autoAdvance = false
         try {
@@ -128,7 +135,12 @@ class GalleryRefinementDeviceTest {
                 rule.mainClock.advanceTimeBy(80)
                 rule.onNodeWithTag("albums-layout-${old.name}").assertExists()
                 rule.onNodeWithTag("albums-layout-${next.name}").assertExists()
-                rule.mainClock.advanceTimeBy(700)
+                // Spring settling time follows the distance travelled; Compact -> List
+                // can cover the full viewport. Verify completion within a bounded clock.
+                rule.mainClock.advanceTimeUntil(timeoutMillis = 1_500) {
+                    !motion.isTransitionActive
+                }
+                rule.mainClock.advanceTimeBy(32)
                 rule.onNodeWithTag("albums-layout-${old.name}").assertDoesNotExist()
                 rule.onNodeWithTag("albums-layout-${next.name}").assertIsDisplayed()
             }
@@ -139,7 +151,11 @@ class GalleryRefinementDeviceTest {
         val albums = (0..99).map { Album("hidden-fixture-$it", "Fixture album $it", 17 + it, emptyList()) }
         val hidden = mutableStateMapOf<String, Boolean>()
         var changes = 0
-        rule.setContent { GalleryTheme {
+        lateinit var view: View
+        rule.setContent {
+            val currentView = LocalView.current
+            SideEffect { view = currentView }
+            GalleryTheme {
             val count = hidden.count { it.value }
             HiddenItemsScreen(albums, hidden, count, if (count > 0) 17 else 0, {}, { album, value ->
                 changes++; hidden[album.id] = value
@@ -147,10 +163,24 @@ class GalleryRefinementDeviceTest {
         } }
         rule.onNodeWithText("Fixture album 99").assertDoesNotExist()
         val before = rule.onNodeWithText("Fixture album 0").fetchSemanticsNode().boundsInRoot
-        rule.onAllNodes(isToggleable())[0].performClick().assertIsOn()
+        val windowBounds = rule.onNodeWithText("Fixture album 0").fetchSemanticsNode().boundsInWindow
+        fun rowBackground(): Int {
+            val bitmap = captureEditorScreen(rule, view)
+            return try { bitmap.getPixel(70, windowBounds.center.y.toInt()) } finally { bitmap.recycle() }
+        }
+        val background = rowBackground()
+        rule.mainClock.autoAdvance = false
+        rule.onAllNodes(isToggleable())[0].performClick()
+        rule.mainClock.advanceTimeBy(64)
+        rule.onAllNodes(isToggleable())[0].assertIsOn()
+        assertEquals("The surrounding album row must not blink while its switch moves", background, rowBackground())
+        rule.onNodeWithText("17 items").assertExists()
+        rule.onNodeWithText("Hidden · 17 items").assertExists()
+        rule.mainClock.advanceTimeBy(400)
+        rule.mainClock.autoAdvance = true
         val after = rule.onNodeWithText("Fixture album 0").fetchSemanticsNode().boundsInRoot
         assertEquals(before, after)
-        rule.onNodeWithText("17 items").assertIsDisplayed()
+        rule.onNodeWithText("Hidden · 17 items").assertIsDisplayed()
         rule.runOnIdle { assertEquals(1, changes) }
     }
 

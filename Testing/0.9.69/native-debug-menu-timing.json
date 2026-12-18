@@ -1,0 +1,16 @@
+[
+  {
+    "window": "com.swailumzafar.nativegallery/com.example.nativegallery.MainActivity",
+    "frames": 39,
+    "p95": 24.51,
+    "maximum": 89.39,
+    "over100ms": 0
+  },
+  {
+    "window": "Pop-Up Window",
+    "frames": 40,
+    "p95": 14.75,
+    "maximum": 93.08,
+    "over100ms": 0
+  }
+]

@@ -17,6 +17,7 @@ Open PowerShell in this repository:
 .\Testing\Run-Checks.ps1 -Check Launch -Device 'PHONE_IP:PORT'
 .\Testing\Run-Checks.ps1 -Check Intro -Device 'PHONE_IP:PORT'
 .\Testing\Run-Checks.ps1 -Check Interaction -Device 'PHONE_IP:PORT'
+.\Testing\Run-Checks.ps1 -Check Review -Version 0.9.69 -Device 'PHONE_IP:PORT' -AdbPort 5038
 ```
 
 The script selects the single connected ADB device and reuses exact APK hash
@@ -36,6 +37,12 @@ app and SDK-only helper to measure the intro's actual presentation intervals.
 `Interaction` adds vault source hiding/restoration, resume quiet-window scheduling,
 retained thumbnail quality and provider-reconciliation checks (19 device cases).
 The 0.9.60 artifacts are retained; pass `-Version 0.9.60` to repeat that version.
+
+`Review` defaults to 0.9.69 and runs the shared menu, fast swipe, trash and Back
+navigation checks against the saved debug build. The version folder records
+350 passing unit tests, 12 passing device checks and the optimized phone checks.
+`Check-ReviewNative.ps1` additionally checks real edge gestures without changing
+personal media. APKs for this version are retained locally and remain ignored by Git.
 
 `Resume` uses the saved 0.9.60 debug app and helper. It checks retained image
 visibility through metadata changes, consistent tall-photo crops, the iris frames,

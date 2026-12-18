@@ -1,0 +1,4 @@
+Public portrait fixture distributed with Google's MediaPipe examples:
+https://storage.googleapis.com/mediapipe-assets/portrait.jpg
+Used only by the test helper; not included in the gallery application's assets.
+This is the official White House portrait of Barack Obama, a US federal government work.

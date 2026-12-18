@@ -1,0 +1,21 @@
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.1 MB/s (255115 bytes in 0.117s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 1.8 MB/s (247949 bytes in 0.131s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 1.9 MB/s (247840 bytes in 0.126s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.3 MB/s (245882 bytes in 0.102s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.4 MB/s (245445 bytes in 0.097s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.6 MB/s (248304 bytes in 0.092s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 1.7 MB/s (247979 bytes in 0.140s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.4 MB/s (247805 bytes in 0.099s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.8 MB/s (245445 bytes in 0.084s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 1.6 MB/s (247941 bytes in 0.146s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 1.6 MB/s (248067 bytes in 0.145s)
+/sdcard/Android/data/com.swailumzafar.nativegallery/files/refresh-preview-frame.png: 1 file pulled, 0 skipped. 2.7 MB/s (245931 bytes in 0.086s)
+{
+  "style": "Sunrise",
+  "durationMs": 12943,
+  "frames": 12,
+  "distinctFirstHalf": 5,
+  "distinctSecondHalf": 6,
+  "passed": true
+}
+PASS: native preview keeps moving through repeated cycles; the selected style is unchanged.

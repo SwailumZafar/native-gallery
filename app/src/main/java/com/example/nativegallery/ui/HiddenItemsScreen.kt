@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -153,13 +154,13 @@ private fun HiddenAlbumsHeader(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
                 shape = RoundedCornerShape(20.dp)
             ) {
-                Text(
-                    text = hiddenAlbumsBadgeLabel(hiddenAlbumCount),
+                Crossfade(hiddenAlbumCount, animationSpec = tween(200), label = "hidden count") { count -> Text(
+                    text = hiddenAlbumsBadgeLabel(count),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary
-                )
+                ) }
             }
         }
     )
@@ -187,13 +188,13 @@ private fun HiddenAlbumsSummary(
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = hiddenAlbumsSummary(hiddenAlbumCount, hiddenItemCount),
+                Crossfade(hiddenAlbumCount to hiddenItemCount, animationSpec = tween(220), label = "hidden summary") { (albums, items) -> Text(
+                    text = hiddenAlbumsSummary(albums, items),
                     minLines = 2,
                     maxLines = 2,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
-                )
+                ) }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Turn on a switch to hide an album from Photos and Albums.",
@@ -218,19 +219,10 @@ private fun HiddenAlbumRow(
             onCheckedChange(next)
         }
     }
-    val rowTint by animateColorAsState(
-        targetValue = if (checked) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "hidden-album-row-tint"
-    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowTint)
+            .background(MaterialTheme.colorScheme.surface)
             .bouncyClickable(pressedScale = 1f) { toggle(!checked) }
             .padding(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -255,11 +247,12 @@ private fun HiddenAlbumRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(8.dp))
-                Text(
-                    text = hiddenAlbumRowLabel(album.itemCount, checked),
+            Crossfade(checked, modifier = Modifier.fillMaxWidth().height(24.dp), animationSpec = tween(200), label = "hidden row status") { hidden -> Text(
+                    text = hiddenAlbumRowLabel(album.itemCount, hidden),
+                    maxLines = 1,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                ) }
         }
         Switch(
             checked = checked,
@@ -275,24 +268,22 @@ private fun HiddenAlbumRow(
 }
 
 internal fun hiddenAlbumsSummary(hiddenAlbumCount: Int, hiddenItemCount: Int): String {
-    if (hiddenAlbumCount <= 0) return "No albums hidden"
+    if (hiddenAlbumCount <= 0) return "Hidden: None"
     val albumNoun = if (hiddenAlbumCount == 1) "album" else "albums"
     val itemNoun = if (hiddenItemCount == 1) "item" else "items"
-    return "%1$,d $albumNoun · %2$,d $itemNoun hidden".format(
+    return "Hidden: %1$,d $albumNoun · %2$,d $itemNoun".format(
         hiddenAlbumCount,
         hiddenItemCount
     )
 }
 
 internal fun hiddenAlbumsBadgeLabel(hiddenAlbumCount: Int): String {
-    return when {
-        else -> "%1$,d hidden".format(hiddenAlbumCount.coerceAtLeast(0))
-    }
+    return "Hidden: %1$,d".format(hiddenAlbumCount.coerceAtLeast(0))
 }
 
 internal fun hiddenAlbumRowLabel(itemCount: Int, checked: Boolean): String {
     val itemLabel = if (itemCount == 1) "1 item" else "%1$,d items".format(itemCount)
-    return itemLabel
+    return if (checked) "Hidden · $itemLabel" else itemLabel
 }
 
 internal fun orderAlbumsForHiddenItems(

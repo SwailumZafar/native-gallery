@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -344,19 +345,15 @@ fun SearchPill(
     onQueryChange: ((String) -> Unit)? = null
 ) {
     val editable = onQueryChange != null
+    val searchFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    val searchKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.982f else 1f,
-        animationSpec = MotionSpecs.AppleSpringSnappy,
-        label = "searchPillPressScale"
-    )
-    val elevationDp by animateFloatAsState(
-        targetValue = if (isFocused || query.isNotBlank() || isPressed) 5f else 1.5f,
-        animationSpec = MotionSpecs.AppleSpringSnappy,
-        label = "searchPillElevation"
-    )
+    val iconScale by animateFloatAsState(if (isFocused) 1.06f else 1f,
+        spring(.86f, 360f), label = "search icon focus")
+    val clearReveal by animateFloatAsState(if (query.isNotEmpty()) 1f else 0f,
+        spring(.82f, 380f), label = "search clear reveal")
     val iconTint by animateColorAsState(
         targetValue = if (isFocused || query.isNotBlank()) {
             MaterialTheme.colorScheme.primary
@@ -368,25 +365,18 @@ fun SearchPill(
     )
     val borderAlpha by animateFloatAsState(
         targetValue = if (isFocused) 0.38f else 0f,
-        animationSpec = MotionSpecs.AppleSpringSnappy,
+        animationSpec = spring(.9f, 380f),
         label = "searchBorderAlpha"
     )
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            },
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+            .height(64.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(36.dp),
-        shadowElevation = elevationDp.dp,
-        border = if (borderAlpha > 0.01f) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = borderAlpha))
-        } else {
-            null
-        }
+        shadowElevation = 0.dp,
+        // A constant border and clear-button slot keep the glyph/caret viewport fixed.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = borderAlpha.coerceIn(0f, 1f)))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 22.dp),
@@ -399,9 +389,8 @@ fun SearchPill(
                 modifier = Modifier
                     .size(28.dp)
                     .graphicsLayer {
-                        val activeScale = if (isFocused || query.isNotBlank()) 1.08f else 1f
-                        scaleX = activeScale
-                        scaleY = activeScale
+                        scaleX = iconScale
+                        scaleY = iconScale
                     }
             )
             Spacer(Modifier.width(16.dp))
@@ -410,25 +399,33 @@ fun SearchPill(
                     value = query,
                     onValueChange = { value -> onQueryChange?.invoke(value) },
                     singleLine = true,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                        searchFocus.clearFocus()
+                        searchKeyboard?.hide()
+                    }),
                     interactionSource = interactionSource,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.Normal,
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                     decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                             if (query.isBlank()) {
                                 Text(
                                     text = placeholder,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.sp,
-                                        lineHeight = 18.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontSize = 16.sp,
+                                        lineHeight = 22.sp,
+                                        fontWeight = FontWeight.Normal
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -437,14 +434,14 @@ fun SearchPill(
                         }
                     }
                 )
-                AnimatedVisibility(
-                    visible = query.isNotBlank(),
-                    enter = scaleIn(spring(dampingRatio = 0.72f, stiffness = 500f)) + fadeIn(tween(120)),
-                    exit = scaleOut(spring(dampingRatio = 0.85f, stiffness = 500f)) + fadeOut(tween(100))
-                ) {
+                Box(Modifier.size(48.dp).graphicsLayer {
+                    alpha = clearReveal.coerceIn(0f, 1f)
+                    scaleX = .78f + .22f * clearReveal; scaleY = scaleX
+                }.then(if (query.isEmpty()) Modifier.clearAndSetSemantics { } else Modifier)) {
                     IconButton(
                         onClick = { onQueryChange?.invoke("") },
-                        modifier = Modifier.solarTactile(scaleDown = 0.85f) { onQueryChange?.invoke("") }
+                        enabled = query.isNotEmpty(),
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,

@@ -1,0 +1,4 @@
+8afd3b98dedddf8a4e3e8a14728d412f653eb5add00fef2baaa5d5632866cf3e  Gallery-0.9.64-debug.apk
+6ad9618f7b67c3066a75ed7e1a9027dfe1136f4943345fbc75b9111fd23c5433  Gallery-0.9.64-launch-tests.apk
+3cc531eda651532fff640b7237762d13520de9df06c89c6486e5670f44540a28  Gallery-0.9.64-optimized.apk
+11bfb70ad19fc1a12e9f03e4b48e800055fa5a05c917e1de148f7c1c04d4b94a  Gallery-0.9.64-ui-tests.apk

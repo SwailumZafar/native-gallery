@@ -1,0 +1,10 @@
+{
+  "log": "F:\\App\\Gallery\\tmp\\build-Optimized.txt",
+  "error": "Gradle exited with code 1; see F:\\App\\Gallery\\tmp\\build-Optimized.txt",
+  "pid": 23688,
+  "status": "failed",
+  "started": "2026-12-17T23:36:31.4311550Z",
+  "finished": "2026-12-17T23:39:41.5828909Z",
+  "version": "0.9.67",
+  "mode": "Optimized"
+}

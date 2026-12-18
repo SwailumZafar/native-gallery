@@ -1,0 +1,2 @@
+Information: 3
+Warning: 21

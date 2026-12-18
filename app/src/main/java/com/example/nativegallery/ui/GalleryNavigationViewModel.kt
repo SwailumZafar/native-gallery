@@ -35,6 +35,7 @@ internal enum class GalleryDestination {
     RecentlyDeleted,
     Documents,
     UsefulScreenshots,
+    PhotoReview,
     Moments,
     AlbumCreator,
     PhotoEditor,

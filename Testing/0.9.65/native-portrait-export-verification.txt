@@ -1,0 +1,2 @@
+/storage/emulated/0/Pictures/Native Gallery Edits/Edited_1796605477807_GalleryPortraitQA_71447e9942c24c35a41703b59ebb1f18.jpg: 1 file pulled, 0 skipped. 0.9 MB/s (159779 bytes in 0.163s)
+PASS: optimized native portrait export; 798 x 1024, blue background, 35:45 framing.

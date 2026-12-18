@@ -1,0 +1,56 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.0.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.experimental.lint.version=8.13.0' is experimental.
+Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preBenchmarkBuild UP-TO-DATE
+> Task :app:checkBenchmarkAarMetadata UP-TO-DATE
+> Task :app:generateBenchmarkResValues UP-TO-DATE
+> Task :app:mapBenchmarkSourceSetPaths UP-TO-DATE
+> Task :app:generateBenchmarkResources UP-TO-DATE
+> Task :app:mergeBenchmarkResources UP-TO-DATE
+> Task :app:packageBenchmarkResources UP-TO-DATE
+> Task :app:parseBenchmarkLocalResources UP-TO-DATE
+> Task :app:createBenchmarkCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksBenchmark UP-TO-DATE
+> Task :app:processBenchmarkMainManifest UP-TO-DATE
+> Task :app:processBenchmarkManifest UP-TO-DATE
+> Task :app:processBenchmarkManifestForPackage UP-TO-DATE
+> Task :app:processBenchmarkResources UP-TO-DATE
+> Task :app:compileBenchmarkKotlin UP-TO-DATE
+> Task :app:javaPreCompileBenchmark UP-TO-DATE
+> Task :app:compileBenchmarkJavaWithJavac NO-SOURCE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:generateBenchmarkLintReportModel UP-TO-DATE
+> Task :app:bundleBenchmarkClassesToCompileJar UP-TO-DATE
+> Task :app:preBenchmarkUnitTestBuild UP-TO-DATE
+> Task :app:generateBenchmarkUnitTestLintModel UP-TO-DATE
+> Task :app:lintAnalyzeBenchmark
+> Task :app:lintAnalyzeBenchmarkUnitTest
+
+> Task :app:lintReportBenchmark
+Wrote HTML report to file:///F:/App/Gallery/app/build/reports/lint-results-benchmark.html
+
+> Task :app:lintBenchmark
+> Task :app:generateBenchmarkLintVitalReportModel
+> Task :app:lintVitalAnalyzeBenchmark
+> Task :app:lintVitalReportBenchmark SKIPPED
+> Task :app:lintVitalBenchmark SKIPPED
+> Task :app:mergeBenchmarkJniLibFolders UP-TO-DATE
+> Task :app:mergeBenchmarkNativeLibs UP-TO-DATE
+> Task :app:stripBenchmarkDebugSymbols UP-TO-DATE
+> Task :app:extractBenchmarkNativeSymbolTables UP-TO-DATE
+> Task :app:mergeBenchmarkNativeDebugMetadata NO-SOURCE
+> Task :app:checkBenchmarkDuplicateClasses UP-TO-DATE
+> Task :app:mergeBenchmarkArtProfile UP-TO-DATE
+> Task :app:expandBenchmarkArtProfileWildcards
+> Task :app:mergeBenchmarkGeneratedProguardFiles UP-TO-DATE
+> Task :app:processBenchmarkJavaRes UP-TO-DATE
+> Task :app:mergeBenchmarkJavaResource UP-TO-DATE
+> Task :app:mergeBenchmarkStartupProfile UP-TO-DATE
+> Task :app:minifyBenchmarkWithR8

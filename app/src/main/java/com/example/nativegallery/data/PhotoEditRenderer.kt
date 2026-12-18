@@ -68,6 +68,7 @@ internal fun photoFilterMatrix(filter: PhotoEditFilter, strength: Float = 1f): C
 
 /** The same renderer serves preview and export. Scratch storage is reused between preview frames. */
 internal class PhotoEditRenderer(private val source: Bitmap) {
+    var portraitMask: Bitmap? = null
     private val working = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
     fun render(recipe: PhotoEditRecipe, target: Bitmap? = null, checkpoint: () -> Unit = {}): Bitmap {
         checkpoint()
@@ -99,6 +100,12 @@ internal class PhotoEditRenderer(private val source: Bitmap) {
             }
         }
         if (adjustments.sharpness > 0f) sharpen(working, adjustments.sharpness.coerceIn(0f,1f), checkpoint)
+        recipe.backgroundColor?.let { background ->
+            val mask = requireNotNull(portraitMask) { "The portrait mask is not ready." }
+            canvas.drawBitmap(mask, null, Rect(0, 0, working.width, working.height),
+                Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+            canvas.drawColor(background, PorterDuff.Mode.DST_OVER)
+        }
         recipe.strokes.forEach { stroke -> checkpoint(); drawPhotoMarkup(canvas, working, stroke) }
         val geometry = PhotoEditGeometry.create(working.width, working.height, recipe)
         val output = target?.takeIf { !it.isRecycled && it.width == geometry.width && it.height == geometry.height }

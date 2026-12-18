@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -118,7 +119,9 @@ fun RecentlyDeletedScreen(
     onRestoreSelected: (List<RecentlyDeletedMedia>) -> Unit,
     onDeleteForeverSelected: (List<RecentlyDeletedMedia>) -> Unit,
     contentPadding: PaddingValues,
-    gridColumns: Int = 4
+    gridColumns: Int = 4,
+    title: String = "Recently deleted",
+    headerActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var selectedMediaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -241,12 +244,13 @@ fun RecentlyDeletedScreen(
                         .padding(horizontal = 10.dp)
                 ) {
                     GalleryScreenHeader(
-                        title = "Recently deleted",
+                        title = title,
                         subtitle = "%1$,d items · Kept for 30 days".format(deletedItems.size),
                         onBack = onBack,
                         leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
                         leadingContentDescription = "Back",
                         trailingContent = {
+                            headerActions?.invoke(this)
                             if (!isSelectionMode) {
                                 IconButton(
                                     enabled = deletedItems.isNotEmpty(),
@@ -285,7 +289,7 @@ fun RecentlyDeletedScreen(
                     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 64.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Filled.DeleteForever, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Recently deleted is empty", style = MaterialTheme.typography.titleMedium)
+                        Text("$title is empty", style = MaterialTheme.typography.titleMedium)
                         Text("Photos and videos you delete will appear here for 30 days.",
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)

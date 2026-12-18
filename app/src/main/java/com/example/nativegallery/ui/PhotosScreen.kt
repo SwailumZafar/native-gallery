@@ -181,6 +181,8 @@ fun PhotosScreen(
     onCompareSelected: (() -> Unit)? = null,
     onCollageSelected: (() -> Unit)? = null,
     onRefresh: () -> Unit = {},
+    refreshStyle: com.example.nativegallery.data.GalleryRefreshStyle = com.example.nativegallery.data.GalleryRefreshStyle.SyncSpin,
+    refreshAction: (suspend () -> Boolean)? = null,
     onOpenSettings: () -> Unit = {},
     onMediaBoundsChanged: (MediaItem, Rect) -> Unit = { _, _ -> },
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -242,10 +244,15 @@ fun PhotosScreen(
     val currentOnGridColumnsChange by rememberUpdatedState(onGridColumnsChange)
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    var searchFocusJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val searchIsActive by rememberUpdatedState(isActive)
     var isSearchVisible by rememberSaveable { mutableStateOf(searchQuery.isNotBlank()) }
     val isRefreshing = remember { mutableStateOf(false) }
 
     BackHandler(enabled = isActive && isSearchVisible) {
+        searchFocusJob?.cancel()
+        searchFocusManager.clearFocus()
         keyboardController?.hide()
         onSearchQueryChange("")
         isSearchVisible = false
@@ -334,15 +341,10 @@ fun PhotosScreen(
                 }
             }
     ) {
-        PullToRefreshBox(
-            isRefreshing = isRefreshing.value,
+        com.example.nativegallery.ui.components.GalleryRefreshBox(
+            style = refreshStyle,
             onRefresh = {
-                isRefreshing.value = true
-                onRefresh()
-                coroutineScope.launch {
-                    delay(800)
-                    isRefreshing.value = false
-                }
+                refreshAction?.invoke() ?: run { onRefresh(); true }
             },
             modifier = Modifier.fillMaxSize()
         ) {
@@ -405,14 +407,19 @@ fun PhotosScreen(
                             isSearchVisible = isSearchVisible,
                             onSearchClick = {
                                 isSearchVisible = true
-                                coroutineScope.launch {
+                                searchFocusJob?.cancel()
+                                searchFocusJob = coroutineScope.launch {
                                     listState.animateScrollToItem(0)
-                                    delay(120)
-                                    searchFocusRequester.requestFocus()
-                                    keyboardController?.show()
+                                    repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+                                    if (isSearchVisible && searchIsActive) {
+                                        searchFocusRequester.requestFocus()
+                                        keyboardController?.show()
+                                    }
                                 }
                             },
                             onCloseSearch = {
+                                searchFocusJob?.cancel()
+                                searchFocusManager.clearFocus()
                                 keyboardController?.hide()
                                 onSearchQueryChange("")
                                 isSearchVisible = false
@@ -548,7 +555,7 @@ private fun PicturesHeader(
                     photoPart
                 } else if (allVideosCount > 0) {
                     videoPart
-                } else ""
+                } else "0 Photos"
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -581,6 +588,8 @@ private fun PicturesHeader(
                     if (mediaSummary.isNotBlank()) {
                         Text(
                             text = mediaSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .padding(top = 6.dp)
                                 .graphicsLayer {

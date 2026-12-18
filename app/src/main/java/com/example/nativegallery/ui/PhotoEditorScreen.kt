@@ -47,11 +47,12 @@ import kotlin.math.*
 
 private enum class EditorTool(val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Adjust("Adjust",Icons.Default.Tune), Crop("Crop",Icons.Default.Crop), Filters("Filters",Icons.Default.Filter),
-    Markup("Markup",Icons.Default.Draw), Privacy("Privacy",Icons.Default.BlurOn)
+    Markup("Markup",Icons.Default.Draw), Privacy("Privacy",Icons.Default.BlurOn),
+    Background("Portrait",Icons.Default.Portrait)
 }
 private enum class EditorCropPreset(val title: String,val ratio: Float?) {
     Free("Free",null), Original("Original",null), Square("1:1",1f), Portrait("4:5",4f/5), Story("9:16",9f/16),
-    Standard("4:3",4f/3), Wide("16:9",16f/9)
+    Standard("4:3",4f/3), Wide("16:9",16f/9), Passport("35 × 45 mm",35f/45), IdCard("33 × 48 mm",33f/48)
 }
 
 @Composable
@@ -81,6 +82,9 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     var preview by remember(mediaItem.id) {mutableStateOf<EditorPreviewFrame?>(null)}
     var reference by remember(mediaItem.id) {mutableStateOf<EditorPreviewFrame?>(null)}
     var updating by remember {mutableStateOf(false)}
+    var portraitReady by remember(mediaItem.id) {mutableStateOf(false)}
+    var portraitBusy by remember {mutableStateOf(false)}
+    var portraitAttempt by remember {mutableIntStateOf(0)}
     var split by remember {mutableStateOf(false)}
     var splitPosition by remember {mutableFloatStateOf(.5f)}
     var originalHeld by remember {mutableStateOf(false)}
@@ -88,6 +92,19 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     var pendingMark by remember {mutableStateOf<PhotoEditStroke?>(null)}
     val scope=rememberCoroutineScope()
     val cropMode=tool==EditorTool.Crop
+
+    LaunchedEffect(tool,session,portraitAttempt) {
+        val engine=session ?: return@LaunchedEffect
+        if(tool!=EditorTool.Background || portraitReady) return@LaunchedEffect
+        portraitBusy=true;error=null
+        try {
+            val mask=PortraitSegmentation.createMask(engine.source)
+            engine.setPortraitMask(mask)
+            portraitReady=true
+        } catch(cancelled:CancellationException) {throw cancelled}
+        catch(failure:Exception) {error=failure.message ?: "Could not separate the person. Try another portrait."}
+        finally {portraitBusy=false}
+    }
 
     LaunchedEffect(mediaItem.id) {
         val source=repository.loadPreview(mediaItem)
@@ -113,7 +130,7 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             finally {updating=false}
         }
     }
-    val referenceRecipe=displayRecipe.copy(filter=PhotoEditFilter.Original,filterStrength=1f,adjustments=PhotoAdjustments(),strokes=emptyList())
+    val referenceRecipe=displayRecipe.copy(filter=PhotoEditFilter.Original,filterStrength=1f,adjustments=PhotoAdjustments(),strokes=emptyList(),backgroundColor=null)
     LaunchedEffect(session,referenceRecipe,split) {
         val engine=session ?: return@LaunchedEffect
         if(!split) return@LaunchedEffect
@@ -219,7 +236,7 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             }
             if(frame!=null) {
                 AnimatedContent(frame,Modifier.fillMaxSize(),
-                    contentKey={listOf(it.recipe.rotationDegrees,it.recipe.flipHorizontal,it.recipe.flipVertical,it.recipe.cropRect)},
+                    contentKey={listOf(it.recipe.rotationDegrees,it.recipe.flipHorizontal,it.recipe.flipVertical,it.recipe.cropRect,it.recipe.backgroundColor)},
                     transitionSpec={(fadeIn(tween(180))+scaleIn(tween(180),initialScale=.985f)) togetherWith fadeOut(tween(140))},label="editor-geometry") { shown ->
                     DisposableEffect(shown.bitmap) {session?.retain(shown.bitmap);onDispose {session?.release(shown.bitmap)}}
                     Image(shown.bitmap.asImageBitmap(),"Edited photo",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
@@ -259,7 +276,12 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             // dark dip halfway through a press/release, even when the photos match.
             if(source!=null) Image(source.asImageBitmap(),"Original photo",Modifier.fillMaxSize().graphicsLayer {alpha=holdAlpha}.background(Color.Black),contentScale=ContentScale.Fit)
             Box(touchModifier)
-            if(cropMode && frame!=null) EditorCropOverlay(frame.bitmap.width.toFloat()/frame.bitmap.height,draftCrop,true) {draftCrop=it;cropPreset=EditorCropPreset.Free}
+            if(cropMode && frame!=null) {
+                val locked = cropPreset == EditorCropPreset.Passport || cropPreset == EditorCropPreset.IdCard ||
+                    (recipe.backgroundColor != null && cropPreset == EditorCropPreset.Square)
+                EditorCropOverlay(frame.bitmap.width.toFloat()/frame.bitmap.height,draftCrop,true,
+                    lockedAspect = if(locked) cropPreset.ratio else null) { draftCrop=it;if(!locked) cropPreset=EditorCropPreset.Free }
+            }
             if(!cropMode && source!=null) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Surface(Modifier.weight(1f,fill=false).heightIn(min=44.dp)
                     .semantics(mergeDescendants=true) {contentDescription="Hold original";role=Role.Button}
@@ -290,6 +312,36 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             transitionSpec={(fadeIn(tween(160))+slideInVertically(spring(stiffness=550f)){it/12}) togetherWith (fadeOut(tween(100))+slideOutVertically(tween(120)){-it/16})},label="editor-tools") { active ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=6.dp)) {
                 when(active) {
+                    EditorTool.Background -> {
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            if(portraitBusy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                            Text(if(portraitBusy) "Separating the person…" else "Portrait background",style=MaterialTheme.typography.labelLarge)
+                            if(!portraitBusy && !portraitReady) TextButton({portraitAttempt++}) {Text("Try again")}
+                        }
+                        EditorChoices {
+                            FilterChip(recipe.backgroundColor==null,{state.commit(recipe.copy(backgroundColor=null))},label={Text("Original")})
+                            listOf("White" to 0xffffffff.toInt(),"Blue" to 0xff4388c7.toInt(),"Red" to 0xffc74343.toInt(),
+                                "Light gray" to 0xffe5e7eb.toInt(),"Cream" to 0xfff3eadc.toInt()).forEach { (name,color) ->
+                                FilterChip(recipe.backgroundColor==color,{state.commit(recipe.copy(backgroundColor=color))},enabled=portraitReady,
+                                    label={Text(name)},leadingIcon={Box(Modifier.size(14.dp).background(Color(color),CircleShape)
+                                        .border(1.dp,MaterialTheme.colorScheme.outlineVariant,CircleShape))})
+                            }
+                        }
+                        val sourceAspect=(session?.source?.width ?: 1).toFloat()/(session?.source?.height ?: 1)
+                        val rotated=if(((recipe.rotationDegrees/90) and 1)==1) 1f/sourceAspect else sourceAspect
+                        EditorChoices {
+                            listOf("Original frame" to null,"35 × 45 mm" to 35f/45f,"2 × 2 in" to 1f,"33 × 48 mm" to 33f/48f).forEach { (name,ratio) ->
+                                val crop=ratio?.let {normalizedCropRectForAspect(rotated,it)}
+                                val current=recipe.cropRect
+                                val selected=if(ratio==null) current==null else current!=null &&
+                                    abs(rotated*(current.right-current.left)/(current.bottom-current.top)-ratio)<.005f
+                                FilterChip(selected,{state.commit(recipe.copy(cropRect=crop))},label={Text(name)})
+                            }
+                            TextButton({selectTool(EditorTool.Crop)}) {Text("Adjust framing")}
+                        }
+                        Text("Use Adjust framing to position the portrait inside your chosen size.",style=MaterialTheme.typography.bodySmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     EditorTool.Adjust -> {
                         EditorChoices {PhotoAdjustment.entries.forEach { choice ->FilterChip(adjustment==choice,{state.finishInteraction();adjustment=choice},modifier=Modifier.semantics {contentDescription="${choice.label} adjustment"},label={Text(choice.label)})} }
                         EditorSlider(adjustment.label,adjustment.value(recipe.adjustments),adjustment.range,

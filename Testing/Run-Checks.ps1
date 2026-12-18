@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Video','Collage','All','Packaged','Resume','Launch','Intro','Interaction','Refinements')][string]$Check = 'All',
+    [ValidateSet('Video','Collage','All','Packaged','Resume','Launch','Intro','Interaction','Refinements','Motion','PhotoTools','Refresh','Review')][string]$Check = 'All',
     [string]$Version,
     [string]$InspectAlbum,
     [string]$InspectTitle,
@@ -9,7 +9,7 @@ param(
     [string]$AdbPath = (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')
 )
 $ErrorActionPreference = 'Stop'
-$version = if ($Version) { $Version } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
+$version = if ($Version) { $Version } elseif ($Check -eq 'Review') { '0.9.69' } elseif ($Check -eq 'Refresh') { '0.9.66' } elseif ($Check -eq 'PhotoTools') { '0.9.65' } elseif ($Check -eq 'Motion') { '0.9.64' } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
 $artifacts = Join-Path $PSScriptRoot $version
 if (-not (Test-Path -LiteralPath $AdbPath)) { throw "ADB was not found: $AdbPath" }
 if (-not $Device) {
@@ -42,7 +42,7 @@ function Install-MatchingApk([string]$file, [string]$package) {
 }
 Install-MatchingApk $app 'com.swailumzafar.nativegallery'
 Install-MatchingApk $helper 'com.swailumzafar.nativegallery.test'
-if ($Check -eq 'Refinements') {
+if ($Check -in @('Refinements', 'Motion', 'PhotoTools', 'Refresh', 'Review')) {
     # Keep a retained MainActivity's background scan policy out of isolated fixture tests.
     & $AdbPath -P $AdbPort -s $Device shell am force-stop 'com.swailumzafar.nativegallery'
 }
@@ -66,8 +66,11 @@ if ($Check -eq 'Launch') {
     $resume = 'com.example.nativegallery.ui.GalleryResumePreviewDeviceTest,com.example.nativegallery.ui.PhotoPreviewGeometryDeviceTest,com.example.nativegallery.ui.PhotoLaneIntroDeviceTest,com.example.nativegallery.ui.GalleryResumeUiDeviceTest,com.example.nativegallery.ui.LiveMediaArrivalTest,com.example.nativegallery.ui.GalleryResumeRevisionTest,com.example.nativegallery.ui.GalleryArrivalDeviceTest,com.example.nativegallery.ui.AlbumRowActivationTest,com.example.nativegallery.ui.GalleryImagePerformanceTest,com.example.nativegallery.ui.PeopleTransitionSourceTest'
     $intro = 'com.example.nativegallery.ui.PhotoLaneIntroDeviceTest,com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest'
     $interaction = "com.example.nativegallery.ui.LockedMediaSourceDeviceTest,com.example.nativegallery.data.PhotoAnalysisSchedulingTest,$intro,com.example.nativegallery.ui.GalleryImagePerformanceTest,com.example.nativegallery.ui.GalleryResumeRevisionTest"
-    $refinements = "$intro,com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest,com.example.nativegallery.ui.PhotoFilterBarTest,com.example.nativegallery.ui.GalleryRefinementDeviceTest,com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentCardsHaveCleanPreviewsWithoutOverflowMenus,com.example.nativegallery.data.PhotoAnalysisSchedulingTest,com.example.nativegallery.data.PhotoAnalysisPerformanceTest#coldAndCachedScanning"
-    $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } 'Refinements' { $refinements } }
+    $refinements = "$intro,com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest,com.example.nativegallery.ui.PhotoFilterBarTest,com.example.nativegallery.ui.GalleryRefinementDeviceTest,com.example.nativegallery.ui.GalleryRegressionDeviceTest,com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections,com.example.nativegallery.ui.UsefulFeaturesUiTest#documentCardsHaveCleanPreviewsWithoutOverflowMenus,com.example.nativegallery.data.PhotoAnalysisSchedulingTest,com.example.nativegallery.data.PhotoAnalysisPerformanceTest#coldAndCachedScanning"
+    $motion = "$refinements,com.example.nativegallery.ui.RefreshAndSearchDeviceTest,com.example.nativegallery.ui.UsefulFeaturesUiTest#screenshotGridShowsUnscannedCapturesAndPreservesScrollAfterDetails,com.example.nativegallery.ui.GallerySettingsSheetTest"
+    $photoTools = 'com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest,com.example.nativegallery.ui.RefreshAndSearchDeviceTest,com.example.nativegallery.data.PhotoEditorRenderingTest,com.example.nativegallery.ui.PhotoEditorUiTest'
+    $review = 'com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#actualSwipesUndoAndTrashReviewNeverDeleteUntilConfirmation,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#albumAndIndividualPhotoSelectionScopeTheReview,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#sharedTrashShowsConfirmedPhotosAndVideosRestoresAndPreservesTheReview,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#rapidShortFlicksKeepAndTrashWithoutWaitingForThePreviousExit,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#systemBackClosesTheViewerThenTrashThenPausesTheDeckWithoutLosingProgress,com.example.nativegallery.ui.GalleryPolishTest#recentlyDeletedEmptyStateRendersAndLauncherScalesCleanly'
+    $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } 'Refinements' { $refinements } 'Motion' { $motion } 'PhotoTools' { $photoTools } 'Refresh' { 'com.example.nativegallery.ui.RefreshAndSearchDeviceTest' } 'Review' { $review } }
     & $AdbPath -P $AdbPort -s $Device shell am instrument -w -r -e class $classes 'com.swailumzafar.nativegallery.test/androidx.test.runner.AndroidJUnitRunner' 2>&1 | Tee-Object -FilePath $log
 }
 $text = Get-Content -LiteralPath $log -Raw

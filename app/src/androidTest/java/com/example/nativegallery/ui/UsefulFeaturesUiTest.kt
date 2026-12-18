@@ -454,6 +454,7 @@ class UsefulFeaturesUiTest {
         val model = ScreenshotsViewModel(app, databaseName); own(model)
         rule.setContent { GalleryTheme { UsefulScreenshotsScreen(captures, {}, { _, _, _ -> }, model) } }
         rule.waitUntil(10_000) { model.uiState.value.entries.size == captures.size }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("screenshot-card-capture-0").fetchSemanticsNodes().isNotEmpty() }
         for (index in 0..3) rule.onNodeWithContentDescription("Screenshot $index.jpg").assertIsDisplayed()
         val grid = rule.onNodeWithTag("screenshot-grid")
         grid.performScrollToNode(hasTestTag("screenshot-card-capture-12"))

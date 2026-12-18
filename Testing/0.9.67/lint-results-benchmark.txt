@@ -1,0 +1,593 @@
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:100: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:109: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:124: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+
+   Explanation for issues of type "ApplySharedPref":
+   Consider using apply() instead of commit on shared preferences. Whereas
+   commit blocks and writes its data to persistent storage immediately, apply
+   will handle it in the background.
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PlacesScreen.kt:437: Warning: Field requires API level 29 (current min is 26): android.Manifest.permission#ACCESS_MEDIA_LOCATION [InlinedApi]
+                                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                                                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "InlinedApi":
+   This check scans through all the Android API field references in the
+   application and flags certain constants, such as static final integers and
+   Strings, which were introduced in later versions. These will actually be
+   copied into the class files rather than being referenced, which means that
+   the value is available even when running on older devices. In some cases
+   that's fine, and in other cases it can result in a runtime crash or
+   incorrect behavior. It depends on the context, so consider the code
+   carefully and decide whether it's safe and can be suppressed or whether the
+   code needs to be guarded.
+
+   If you really want to use this API and don't need to support older devices
+   just set the minSdkVersion in your build.gradle or AndroidManifest.xml
+   files.
+
+   If your code is deliberately accessing newer APIs, and you have ensured
+   (e.g. with conditional execution) that this code will only ever be called
+   on a supported platform, then you can annotate your class or method with
+   the @TargetApi annotation specifying the local minimum SDK to apply, such
+   as @TargetApi(11), such that this check considers 11 rather than your
+   manifest file's minimum SDK as the required API level.
+
+F:\App\Gallery\app\build.gradle.kts:38: Warning: Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the android.os.Build.VERSION_CODES javadoc for details. [OldTargetApi]
+        targetSdk = 36
+        ~~~~~~~~~~~~~~
+
+   Explanation for issues of type "OldTargetApi":
+   When your application or sdk runs on a version of Android that is more
+   recent than your targetSdkVersion specifies that it has been tested with,
+   various compatibility modes kick in. This ensures that your application
+   continues to work, but it may look out of place. For example, if the
+   targetSdkVersion is less than 14, your app may get an option button in the
+   UI.
+
+   To fix this issue, set the targetSdkVersion to the highest available value.
+   Then test your app to make sure everything works correctly. You may want to
+   consult the compatibility notes to see what changes apply to each version
+   you are adding support for:
+   https://developer.android.com/reference/android/os/Build.VERSION_CODES.html
+   as well as follow this guide:
+   https://developer.android.com/distribute/best-practices/develop/target-sdk.
+   html
+
+   https://developer.android.com/distribute/best-practices/develop/target-sdk.html
+
+F:\App\Gallery\app\src\main\AndroidManifest.xml:33: Warning: Attribute enableOnBackInvokedCallback is only used in API level 33 and higher (current min is 26) [UnusedAttribute]
+        android:enableOnBackInvokedCallback="true"
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\AndroidManifest.xml:40: Warning: Attribute shell is only used in API level 29 and higher (current min is 26) [UnusedAttribute]
+        <profileable android:shell="true" />
+                     ~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedAttribute":
+   This check finds attributes set in XML files that were introduced in a
+   version newer than the oldest version targeted by your application (with
+   the minSdkVersion attribute).
+
+   This is not an error; the application will simply ignore the attribute.
+   However, if the attribute is important to the appearance or functionality
+   of your application, you should consider finding an alternative way to
+   achieve the same result with only available attributes, and then you can
+   optionally create a copy of the layout in a layout-vNN folder which will be
+   used on API NN or higher where you can take advantage of the newer
+   attribute.
+
+   Note: This check does not only apply to attributes. For example, some tags
+   can be unused too, such as the new <tag> element in layouts introduced in
+   API 21.
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\BackgroundScanReadiness.kt:78: Warning: Use of REQUEST_IGNORE_BATTERY_OPTIMIZATIONS violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html [BatteryLife]
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
+                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "BatteryLife":
+   This issue flags code that either
+   * negatively affects battery life, or
+   * uses APIs that have recently changed behavior to prevent background tasks
+   from consuming memory and battery excessively.
+
+   Generally, you should be using WorkManager instead.
+
+   For more details on how to update your code, please see
+   https://developer.android.com/topic/performance/background-optimization
+
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MediaManagementAccess.kt:112: Warning: Consider adding a <queries> declaration to your manifest when calling this method; see https://g.co/dev/packagevisibility for details [QueryPermissionsNeeded]
+                .resolveActivity(appContext.packageManager) != null
+                 ~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "QueryPermissionsNeeded":
+   Apps that target Android 11 cannot query or interact with other installed
+   apps by default. If you need to query or interact with other installed
+   apps, you may need to add a <queries> declaration in your manifest.
+
+   As a corollary, the methods PackageManager#getInstalledPackages and
+   PackageManager#getInstalledApplications will no longer return information
+   about all installed apps. To query specific apps or types of apps, you can
+   use methods like PackageManager#getPackageInfo or
+   PackageManager#queryIntentActivities.
+
+   https://g.co/dev/packagevisibility
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\ScanWatchdogJobService.kt:11: Warning: Specify a valid range of job id's for WorkManager to use. [SpecifyJobSchedulerIdRange from androidx.work]
+class ScanWatchdogJobService : JobService() {
+      ~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "SpecifyJobSchedulerIdRange":
+   When using JobScheduler APIs directly, WorkManager requires that developers
+   specify a range of JobScheduler ids that are safe for WorkManager to use so
+   the `id`s do not collide. 
+   For more information look at
+   androidx.work.Configuration.Builder.setJobSchedulerJobIdRange(int, int).
+
+   Vendor: Android Open Source Project
+   Identifier: androidx.work
+   Feedback: https://issuetracker.google.com/issues/new?component=409906
+
+F:\App\Gallery\app\build.gradle.kts:125: Warning: A newer version of androidx.media3:media3-exoplayer than 1.10.1 is available: 1.11.1 [GradleDependency]
+    implementation("androidx.media3:media3-exoplayer:1.10.1")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\build.gradle.kts:126: Warning: A newer version of androidx.media3:media3-ui than 1.10.1 is available: 1.11.1 [GradleDependency]
+    implementation("androidx.media3:media3-ui:1.10.1")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\build.gradle.kts:139: Warning: A newer version of androidx.test.ext:junit than 1.2.1 is available: 1.3.0 [GradleDependency]
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\build.gradle.kts:140: Warning: A newer version of androidx.test:runner than 1.6.2 is available: 1.7.0 [GradleDependency]
+    androidTestImplementation("androidx.test:runner:1.6.2")
+                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "GradleDependency":
+   This detector looks for usages of libraries where the version you are using
+   is not the current stable release. Using older versions is fine, and there
+   are cases where you deliberately want to stick with an older version.
+   However, you may simply not be aware that a more recent version is
+   available, and that is what this lint check helps find.
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\AlbumsScreen.kt:2189: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier
+    ~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\CollageControls.kt:118: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+internal fun CollageAction(label: String, enabled: Boolean = true, modifier: Modifier = Modifier,
+                                                                   ~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\GalleryApp.kt:6041: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier
+    ~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotosScreen.kt:827: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier
+    ~~~~~~~~
+
+   Explanation for issues of type "ModifierParameter":
+   The first (or only) Modifier parameter in a Composable function should
+   follow the following rules:
+   - Be named modifier
+   - Have a type of Modifier
+   - Either have no default value, or have a default value of Modifier
+   - If optional, be the first optional parameter in the parameter list
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.ui
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+F:\App\Gallery\app\build.gradle.kts:48: Warning: Missing x86_64 ABI support for ChromeOS [ChromeOsAbiSupport]
+        targetDeviceAbi?.let { abi -> ndk { abiFilters += abi } }
+                                                          ~~~
+
+   Explanation for issues of type "ChromeOsAbiSupport":
+   To properly support ChromeOS, your Android application should have an x86
+   and/or x86_64 binary as part of the build configuration. To fix the issue,
+   ensure your files are properly optimized for ARM; the binary translator
+   will then ensure compatibility with x86. Alternatively, add an abiSplit for
+   x86 within your build.gradle file and create the required x86
+   dependencies.
+
+   https://developer.android.com/ndk/guides/abis
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\GalleryApp.kt:5366: Warning: Unnecessary; SDK_INT is always >= 33 [ObsoleteSdkInt]
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ObsoleteSdkInt":
+   This check flags version checks that are not necessary, because the
+   minSdkVersion (or surrounding known API level) is already at least as high
+   as the version checked for.
+
+   Similarly, it also looks for resources in -vNN folders, such as values-v14
+   where the version qualifier is less than or equal to the minSdkVersion,
+   where the contents should be merged into the best folder.
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\AlbumsScreen.kt:1820: Hint: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var lastColumns by remember(album.id) { mutableStateOf(columns) }
+                                            ~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\DocumentPhotosScreen.kt:84: Hint: Prefer mutableFloatStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    ) else remember { mutableStateOf(0f) }
+                      ~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoViewerOverlay.kt:2498: Hint: Prefer mutableLongStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var pendingSeekStartedAt by remember(uri) { mutableStateOf(0L) }
+                                                ~~~~~~~~~~~~~~
+
+   Explanation for issues of type "AutoboxingStateCreation":
+   Calling mutableStateOf<T>() when T is either backed by a primitive type on
+   the JVM or is a value class results in a state implementation that requires
+   all state values to be boxed. This usually causes an additional allocation
+   for each state write, and adds some additional work to auto-unbox values
+   when reading the value of the state. Instead, prefer to use a specialized
+   primitive state implementation for Int, Long, Float, and Double when the
+   state does not need to track null values and does not override the default
+   SnapshotMutationPolicy. See mutableIntStateOf(), mutableLongStateOf(),
+   mutableFloatStateOf(), and mutableDoubleStateOf() for more information.
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.runtime
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\AlbumsScreen.kt:690: Warning: Frequently changing state should not be directly read in composable function [FrequentlyChangedStateReadInComposition from androidx.compose.foundation]
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\AlbumsScreen.kt:690: Warning: Frequently changing state should not be directly read in composable function [FrequentlyChangedStateReadInComposition from androidx.compose.foundation]
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "FrequentlyChangedStateReadInComposition":
+   This property is observable and is updated after every scroll or remeasure.
+   If you use it in the composable function directly, it will be recomposed on
+   every change, causing potential performance issues including infinity
+   recomposition loops. Prefer wrapping it with derivedStateOf to use
+   calculation based on this property in composition or collect changes inside
+   LaunchedEffect instead.
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.foundation
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntroSurfaceView.kt:21: Warning: Custom view PhotoLaneIntroSurfaceView is missing constructor used by tools: (Context) or (Context,AttributeSet) or (Context,AttributeSet,int) [ViewConstructor]
+internal class PhotoLaneIntroSurfaceView(
+               ~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ViewConstructor":
+   Some layout tools (such as the Android layout editor) need to find a
+   constructor with one of the following signatures:
+   * View(Context context)
+   * View(Context context, AttributeSet attrs)
+   * View(Context context, AttributeSet attrs, int defStyle)
+
+   If your custom view needs to perform initialization which does not apply
+   when used in a layout editor, you can surround the given code with a check
+   to see if View#isInEditMode() is false, since that method will return false
+   at runtime but true within a user interface editor.
+
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\AlbumArrangementRepository.kt:150: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\BackgroundScanReadiness.kt:76: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+        val packageUri = Uri.parse("package:${context.packageName}")
+                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\CollageMakerScreen.kt:543: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\CollageMakerScreen.kt:570: Warning: Use the KTX extension function Canvas.withClip instead? [UseKtx]
+                    canvas.save()
+                    ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\CollageMakerScreen.kt:604: Warning: Use the KTX extension function Canvas.withClip instead? [UseKtx]
+    canvas.save()
+    ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\DocumentPhotoRepository.kt:67: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        check(categoryCorrections.edit().putString(mediaId, category.name).commit()) { "Category could not be saved" }
+              ~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\DocumentPhotoRepository.kt:453: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            migrationPreferences.edit()
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\DocumentPhotoRepository.kt:473: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            migrationPreferences.edit()
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\FavoritesRepository.kt:22: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\FavoritesRepository.kt:33: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\components\GalleryComponents.kt:1139: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+            Bitmap.createScaledBitmap(snapshot, (snapshot.width * scale).roundToInt(), (snapshot.height * scale).roundToInt(), true)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\components\GalleryComponents.kt:1155: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+                Bitmap.createScaledBitmap(snapshot, width, height, true)
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\components\GalleryComponents.kt:1312: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+                Bitmap.createScaledBitmap(source, (source.width * scale).roundToInt().coerceAtLeast(1),
+                ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\components\GalleryComponents.kt:1399: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+            Bitmap.createScaledBitmap(persisted, (persisted.width * scale).roundToInt().coerceAtLeast(1),
+            ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\GalleryNavigationRepository.kt:25: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit().putString("tab", location.selectedTab.name)
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\GallerySettingsRepository.kt:98: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenAlbumsRepository.kt:25: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenMediaRepository.kt:26: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:34: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            preferences.edit()
+            ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:94: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:106: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:113: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:223: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        return preferences.edit().putInt(PIN_VERSION_KEY, CurrentCredentialVersion)
+               ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:242: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+    fun removeDecoyPin() { preferences.edit().remove("decoy_hash").remove("decoy_salt").apply() }
+                           ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:246: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+    fun rememberVaultView(decoy: Boolean) { preferences.edit().putBoolean("last_vault_was_decoy", decoy).apply() }
+                                            ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:247: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+    fun addDecoyMedia(ids: Set<String>) { preferences.edit().putStringSet("decoy_media_ids", decoyMediaIds() + ids).apply() }
+                                          ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\HiddenSecurityRepository.kt:248: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+    fun clearDecoyMedia() { preferences.edit().remove("decoy_media_ids").apply() }
+                            ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\LocalPhotoAnalysis.kt:110: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+                                val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\LocalPhotoAnalysis.kt:294: Warning: Use the KTX function createBitmap instead? [UseKtx]
+        Bitmap.createBitmap(targetEdge, targetEdge, Bitmap.Config.ARGB_8888)
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\LockedMediaVaultRepository.kt:455: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val scaled = Bitmap.createScaledBitmap(
+                     ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\LockedMediaVaultRepository.kt:502: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        val editor = metadataPreferences.edit()
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\LockedMediaVaultRepository.kt:560: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        metadataPreferences.edit()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MediaPermissions.kt:38: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.applicationContext
+        ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MomentAnalysisRepository.kt:96: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransactionNonExclusive()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MomentAnalysisRepository.kt:301: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val labelerCanvasBitmap: Bitmap = Bitmap.createBitmap(LABELER_EDGE, LABELER_EDGE, Bitmap.Config.ARGB_8888)
+                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MomentAnalysisRepository.kt:332: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val scaled160: Bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\MomentRepository.kt:35: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        check(preferences.edit().putString("library", JSONObject().put("moments", array)
+              ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:167: Warning: Use the KTX function createBitmap instead? [UseKtx]
+        return Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888).also { cropBitmap = it }
+               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:194: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            preferences.edit().putBoolean("enabled", value).apply()
+            ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:199: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(value) { preferences.edit().putInt("minimum_photos", value.coerceAtLeast(1)).apply() }
+                     ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:209: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        val edit = preferences.edit()
+                   ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:221: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            val edit = preferences.edit()
+                       ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:316: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            preferences.edit().putInt("group_policy_version", FaceClusterIndex.POLICY_VERSION).apply()
+            ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:1202: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransactionNonExclusive()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PeopleRepository.kt:1224: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransactionNonExclusive()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoEditRenderer.kt:72: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    private val working = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoEditRenderer.kt:112: Warning: Use the KTX function createBitmap instead? [UseKtx]
+            ?: Bitmap.createBitmap(geometry.width, geometry.height, Bitmap.Config.ARGB_8888)
+               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoEditRenderer.kt:184: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val small=Bitmap.createBitmap(columns.coerceAtLeast(2),columns.coerceAtLeast(2),Bitmap.Config.ARGB_8888)
+              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoEditRenderer.kt:193: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val small=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888)
+              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoEditorRepository.kt:164: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+                    val scaled = Bitmap.createScaledBitmap(
+                                 ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoEditorScreen.kt:257: Warning: Use the KTX extension function Canvas.withSave instead? [UseKtx]
+                        val native=canvas.nativeCanvas;val save=native.save()
+                                                                ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoEditorState.kt:74: Warning: Use the KTX function createBitmap instead? [UseKtx]
+                ?: Bitmap.createBitmap(geometry.width,geometry.height,Bitmap.Config.ARGB_8888).also { created ->
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntro.kt:456: Warning: Use the KTX extension function Canvas.withTranslation instead? [UseKtx]
+                canvas.save()
+                ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntro.kt:509: Warning: Use the KTX extension function Canvas.withSave instead? [UseKtx]
+        canvas.save()
+        ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntro.kt:535: Warning: Use the KTX extension function Canvas.withClip instead? [UseKtx]
+        canvas.save()
+        ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntro.kt:671: Warning: Use the KTX extension function Canvas.withSave instead? [UseKtx]
+            canvas.save()
+            ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PhotoLaneIntro.kt:720: Warning: Use the KTX extension function Canvas.withClip instead? [UseKtx]
+            canvas.save()
+            ~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PhotoTextBatch.kt:328: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val sheet = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PlacesRepository.kt:503: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+            db.beginTransactionNonExclusive()
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PlacesRepository.kt:541: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            prefs.edit().clear().putBoolean(KEY_LEGACY_MIGRATED, true).apply()
+            ~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PlacesRepository.kt:543: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            prefs.edit().putBoolean(KEY_LEGACY_MIGRATED, true).apply()
+            ~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\PlacesScreen.kt:316: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                                val point = Uri.parse("geo:${cluster.latitude},${cluster.longitude}?z=13")
+                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PortraitMaskRefiner.kt:16: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val guideBitmap = Bitmap.createScaledBitmap(source, (source.width * factor).toInt().coerceAtLeast(1),
+                          ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PrivateSharingRepository.kt:135: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val small = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PrivateSharingRepository.kt:165: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val small = Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true)
+                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PrivateSharingRepository.kt:187: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\PrivateSharingRepository.kt:264: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransaction()
+        ~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\RecentlyDeletedRepository.kt:101: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\RecentlyDeletedRepository.kt:112: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\ScreenshotRepository.kt:234: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransactionNonExclusive()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\ScreenshotRepository.kt:264: Warning: Use the KTX extension function SQLiteDatabase.transaction instead? [UseKtx]
+        db.beginTransactionNonExclusive()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\SmartAlbumRepository.kt:31: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        preferences.edit().putString("rules", array.toString()).apply()
+        ~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\UnifiedMediaIndexCoordinator.kt:840: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.applicationContext
+        ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\UnifiedMediaIndexCoordinator.kt:1458: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\UnifiedMediaIndexCoordinator.kt:1532: Warning: Use the KTX function createBitmap instead? [UseKtx]
+                    ?: Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888).also { scratch1024 = it }
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\UnifiedMediaIndexCoordinator.kt:1534: Warning: Use the KTX function createBitmap instead? [UseKtx]
+                    ?: Bitmap.createBitmap(1280, 1280, Bitmap.Config.ARGB_8888).also { scratch1280 = it }
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\UnifiedMediaIndexCoordinator.kt:2216: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+    return Bitmap.createScaledBitmap(
+           ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\UsefulScreenshotsScreen.kt:121: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(action.value)))
+                                                                     ~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\UsefulScreenshotsScreen.kt:131: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${action.value}")))
+                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoDurationResolver.kt:130: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
+        ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoEditorRepository.kt:129: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+            reader.setDataSource(context, Uri.parse(clip.uri))
+                                          ~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoEditorRepository.kt:216: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                val reader = readers.getOrPut(clip.uri) { MediaMetadataRetriever().apply { setDataSource(context, Uri.parse(clip.uri)) } }
+                                                                                                                  ~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoEditorRepository.kt:271: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val result=Bitmap.createScaledBitmap(full,(full.width*scale).toInt().coerceAtLeast(1),(full.height*scale).toInt().coerceAtLeast(1),true)
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoEditorRepository.kt:278: Warning: Use the KTX function createBitmap instead? [UseKtx]
+        val base = Bitmap.createBitmap(320, max(2, (320f * first.height / first.width).toInt()), Bitmap.Config.ARGB_8888)
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoEditorRepository.kt:296: Warning: Use the KTX function createBitmap instead? [UseKtx]
+    private val bitmap = Bitmap.createBitmap(960, (960 / initial.outputAspect()).toInt().coerceIn(2, 3840), Bitmap.Config.ARGB_8888)
+                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoFrameDecoder.kt:343: Warning: Use the KTX extension function Bitmap.get instead? [UseKtx]
+                val pixel = bitmap.getPixel(x, y)
+                            ~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoFrameDecoder.kt:366: Warning: Use the KTX extension function Bitmap.get instead? [UseKtx]
+                val pixel = bitmap.getPixel(x, y)
+                            ~~~~~~~~~~~~~~~~~~~~~
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\data\VideoFrameDecoder.kt:448: Warning: Use the KTX extension function Bitmap.scale instead? [UseKtx]
+        val scaled = Bitmap.createScaledBitmap(
+                     ^
+F:\App\Gallery\app\src\main\java\com\example\nativegallery\ui\components\VideoThumbnailDecoder.kt:173: Warning: Use the KTX function createBitmap instead? [UseKtx]
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UseKtx":
+   The Android KTX libraries decorates the Android platform SDK as well as
+   various libraries with more convenient extension functions available from
+   Kotlin, allowing you to use default parameters, named parameters, and
+   more.
+
+   Available options:
+
+   **remove-defaults** (default is true):
+   Whether to skip arguments that match the defaults provided by the extension.
+
+   Extensions often provide default values for some of the parameters. For example:
+   ```kotlin
+   fun Path.readLines(charset: Charset = Charsets.UTF_8): List<String> { return Files.readAllLines(this, charset) }
+   ```
+   This lint check will by default automatically omit parameters that match the default, so if your code was calling
+
+   ```kotlin
+   Files.readAllLines(file, Charset.UTF_8)
+   ```
+   lint would replace this with
+   ```kotlin
+   file.readLines()
+   ```
+   rather than
+
+   ```kotlin
+   file.readLines(Charset.UTF_8
+   ```
+   You can turn this behavior off using this option.
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="remove-defaults" value="true" />
+       </issue>
+   </lint>
+   ```
+
+   **require-present** (default is true):
+   Whether to only offer extensions already available.
+
+   This option lets you only have lint suggest extension replacements if those extensions are already available on the class path (in other words, you're already depending on the library containing the extension method.)
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="require-present" value="true" />
+       </issue>
+   </lint>
+   ```
+
+0 errors, 112 warnings, 3 hints

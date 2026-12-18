@@ -43,4 +43,29 @@ class ScreenshotShelfTest {
         assertEquals(listOf("otp"), screenshotShelfEntries(entries, "Actions", "").map { it.media.id })
         assertEquals(listOf("otp"), screenshotShelfEntries(entries, "All", "").map { it.media.id })
     }
+
+    @Test fun collectionCountsExcludeCompletedItemsAndSectionsNeverDuplicateAPinnedCapture() {
+        val entries = listOf(entry("pin").copy(pinned = true, text = "Your OTP code is 482910"),
+            entry("receipt").copy(category = ScreenshotCategory.Receipts, indexed = true),
+            entry("follow").copy(followUp = LocalDate.now()),
+            entry("finished").copy(pinned = true, done = true, text = "Your OTP code is 123456"))
+        val summary = screenshotShelfSummary(entries)
+        assertEquals(1, summary.pinned); assertEquals(1, summary.actions)
+        assertEquals(1, summary.followUps); assertEquals(3, summary.useful)
+        val sections = screenshotShelfSections(screenshotShelfEntries(entries, "All", ""), "All")
+        assertEquals("Pinned", sections.keys.first())
+        assertTrue(sections.containsKey("Receipts")); assertTrue(sections.containsKey("Follow-ups"))
+        assertEquals(listOf("pin", "receipt", "follow").toSet(), sections.values.flatten().map { it.media.id }.toSet())
+        assertEquals(3, sections.values.sumOf { it.size })
+    }
+
+    @Test fun browseUsesAContinuousGridAcrossDatesAndHeadlinesSkipInterfaceChrome() {
+        val entries = listOf(entry("first").copy(text = "All\nDetails\nWatch Gallery Store"),
+            entry("second").copy(media = entry("second").media.copy(dateLabel = "Yesterday")))
+        val sections = screenshotShelfSections(entries, "Browse")
+        assertEquals(listOf("Recent screenshots"), sections.keys.toList())
+        assertEquals(2, sections.values.single().size)
+        assertEquals("Watch Gallery Store", screenshotShelfHeadline(entries.first(), ""))
+        assertEquals("Saved screenshot", screenshotShelfHeadline(entries.last(), ""))
+    }
 }

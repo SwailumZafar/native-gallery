@@ -1,0 +1,483 @@
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PhotoLaneIntroDeviceTest:
+INSTRUMENTATION_STATUS: test=theOpticalBadgeAndWordmarkOpenThroughSixBladesWithoutAnOpaqueLastFrame
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=theOpticalBadgeAndWordmarkOpenThroughSixBladesWithoutAnOpaqueLastFrame
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=apertureLeavesHaveVisibleDepthInBothThemesAndClearEveryPixelAtTheEnd
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=apertureLeavesHaveVisibleDepthInBothThemesAndClearEveryPixelAtTheEnd
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest:
+INSTRUMENTATION_STATUS: test=lettersContinuePostingFramesWhileGalleryMainThreadIsBusy
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=lettersContinuePostingFramesWhileGalleryMainThreadIsBusy
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=disabledMotionStillWaitsForGalleryThenReleasesTheSurface
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoLaneIntroSurfaceDeviceTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=disabledMotionStillWaitsForGalleryThenReleasesTheSurface
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest:
+INSTRUMENTATION_STATUS: test=reversingAnExitKeepsTheMenuAndItsActionsAvailable
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=reversingAnExitKeepsTheMenuAndItsActionsAvailable
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=rowAndLabelAlignmentRemainEvenAcrossTheDividerAndBottomAnchors
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=rowAndLabelAlignmentRemainEvenAcrossTheDividerAndBottomAnchors
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=anInitiallyExpandedMenuActuallyFadesInInsteadOfAppearingAtFullOpacity
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=anInitiallyExpandedMenuActuallyFadesInInsteadOfAppearingAtFullOpacity
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PhotoFilterBarTest:
+INSTRUMENTATION_STATUS: test=filtersAnnounceSelectionAndDispatchEachTapOnce
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=filtersAnnounceSelectionAndDispatchEachTapOnce
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=theSelectionIndicatorTravelsThroughIntermediatePositions
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=theSelectionIndicatorTravelsThroughIntermediatePositions
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=narrowLayoutWithLargeTextKeepsEveryLabelAndTouchTargetVisible
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoFilterBarTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=narrowLayoutWithLargeTextKeepsEveryLabelAndTouchTargetVisible
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.GalleryRefinementDeviceTest:
+INSTRUMENTATION_STATUS: test=transitionSourceUsesTheCurrentAncestorTransformWithoutResizingTheCapturedCover
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=transitionSourceUsesTheCurrentAncestorTransformWithoutResizingTheCapturedCover
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stack=java.lang.IllegalStateException: Functions that involve synchronization (Assertions, Actions, Synchronization; e.g. assertIsSelected(), doClick(), runOnIdle()) cannot be run from the main thread. Did you nest such a function inside runOnIdle {}, runOnUiThread {} or setContent {}?
+	at androidx.compose.ui.test.EspressoLink.runUntilIdle(EspressoLink.android.kt:73)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.waitForIdle(ComposeUiTest.android.kt:346)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$waitForIdle(ComposeUiTest.android.kt:219)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidTestOwner.getRoots(ComposeUiTest.android.kt:543)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release(TestOwner.kt:86)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release$default(TestOwner.kt:81)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes(SemanticsNodeInteraction.kt:256)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes$default(SemanticsNodeInteraction.kt:249)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl$lambda$11(GalleryRefinementDeviceTest.kt:138)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.$r8$lambda$OPSL6uzqR2mvA7m4eA0Losb_1no(Unknown Source:0)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:53)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:52)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.runOnUiThread$lambda$0(AndroidSynchronization.android.kt:37)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.$r8$lambda$opyMdTZ52jorqLaIG4SKpPr_Zno(Unknown Source:0)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt$$ExternalSyntheticLambda0.call(D8$$SyntheticClass:0)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:524)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at android.app.Instrumentation$SyncRunnable.run(Instrumentation.java:2647)
+	at android.os.Handler.handleCallback(Handler.java:1027)
+	at android.os.Handler.dispatchMessage(Handler.java:108)
+	at android.os.Looper.loopOnce(Looper.java:302)
+	at android.os.Looper.loop(Looper.java:412)
+	at android.app.ActivityThread.main(ActivityThread.java:9992)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:613)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1074)
+
+INSTRUMENTATION_STATUS: stream=
+Error in everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl(com.example.nativegallery.ui.GalleryRefinementDeviceTest):
+java.lang.IllegalStateException: Functions that involve synchronization (Assertions, Actions, Synchronization; e.g. assertIsSelected(), doClick(), runOnIdle()) cannot be run from the main thread. Did you nest such a function inside runOnIdle {}, runOnUiThread {} or setContent {}?
+	at androidx.compose.ui.test.EspressoLink.runUntilIdle(EspressoLink.android.kt:73)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.waitForIdle(ComposeUiTest.android.kt:346)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$waitForIdle(ComposeUiTest.android.kt:219)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidTestOwner.getRoots(ComposeUiTest.android.kt:543)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release(TestOwner.kt:86)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release$default(TestOwner.kt:81)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes(SemanticsNodeInteraction.kt:256)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes$default(SemanticsNodeInteraction.kt:249)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl$lambda$11(GalleryRefinementDeviceTest.kt:138)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.$r8$lambda$OPSL6uzqR2mvA7m4eA0Losb_1no(Unknown Source:0)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:53)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:52)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.runOnUiThread$lambda$0(AndroidSynchronization.android.kt:37)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.$r8$lambda$opyMdTZ52jorqLaIG4SKpPr_Zno(Unknown Source:0)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt$$ExternalSyntheticLambda0.call(D8$$SyntheticClass:0)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:524)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at android.app.Instrumentation$SyncRunnable.run(Instrumentation.java:2647)
+	at android.os.Handler.handleCallback(Handler.java:1027)
+	at android.os.Handler.dispatchMessage(Handler.java:108)
+	at android.os.Looper.loopOnce(Looper.java:302)
+	at android.os.Looper.loop(Looper.java:412)
+	at android.app.ActivityThread.main(ActivityThread.java:9992)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:613)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1074)
+
+INSTRUMENTATION_STATUS: test=everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Failed to assert the following: (ToggleableState = 'On')
+Semantics of the node:
+Node #418 at (l=990.0, t=941.0, r=1145.0, b=1036.0)px
+Role = 'Switch'
+Focused = 'false'
+ToggleableState = 'Off'
+Actions = [OnClick, RequestFocus]
+MergeDescendants = 'true'
+Selector used: ((ToggleableState is defined)[0])
+
+	at androidx.compose.ui.test.AssertionsKt.assert(Assertions.kt:265)
+	at androidx.compose.ui.test.AssertionsKt.assert$default(Assertions.kt:255)
+	at androidx.compose.ui.test.AssertionsKt.assertIsOn(Assertions.kt:70)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows(GalleryRefinementDeviceTest.kt:169)
+
+INSTRUMENTATION_STATUS: stream=
+Error in hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows(com.example.nativegallery.ui.GalleryRefinementDeviceTest):
+java.lang.AssertionError: Failed to assert the following: (ToggleableState = 'On')
+Semantics of the node:
+Node #418 at (l=990.0, t=941.0, r=1145.0, b=1036.0)px
+Role = 'Switch'
+Focused = 'false'
+ToggleableState = 'Off'
+Actions = [OnClick, RequestFocus]
+MergeDescendants = 'true'
+Selector used: ((ToggleableState is defined)[0])
+
+	at androidx.compose.ui.test.AssertionsKt.assert(Assertions.kt:265)
+	at androidx.compose.ui.test.AssertionsKt.assert$default(Assertions.kt:255)
+	at androidx.compose.ui.test.AssertionsKt.assertIsOn(Assertions.kt:70)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows(GalleryRefinementDeviceTest.kt:169)
+
+INSTRUMENTATION_STATUS: test=hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRegressionDeviceTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.GalleryRegressionDeviceTest:
+INSTRUMENTATION_STATUS: test=aSharedCoverPhysicallyResizesThroughIntermediateWidthsRatherThanCrossfading
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRegressionDeviceTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=aSharedCoverPhysicallyResizesThroughIntermediateWidthsRatherThanCrossfading
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRegressionDeviceTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=documentsEnterAndReceiveScanResultsInsideTheGalleryLookaheadWithoutCrashing
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRegressionDeviceTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=documentsEnterAndReceiveScanResultsInsideTheGalleryLookaheadWithoutCrashing
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest:
+INSTRUMENTATION_STATUS: test=aCorrectionSurvivesRepositoryRecreationAndFreshAutomaticResults
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.DocumentCategoryCorrectionDeviceTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=aCorrectionSurvivesRepositoryRecreationAndFreshAutomaticResults
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.UsefulFeaturesUiTest:
+INSTRUMENTATION_STATUS: test=documentCardsHaveCleanPreviewsWithoutOverflowMenus
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=documentCardsHaveCleanPreviewsWithoutOverflowMenus
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=documentChipsSwitchToFilteredCategoriesWithoutTraversingOtherSections
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=20
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.data.PhotoAnalysisSchedulingTest:
+INSTRUMENTATION_STATUS: test=touchAndDocumentFlingBlockBothScannersUntilSettled
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=20
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=touchAndDocumentFlingBlockBothScannersUntilSettled
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=21
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=returningToTheUiRestartsTheQuietWindowBeforeAnalysis
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=21
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=returningToTheUiRestartsTheQuietWindowBeforeAnalysis
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=22
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=cachedEighteenThousandPhotosNeedNoDecodeAndPublishOnce
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisSchedulingTest
+INSTRUMENTATION_STATUS: current=22
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=cachedEighteenThousandPhotosNeedNoDecodeAndPublishOnce
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisPerformanceTest
+INSTRUMENTATION_STATUS: current=23
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.data.PhotoAnalysisPerformanceTest:
+INSTRUMENTATION_STATUS: test=coldAndCachedScanning
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: stream=
+AnalysisBenchmark: peopleColdMs=1029 peopleWarmMs=4 docsColdMs=2912 docsWarmMs=4 photos=24
+
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.data.PhotoAnalysisPerformanceTest
+INSTRUMENTATION_STATUS: current=23
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=23
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=coldAndCachedScanning
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_RESULT: stream=
+
+Time: 31.375
+There were 2 failures:
+1) everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl(com.example.nativegallery.ui.GalleryRefinementDeviceTest)
+java.lang.IllegalStateException: Functions that involve synchronization (Assertions, Actions, Synchronization; e.g. assertIsSelected(), doClick(), runOnIdle()) cannot be run from the main thread. Did you nest such a function inside runOnIdle {}, runOnUiThread {} or setContent {}?
+	at androidx.compose.ui.test.EspressoLink.runUntilIdle(EspressoLink.android.kt:73)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.waitForIdle(ComposeUiTest.android.kt:346)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment.access$waitForIdle(ComposeUiTest.android.kt:219)
+	at androidx.compose.ui.test.AndroidComposeUiTestEnvironment$AndroidTestOwner.getRoots(ComposeUiTest.android.kt:543)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release(TestOwner.kt:86)
+	at androidx.compose.ui.test.TestContext.getAllSemanticsNodes$ui_test_release$default(TestOwner.kt:81)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes(SemanticsNodeInteraction.kt:256)
+	at androidx.compose.ui.test.SemanticsNodeInteractionCollection.fetchSemanticsNodes$default(SemanticsNodeInteraction.kt:249)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl$lambda$11(GalleryRefinementDeviceTest.kt:138)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.$r8$lambda$OPSL6uzqR2mvA7m4eA0Losb_1no(Unknown Source:0)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:53)
+	at androidx.compose.ui.test.AbstractMainTestClock$advanceTimeUntil$1.invoke(AbstractMainTestClock.jvm.kt:52)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.runOnUiThread$lambda$0(AndroidSynchronization.android.kt:37)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt.$r8$lambda$opyMdTZ52jorqLaIG4SKpPr_Zno(Unknown Source:0)
+	at androidx.compose.ui.test.AndroidSynchronization_androidKt$$ExternalSyntheticLambda0.call(D8$$SyntheticClass:0)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:524)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:343)
+	at android.app.Instrumentation$SyncRunnable.run(Instrumentation.java:2647)
+	at android.os.Handler.handleCallback(Handler.java:1027)
+	at android.os.Handler.dispatchMessage(Handler.java:108)
+	at android.os.Looper.loopOnce(Looper.java:302)
+	at android.os.Looper.loop(Looper.java:412)
+	at android.app.ActivityThread.main(ActivityThread.java:9992)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:613)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1074)
+2) hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows(com.example.nativegallery.ui.GalleryRefinementDeviceTest)
+java.lang.AssertionError: Failed to assert the following: (ToggleableState = 'On')
+Semantics of the node:
+Node #418 at (l=990.0, t=941.0, r=1145.0, b=1036.0)px
+Role = 'Switch'
+Focused = 'false'
+ToggleableState = 'Off'
+Actions = [OnClick, RequestFocus]
+MergeDescendants = 'true'
+Selector used: ((ToggleableState is defined)[0])
+
+	at androidx.compose.ui.test.AssertionsKt.assert(Assertions.kt:265)
+	at androidx.compose.ui.test.AssertionsKt.assert$default(Assertions.kt:255)
+	at androidx.compose.ui.test.AssertionsKt.assertIsOn(Assertions.kt:70)
+	at com.example.nativegallery.ui.GalleryRefinementDeviceTest.hiddenAlbumToggleKeepsItsLabelAndPositionAndOnlyComposesVisibleRows(GalleryRefinementDeviceTest.kt:169)
+
+FAILURES!!!
+Tests run: 23,  Failures: 2
+
+
+INSTRUMENTATION_CODE: -1

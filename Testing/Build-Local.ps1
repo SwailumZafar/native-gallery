@@ -12,7 +12,7 @@ $state | ConvertTo-Json | Set-Content $statusPath
 try {
     $tasks=switch($Mode){
         'Debug' {@(':app:assembleDebug',':app:assembleDebugAndroidTest',':app:testDebugUnitTest')}
-        'Optimized' {@(':app:assembleBenchmark',':app:lintBenchmark')}
+        'Optimized' {@(':app:lintBenchmark',':app:assembleBenchmark')}
         'LaunchHelper' {@(':app:assembleDebugAndroidTest','-PgalleryLaunchSmoke=true')}
     }
     & .\gradlew.bat @tasks '-PtargetDeviceAbi=arm64-v8a' '-Pkotlin.compiler.execution.strategy=in-process' --no-daemon --offline --console=plain --max-workers=1 > $log 2>&1

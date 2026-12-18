@@ -49,14 +49,15 @@ internal fun Modifier.albumTransitionSource(
     contentKey: Any? = null,
     cornerRadiusDp: Float? = null
 ): Modifier {
-    val sources = LocalAlbumTransitionSources.current ?: return this
+    val movingBounds = albumLayoutSharedBounds(albumId, cornerRadiusDp)
+    val sources = LocalAlbumTransitionSources.current ?: return movingBounds
     val layer = rememberGraphicsLayer()
     val source = remember(layer, contentKey) { AlbumTransitionSource(layer) }
     source.cornerRadiusDp = cornerRadiusDp
     DisposableEffect(sources, albumId, source) {
         onDispose { sources.remove(albumId, source) }
     }
-    return onGloballyPositioned { source.coordinates = it }.drawWithContent {
+    return movingBounds.onGloballyPositioned { source.coordinates = it }.drawWithContent {
         val hidden = activeAlbumId?.value == albumId
         if (!hidden || !source.available) {
             layer.record { this@drawWithContent.drawContent() }

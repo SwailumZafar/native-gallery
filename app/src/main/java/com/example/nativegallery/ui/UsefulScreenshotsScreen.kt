@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -102,31 +103,15 @@ internal fun UsefulScreenshotsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val filterOptions = remember {
-        listOf("Browse", "All", "Actions", "Pinned", "Upcoming", "Done")
-    }
-
     LaunchedEffect(state.entries, query, filter) {
         if (query.isNotBlank()) delay(100)
         entries = withContext(Dispatchers.Default) { screenshotShelfEntries(state.entries, filter, query) }
     }
     val viewerItems = remember(entries) { entries.map { it.media } }
-    val sections = remember(entries, filter) {
-        entries.groupBy {
-            if (filter == "Browse") it.media.dateLabel.ifBlank { "Saved screenshots" }
-            else if (it.pinned && filter != "Done") "Pinned" else it.displayCategory.label
-        }
-    }
     val unindexedCount = remember(state.entries) { state.entries.count { !it.indexed } }
-    val actionableSummary = remember(state.entries) {
-        val codesOrLinks = state.entries.count { extractScreenshotActions(it.text).isNotEmpty() }
-        val pinned = state.entries.count { it.pinned && !it.done }
-        val followUps = state.entries.count { it.followUp != null && !it.done }
-        buildList {
-            if (pinned > 0) add("$pinned pinned")
-            if (codesOrLinks > 0) add("$codesOrLinks with codes/links")
-            if (followUps > 0) add("$followUps follow-ups")
-        }.joinToString(" · ")
+    var summary by remember { mutableStateOf(ScreenshotShelfSummary()) }
+    LaunchedEffect(state.entries) {
+        summary = withContext(Dispatchers.Default) { screenshotShelfSummary(state.entries) }
     }
 
     fun performQuickAction(action: ScreenshotQuickAction) {
@@ -165,7 +150,7 @@ internal fun UsefulScreenshotsScreen(
             GalleryScreenHeader(
                 title = "Useful screenshots",
                 onBack = onBack,
-                subtitle = actionableSummary.ifBlank { "${state.total} screenshots · ${state.checked} indexed" },
+                subtitle = "${state.total} saved · ${summary.useful} useful",
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
@@ -192,10 +177,11 @@ internal fun UsefulScreenshotsScreen(
             )
             SearchPill(
                 Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                "Search screenshots, codes, links or text",
+                "Search text, codes or links",
                 query,
                 onQueryChange = { query = it }
             )
+            ScreenshotCollections(summary, filter) { filter = it }
             if (state.scanning) {
                 ScanProgressCard(
                     title = "Scanning screenshots",
@@ -235,72 +221,26 @@ internal fun UsefulScreenshotsScreen(
                     }
                 }
             }
-            Row(
-                Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                for (option in filterOptions) {
-                    FilterChip(
-                        selected = filter == option,
-                        onClick = { filter = option },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        label = {
-                            Text(
-                                when (option) {
-                                    "Browse" -> "All screenshots"
-                                    "All" -> "Useful"
-                                    "Actions" -> "Codes & links"
-                                    else -> option
-                                }
-                            )
-                        }
-                    )
-                }
-            }
+            ScreenshotBrowseTabs(filter) { filter = it }
             state.error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
 
-            AnimatedContent(
+            Crossfade(
                 targetState = filter,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                transitionSpec = {
-                    val fromIndex = filterOptions.indexOf(initialState).coerceAtLeast(0)
-                    val toIndex = filterOptions.indexOf(targetState).coerceAtLeast(0)
-                    val direction = if (toIndex >= fromIndex) 1 else -1
-                    (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(MotionSpecs.AppleSpringSheetOffset) { direction * it / 10 }) togetherWith
-                        (fadeOut(tween(130)) +
-                            slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { -direction * it / 12 })
-                },
+                animationSpec = tween(240, easing = FastOutSlowInEasing),
                 label = "screenshots-filter-transition"
             ) { activeFilter ->
                 positions.SaveableStateProvider(activeFilter) {
                     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                     LaunchedEffect(grid) { snapshotFlow { grid.isScrollInProgress }.collect { PhotoAnalysisWork.setDocumentsScrolling(it) } }
-                    val activeEntries = remember(state.entries, activeFilter, query) {
-                        screenshotShelfEntries(state.entries, activeFilter, query)
+                    var activeEntries by remember { mutableStateOf(emptyList<ScreenshotEntry>()) }
+                    LaunchedEffect(state.entries, activeFilter, query) {
+                        if (query.isNotBlank()) delay(120)
+                        activeEntries = withContext(Dispatchers.Default) { screenshotShelfEntries(state.entries, activeFilter, query) }
                     }
-                    val activeSections = remember(activeEntries, activeFilter) {
-                        activeEntries.groupBy { entry ->
-                            when {
-                                activeFilter == "Browse" -> entry.media.dateLabel.ifBlank { "Saved screenshots" }
-                                activeFilter == "Done" -> "Completed"
-                                entry.pinned -> "Pinned"
-                                entry.followUp != null -> "Follow-ups"
-                                else -> {
-                                    val actions = extractScreenshotActions(entry.text)
-                                    when {
-                                        actions.any { it.kind == ScreenshotQuickActionKind.Code } -> "Codes & OTPs"
-                                        actions.isNotEmpty() -> "Links & contacts"
-                                        else -> "Useful captures"
-                                    }
-                                }
-                            }
-                        }
+                    var activeSections by remember { mutableStateOf(emptyMap<String, List<ScreenshotEntry>>()) }
+                    LaunchedEffect(activeEntries, activeFilter) {
+                        activeSections = withContext(Dispatchers.Default) { screenshotShelfSections(activeEntries, activeFilter) }
                     }
                     val activeViewerItems = remember(activeEntries) { activeEntries.map { it.media } }
 
@@ -335,26 +275,22 @@ internal fun UsefulScreenshotsScreen(
                             items(members, key = { it.media.id }) { entry ->
                                 val actions = remember(entry.text) { extractScreenshotActions(entry.text) }
                                 val primaryAction = actions.firstOrNull()
-                                val snippet = remember(entry.text, query) {
-                                    matchingTextSnippet(entry.text, query)
-                                        ?: entry.text.lineSequence().firstOrNull { it.isNotBlank() }
+                                val snippet = remember(entry.text, entry.displayCategory, query) {
+                                    screenshotShelfHeadline(entry, query)
                                 }
                                 Surface(
                                     Modifier
-                                        .testTag("screenshot-card-${entry.media.id}")
-                                        .animateItem(
-                                            fadeInSpec = tween(160),
-                                            placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f)
-                                        ),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = if (entry.pinned) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null
+                                        .testTag("screenshot-card-${entry.media.id}"),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, if (entry.pinned) MaterialTheme.colorScheme.primary.copy(alpha = .4f)
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .2f))
                                 ) {
                                     Column {
                                         Box {
                                             MediaThumbnail(
                                                 entry.media,
-                                                Modifier.fillMaxWidth().aspectRatio(1f),
+                                                Modifier.fillMaxWidth().aspectRatio(1.18f),
                                                 cornerRadius = 12.dp,
                                                 onClickWithBounds = { bounds -> onOpenMedia(entry.media, activeViewerItems, bounds) }
                                             )
@@ -382,10 +318,15 @@ internal fun UsefulScreenshotsScreen(
                                             Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
                                             verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
+                                            val category = if (entry.displayCategory == com.example.nativegallery.data.ScreenshotCategory.Other) "Screenshot" else entry.displayCategory.label
+                                            Text(listOf(category, entry.media.dateLabel).filter { it.isNotBlank() }.joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(
-                                                snippet ?: entry.media.title,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1,
+                                                snippet,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                minLines = 2, maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
@@ -408,7 +349,7 @@ internal fun UsefulScreenshotsScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier.fillMaxWidth().height(40.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {

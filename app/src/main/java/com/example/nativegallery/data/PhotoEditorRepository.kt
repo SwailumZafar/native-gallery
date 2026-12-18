@@ -107,7 +107,8 @@ data class PhotoEditRecipe(
     val flipVertical: Boolean = false,
     val straightenDegrees: Float = 0f,
     val perspectiveHorizontal: Float = 0f,
-    val perspectiveVertical: Float = 0f
+    val perspectiveVertical: Float = 0f,
+    val backgroundColor: Int? = null
 )
 
 class PhotoEditorRepository(context: Context) {
@@ -124,12 +125,14 @@ class PhotoEditorRepository(context: Context) {
         val sourceUri = mediaItem.contentUri ?: return@withContext null
         val decoded = decodeBitmap(sourceUri) ?: return@withContext null
         return@withContext try {
+            val matte = if (recipe.backgroundColor != null) PortraitSegmentation.createMask(decoded) else null
             val renderer = PhotoEditRenderer(decoded)
+            renderer.portraitMask = matte
             val workContext = kotlin.coroutines.coroutineContext
             try {
                 val rendered = renderer.render(recipe) { workContext.ensureActive() }
                 try { insertEditedBitmap(rendered, mediaItem.title) } finally { rendered.recycle() }
-            } finally { renderer.close() }
+            } finally { renderer.close(); matte?.recycle() }
         } finally {
             decoded.recycle()
         }

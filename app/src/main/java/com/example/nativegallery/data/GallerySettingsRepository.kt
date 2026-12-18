@@ -9,6 +9,7 @@ data class GallerySettings(
     val gridDensity: GalleryGridDensity = GalleryGridDensity.Compact,
     val folderTransitionStyle: FolderTransitionStyle = FolderTransitionStyle.Normal,
     val viewerTransitionStyle: ViewerTransitionStyle = ViewerTransitionStyle.Normal,
+    val refreshStyle: GalleryRefreshStyle = GalleryRefreshStyle.SyncSpin,
     val autoplayVideos: Boolean = true,
     val startVideosMuted: Boolean = false,
     val performanceMode: Boolean = true,
@@ -68,6 +69,7 @@ class GallerySettingsRepository(context: Context) {
         return GallerySettings(
             themeMode = enumPreference(THEME_MODE_KEY, GalleryThemeMode.System),
             palette = enumPreference(PALETTE_KEY, GalleryPalette.Iris),
+            refreshStyle = enumPreference(REFRESH_STYLE_KEY, GalleryRefreshStyle.SyncSpin),
             gridDensity = enumPreference(GRID_DENSITY_KEY, GalleryGridDensity.Compact),
             folderTransitionStyle = when (preferences.getString(FOLDER_TRANSITION_STYLE_KEY, null)) {
                 "Fast" -> FolderTransitionStyle.Fast
@@ -96,6 +98,7 @@ class GallerySettingsRepository(context: Context) {
         preferences.edit()
             .putString(THEME_MODE_KEY, settings.themeMode.name)
             .putString(PALETTE_KEY, settings.palette.name)
+            .putString(REFRESH_STYLE_KEY, settings.refreshStyle.name)
             .putString(GRID_DENSITY_KEY, settings.gridDensity.name)
             .putString(FOLDER_TRANSITION_STYLE_KEY, settings.folderTransitionStyle.name)
             .putString(VIEWER_TRANSITION_STYLE_KEY, settings.viewerTransitionStyle.name)
@@ -123,6 +126,7 @@ class GallerySettingsRepository(context: Context) {
     private companion object {
         const val THEME_MODE_KEY = "theme_mode"
         const val PALETTE_KEY = "palette"
+        const val REFRESH_STYLE_KEY = "refresh_style"
         const val GRID_DENSITY_KEY = "grid_density"
         const val FOLDER_TRANSITION_STYLE_KEY = "folder_transition_style"
         const val VIEWER_TRANSITION_STYLE_KEY = "viewer_transition_style"

@@ -1,0 +1,8 @@
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+OK (Gallery launch/aperture/Albums/warm return): introFrames=153, introP95GapMs=16.795625, introMaxGapMs=27.109584, maxGapAtMs=289.99947900000006, windowFrames=167; warmReturnTested=true; screenshotCapture=false; captures retained in externalFiles/launch-verification
+
+Passed. Log: F:\App\Gallery\Testing\logs\Launch-20261207T005931Z.txt
+Test files and the installed helper have been kept.

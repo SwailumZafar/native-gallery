@@ -1,0 +1,6 @@
+java.lang.AssertionError: Gallery did not show 366900004_1793214319922031.jpg; check the phone for App Lock
+	at com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation.waitFor(GalleryLaunchReleaseInstrumentation.java:60)
+	at com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation.waitFor(GalleryLaunchReleaseInstrumentation.java:51)
+	at com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation.onStart(GalleryLaunchReleaseInstrumentation.java:122)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2628)
+
