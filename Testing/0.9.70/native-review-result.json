@@ -1,0 +1,13 @@
+{
+  "version": "0.9.70",
+  "optimized": true,
+  "menuActions": true,
+  "basicCoverReturn": true,
+  "sharedTrash": true,
+  "returnedToReview": true,
+  "gestureNavigation": true,
+  "trashPreviewBack": true,
+  "deckBackToPicker": true,
+  "reviewChoicesAndCancel": true,
+  "personalMediaChanged": false
+}

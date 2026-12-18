@@ -20,8 +20,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +38,8 @@ import com.example.nativegallery.model.*
 import com.example.nativegallery.ui.components.*
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private enum class ReviewPage { Session, Choices, GalleryTrash }
 
 /** Decisions remain reversible until the gallery's normal trash flow completes. */
 @Composable
@@ -59,30 +61,50 @@ internal fun PhotoReviewScreen(
         if (state.albumId == null) photos else reviewablePhotos(albumMedia[state.albumId].orEmpty()).filter { it.id in available }
     }
     var albumPicker by remember { mutableStateOf(false) }
-    var reviewTrash by remember { mutableStateOf(false) }
+    var showChoices by rememberSaveable { mutableStateOf(false) }
     var trashOpen by rememberSaveable { mutableStateOf(false) }
-    val pending = state.trashIds.mapNotNull(available::get)
-    val selected = if (state.selectedIds.isEmpty()) scoped else scoped.filter { it.id in state.selectedIds }
-    fun back() { if (trashOpen) trashOpen = false else if (state.reviewing) state.pauseReview() else onBack() }
+    var replaceSession by remember { mutableStateOf(false) }
+    val choicePages = rememberSaveableStateHolder()
+    val completed = state.reviewing && state.current == null && state.exitingCount == 0
+    val page = when {
+        trashOpen -> ReviewPage.GalleryTrash
+        showChoices || completed -> ReviewPage.Choices
+        else -> ReviewPage.Session
+    }
+    val selected = remember(scoped, state.selectedIds) {
+        if (state.selectedIds.isEmpty()) scoped else scoped.filter { it.id in state.selectedIds }
+    }
+    fun back() {
+        when {
+            trashOpen -> trashOpen = false
+            showChoices || completed -> {
+                showChoices = false
+                if (completed) state.pauseReview()
+            }
+            state.reviewing -> state.pauseReview()
+            else -> onBack()
+        }
+    }
     BackHandler(enabled = backEnabled, onBack = ::back)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground) {
-    AnimatedContent(trashOpen, transitionSpec = {
-        (fadeIn(tween(200)) + slideInHorizontally(spring(.9f, 420f)) { it / 10 }) togetherWith
-            (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -it / 16 })
-    }, label = "review trash navigation") { showingTrash ->
-    if (showingTrash) RecentlyDeletedScreen(
-        deletedItems = deletedItems,
-        onBack = { trashOpen = false },
-        onOpenMedia = onOpenDeleted,
-        onRestoreSelected = onRestoreDeleted,
-        onDeleteForeverSelected = onDeleteForever,
-        contentPadding = PaddingValues(),
-        title = "Trash",
-        headerActions = {
-            if (pending.isNotEmpty()) TextButton({ reviewTrash = true }) { Text("Marked (${pending.size})") }
+    AnimatedContent(page, transitionSpec = {
+        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+        (fadeIn(tween(200)) + slideInHorizontally(spring(.9f, 420f)) { direction * it / 10 }) togetherWith
+            (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -direction * it / 16 })
+    }, label = "review navigation") { showing ->
+    when (showing) {
+        ReviewPage.GalleryTrash -> RecentlyDeletedScreen(
+            deletedItems = deletedItems, onBack = { trashOpen = false },
+            onOpenMedia = onOpenDeleted, onRestoreSelected = onRestoreDeleted,
+            onDeleteForeverSelected = onDeleteForever, contentPadding = PaddingValues(),
+            title = "Gallery trash"
+        )
+        ReviewPage.Choices -> choicePages.SaveableStateProvider("choices") {
+            ReviewChoices(state, available, onBack = ::back, onOpenTrash = { trashOpen = true },
+                onTrash = onTrash, active = page == ReviewPage.Choices && backEnabled)
         }
-    ) else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        ReviewPage.Session -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().padding(horizontal = 16.dp)) {
         GalleryScreenHeader("Swipe review", ::back, subtitle = if (state.reviewing)
             "${state.choices.size} of ${state.queue.size} reviewed" else "Choose an album or select photos",
@@ -90,9 +112,9 @@ internal fun PhotoReviewScreen(
                 if (state.reviewing) IconButton({ state.undo() }, enabled = state.choices.isNotEmpty() && !state.busy) {
                     Icon(Icons.AutoMirrored.Filled.Undo, "Undo last choice")
                 }
-                IconButton({ trashOpen = true }, enabled = !state.busy) {
-                    BadgedBox(badge = { if (pending.isNotEmpty()) Badge { Text("${pending.size}") } }) {
-                        Icon(Icons.Default.DeleteOutline, "Open review trash")
+                IconButton({ showChoices = true }, enabled = !state.busy) {
+                    BadgedBox(badge = { if (state.choices.isNotEmpty()) Badge { Text("${state.choices.size}") } }) {
+                        Icon(Icons.Default.FactCheck, "Review choices")
                     }
                 }
             })
@@ -124,9 +146,9 @@ internal fun PhotoReviewScreen(
                     }
                 }
                 if (state.queue.isNotEmpty()) FilledTonalButton({ state.resumeReview() }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                    Text("Resume review")
+                    Text(if (state.current == null) "View results" else "Resume review")
                 }
-                Button({ state.begin(selected) }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Button({ if (state.choices.isEmpty()) { choicePages.removeState("choices"); state.begin(selected) } else replaceSession = true }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                     Text("Review ${selected.size} ${if (selected.size == 1) "photo" else "photos"}")
                 }
             } else Column(Modifier.fillMaxSize()) {
@@ -136,21 +158,20 @@ internal fun PhotoReviewScreen(
                     gapSize = 0.dp, drawStopIndicator = {})
                 if (state.current != null || state.exitingCount > 0) {
                     PhotoReviewDeck(state, Modifier.weight(1f))
-                } else Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.CheckCircle, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("All reviewed", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-                    Text("${state.kept} kept · ${pending.size} marked for trash", modifier = Modifier.padding(top = 8.dp))
-                    if (pending.isNotEmpty()) FilledTonalButton({ reviewTrash = true }, Modifier.padding(top = 20.dp)) {
-                        Text("Review marked (${pending.size})")
-                    }
-                    TextButton({ state.chooseAgain() }) { Text("Choose more photos") }
-                }
+                } else Spacer(Modifier.weight(1f))
             }
         }
     }
     }
     }
+    }
+    if (replaceSession) AlertDialog(
+        onDismissRequest = { replaceSession = false },
+        title = { Text("Start a new review?") },
+        text = { Text("Your previous choices will be cleared. No photos will be moved to trash.") },
+        confirmButton = { TextButton({ replaceSession = false; choicePages.removeState("choices"); state.begin(selected) }) { Text("Start new review") } },
+        dismissButton = { TextButton({ replaceSession = false }) { Text("Cancel") } }
+    )
     if (albumPicker) {
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val scope = rememberCoroutineScope()
@@ -171,26 +192,6 @@ internal fun PhotoReviewScreen(
                 }
             }
         }
-    }
-    if (reviewTrash) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(pending.isEmpty()) { if (pending.isEmpty()) { sheet.hide(); reviewTrash = false } }
-        ModalBottomSheet({ reviewTrash = false }, sheetState = sheet) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).navigationBarsPadding().padding(20.dp)) {
-            Text("Review before moving to trash", style = MaterialTheme.typography.titleLarge)
-            TextButton({ scope.launch { sheet.hide(); reviewTrash = false; trashOpen = true } }) { Text("Open trash (${deletedItems.size})") }
-            Text("Tap a photo to keep it instead.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
-            LazyVerticalGrid(GridCells.Adaptive(90.dp), Modifier.weight(1f, false).testTag("review-trash-grid"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(pending, key = { it.id }) { item -> MediaThumbnail(item, Modifier.aspectRatio(1f).testTag("review-restore-${item.id}"), onClick = { state.restore(item.id) }) }
-            }
-            Button({ onTrash(pending) }, enabled = pending.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                Text("Move ${pending.size} to trash")
-            }
-            TextButton({ scope.launch { sheet.hide(); reviewTrash = false } }, Modifier.align(Alignment.CenterHorizontally)) { Text("Continue reviewing") }
-        }
-    }
     }
 }
 
@@ -247,7 +248,7 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
                             }
                         }
                     }
-                    state.queue.drop(state.choices.size + 1).take(2).asReversed().forEach { next ->
+                    listOfNotNull(state.queue.getOrNull(state.choices.size + 2), state.queue.getOrNull(state.choices.size + 1)).forEach { next ->
                         key("preload-${next.id}") {
                             ReviewImage(next, Modifier.fillMaxSize().graphicsLayer {
                                 val exposure = (abs(if (dragging) raw else motion.value) / (width * .22f)).coerceIn(0f, 1f)
@@ -298,7 +299,7 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
 }
 
 @Composable
-private fun ReviewImage(item: MediaItem, modifier: Modifier) {
+internal fun ReviewImage(item: MediaItem, modifier: Modifier) {
     GalleryImage(item.imageRes, item.contentUri ?: item.previewUri, "Photo to review", modifier,
         cornerRadius = 18.dp, contentScale = ContentScale.Fit, thumbnailSize = 1600,
         loadQuality = ImageLoadQuality.HighQuality, backgroundColor = Color.Black,

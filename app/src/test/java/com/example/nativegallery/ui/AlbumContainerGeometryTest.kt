@@ -80,7 +80,22 @@ class AlbumContainerGeometryTest {
         }
     }
 
-    @Test fun smallerBasicAndCompactPagesKeepTheirRowsUntilTheFinalCollapseIntoTheCover() {
+    @Test fun basicKeepsThePageAndCoverCenteredAcrossColumnsAndBothDirections() {
+        for (source in listOf(Rect(54f, 802f, 420f, 1168f), Rect(450f, 497f, 816f, 863f),
+            Rect(844f, 2350f, 1210f, 2716f), Rect(44f, 202f, 310f, 468f))) {
+            for (step in 0..100) {
+                val p = step / 100f
+                val frame = albumContainerFrame(source, 1264f, 2780f, p, smoothPacing = true, centerCover = true)
+                val t = albumSmoothFraction(p)
+                assertEquals(source.bottom + (2780f - source.bottom) * t, frame.bounds.bottom, .01f)
+                assertEquals(frame.bounds.center.y, frame.translation.y + 1390f * frame.contentScale, .01f)
+                assertMappedClip(frame)
+            }
+            assertEquals(1f, albumCoverAlpha(source, .1f, 1264f, true, true), .001f)
+        }
+    }
+
+    @Test fun compactPagesKeepTheirRowsUntilTheFinalCollapseIntoTheCover() {
         for (source in listOf(Rect(450f, 497f, 816f, 863f), Rect(54f, 802f, 334f, 1082f))) {
             for (progress in listOf(0.22f, 0.35f, 0.6f, 0.9f)) {
                 val frame = albumContainerFrame(source, 1264f, 2780f, progress)

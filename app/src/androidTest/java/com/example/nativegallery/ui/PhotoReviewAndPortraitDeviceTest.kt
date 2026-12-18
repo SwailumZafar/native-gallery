@@ -65,12 +65,17 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.onNodeWithText("Trash",substring=false).performClick()
         rule.waitUntil(5_000) { state.current?.id=="review-2" && !state.busy }
         assertTrue(trash.isEmpty())
-        rule.onNodeWithContentDescription("Open review trash").performClick()
+        rule.onNodeWithContentDescription("Review choices").performClick()
+        rule.onNodeWithText("Marked (1)").assertIsDisplayed()
+        rule.onNodeWithText("Kept (1)").performClick()
+        rule.onNodeWithTag("choice-review-0").assertIsDisplayed()
+        rule.onNodeWithTag("choice-review-1").assertDoesNotExist()
         rule.onNodeWithText("Marked (1)").performClick()
         rule.onNodeWithText("Move 1 to trash").performClick()
         rule.runOnIdle { assertEquals(listOf("review-1"),trash.single().map {it.id}) }
         screen("trash-review")
-        rule.onNodeWithTag("review-restore-review-1").performClick()
+        rule.onNodeWithTag("choice-review-1").performClick()
+        rule.onNodeWithText("Keep photo").performClick()
         rule.waitUntil(5_000) { state.trashIds.isEmpty() }
     }
     @Test fun albumAndIndividualPhotoSelectionScopeTheReview() {
@@ -108,12 +113,13 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.onNodeWithText("Swipe right to keep").assertDoesNotExist()
         rule.onNodeWithText("Trash",substring=false).performClick()
         rule.waitUntil(5_000) {state.current?.id=="review-1" && !state.busy}
-        rule.onNodeWithContentDescription("Open review trash").performClick()
-        rule.onNodeWithTag("trash-item-trash-video").performClick()
-        rule.runOnIdle {assertEquals("trash-video",opened)}
-        rule.onNodeWithText("Marked (1)").performClick()
+        rule.onNodeWithContentDescription("Review choices").performClick()
+        rule.onNodeWithText("Marked (1)").assertIsDisplayed()
         rule.onNodeWithText("Move 1 to trash").performClick()
         rule.waitUntil(5_000) {state.trashIds.isEmpty()}
+        rule.onNodeWithContentDescription("Open Gallery trash").performClick()
+        rule.onNodeWithTag("trash-item-trash-video").performClick()
+        rule.runOnIdle {assertEquals("trash-video",opened)}
         rule.onNodeWithTag("trash-item-review-0").assertIsDisplayed()
         rule.onNodeWithTag("trash-item-trash-video").assertIsDisplayed()
         screen("shared-review-trash")
@@ -124,8 +130,45 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.waitUntil(5_000) {deleted.none {it.mediaItem.id=="review-0"}}
         rule.onNodeWithTag("trash-item-review-0").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Continue reviewing").performClick()
         rule.onNodeWithTag("review-current").assertIsDisplayed()
         rule.runOnIdle {assertEquals("review-1",state.current?.id)}
+    }
+    @Test fun completedReviewOpensBothGroupsAndOnlySubmitsRevisedMarks() {
+        val state = PhotoReviewState().apply { begin(photos) }
+        val requests = mutableListOf<List<String>>()
+        rule.setContent {
+            val host = LocalView.current
+            SideEffect { view = host }
+            GalleryTheme { PhotoReviewScreen(photos, emptyList(), emptyMap(), {},
+                { batch -> requests += batch.map { it.id } }, state = state) }
+        }
+        repeat(2) { rule.onNodeWithText("Keep").performClick() }
+        rule.onNodeWithText("Trash").performClick()
+        rule.onNodeWithText("Marked (1)").assertIsDisplayed()
+        rule.onNodeWithText("Kept (2)").performClick()
+        screen("kept-results")
+        val tile = rule.onNodeWithTag("choice-review-0")
+        val width = tile.fetchSemanticsNode().boundsInRoot.width
+        tile.performClick()
+        val preview = rule.onNodeWithTag("choice-preview")
+        assertTrue(preview.fetchSemanticsNode().boundsInRoot.width > width * 1.8f)
+        preview.performTouchInput { swipeLeft() }
+        rule.onNodeWithText("2 of 2").assertIsDisplayed()
+        screen("choice-preview")
+        rule.onNodeWithText("Mark for trash").performClick()
+        rule.onNodeWithText("Marked (2)").performClick()
+        rule.onNodeWithTag("choice-review-2").performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithTag("choice-preview").assertDoesNotExist()
+        rule.onNodeWithTag("choice-review-2").performClick()
+        rule.onNodeWithText("Keep photo").performClick()
+        assertTrue(requests.isEmpty())
+        rule.onNodeWithText("Move 1 to trash").performClick()
+        rule.runOnIdle { assertEquals(listOf("review-1"), requests.single()) }
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithText("View results").performClick()
+        rule.onNodeWithText("Kept (2)").assertIsDisplayed()
     }
     @Test fun cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame() {
         val state=PhotoReviewState().apply {begin(photos)}
@@ -190,10 +233,13 @@ class PhotoReviewAndPortraitDeviceTest {
             PhotoReviewScreen(photos,emptyList(),emptyMap(),{featureExits++},{},state=state,
                 deletedItems=listOf(entry),onOpenDeleted={_,_->viewerOpen=true},backEnabled=!viewerOpen)
         }}
-        rule.onNodeWithContentDescription("Open review trash").performClick()
+        rule.onNodeWithContentDescription("Review choices").performClick()
+        rule.onNodeWithContentDescription("Open Gallery trash").performClick()
         rule.onNodeWithTag("trash-item-trashed-only").performClick()
         androidx.test.espresso.Espresso.pressBack()
         rule.runOnIdle {assertEquals(1,viewerBacks);assertFalse(viewerOpen);assertEquals(0,featureExits)}
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithText("Review choices").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
         rule.onNodeWithTag("review-current").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()

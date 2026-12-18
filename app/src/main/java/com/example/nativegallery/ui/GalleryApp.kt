@@ -295,6 +295,7 @@ internal data class AlbumTransitionSpec(
     val source: AlbumTransitionSource<GraphicsLayer>? = null,
     val previewBitmap: Bitmap? = null,
     val classicAnimation: Boolean = false,
+    val centerCover: Boolean = false,
     val motion: AlbumTransitionMotion = AlbumTransitionMotion(opening = mode == AlbumTransitionMode.Opening,
         classic = classicAnimation)
 )
@@ -1620,6 +1621,7 @@ fun GalleryApp(
                 sourceCornerRadiusDp = albumSourceCornerRadius(album, tileBounds),
                 mode = AlbumTransitionMode.Opening,
                 classicAnimation = settings.useClassicAlbumAnimation,
+                centerCover = albumLayoutMode == AlbumLayoutMode.Basic && !album.id.startsWith("person:"),
                 source = capturedSource,
                 previewBitmap = DisplayedBitmapCache.get(album.coverUri),
                 sortMode = albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
@@ -1682,6 +1684,7 @@ fun GalleryApp(
                 sourceCornerRadiusDp = albumSourceCornerRadius(closingAlbum, closingBounds),
                 mode = AlbumTransitionMode.Closing,
                 classicAnimation = settings.useClassicAlbumAnimation,
+                centerCover = albumLayoutMode == AlbumLayoutMode.Basic && !closingAlbum.id.startsWith("person:"),
                 source = albumTransitionSources.get(closingAlbum.id),
                 previewBitmap = DisplayedBitmapCache.get(closingAlbum.coverUri),
                 sortMode = albumDetailSortModes[closingAlbum.id] ?: AlbumDetailSortMode.Newest,
@@ -2567,11 +2570,11 @@ fun GalleryApp(
         }
     }
 
-    fun requestMediaStoreDeleteConfirmation(action: PendingMediaStoreWriteAction) {
+    fun requestMediaStoreDeleteConfirmation(action: PendingMediaStoreWriteAction, alwaysConfirm: Boolean = false) {
         if (action.mediaItems.isEmpty()) return
         val expanded = action.copy(mediaItems = expandMediaBundles(action.mediaItems))
         val pending = PendingDeleteConfirmation.MediaStore(expanded)
-        if (!settings.confirmBeforeTrash &&
+        if (!alwaysConfirm && !settings.confirmBeforeTrash &&
             mediaManagementAccessStatus.isGranted &&
             expanded.mode == MediaStoreWriteMode.Trash
         ) {
@@ -2949,7 +2952,7 @@ fun GalleryApp(
                                 albumReturnVisibility = closingAlbum?.takeIf { bottomNavigationVisible && !peopleGridOpen }?.let { closing -> {
                                     val source = closing.tileBounds.relativeToRoot(transitionRootBoundsInWindow, rootWidthPx, rootHeightPx)
                                     val bottom = albumContainerFrame(source, rootWidthPx, rootHeightPx, closing.motion.progress.value,
-                                        smoothPacing = !closing.classicAnimation).bounds.bottom
+                                        smoothPacing = !closing.classicAnimation, centerCover = closing.centerCover).bounds.bottom
                                     1f - GalleryMotion.smoothstep(barRevealStart, barRevealEnd, bottom)
                                 } },
                                 onAlbumsLongPress = ::openLockedMedia,
@@ -3539,7 +3542,7 @@ fun GalleryApp(
                                 albumMedia = visibleMediaByAlbum + (FavoritesAlbumId to favoriteMedia),
                                 onBack = { returnFromOverlay(GalleryTab.Menu) },
                                 onTrash = { items -> requestMediaStoreDeleteConfirmation(
-                                    PendingMediaStoreWriteAction(MediaStoreWriteMode.Trash, items)) },
+                                    PendingMediaStoreWriteAction(MediaStoreWriteMode.Trash, items), alwaysConfirm = true) },
                                 deletedItems = recentlyDeletedItems,
                                 onOpenDeleted = { entry, bounds -> startViewerOpen(
                                     mediaItem = entry.mediaItem,
@@ -5697,7 +5700,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
     val rootWidthDp = with(density) { rootWidthPx.toDp() }
     val rootHeightDp = with(density) { rootHeightPx.toDp() }
     val containerFrame = {
-        albumContainerFrame(sourceBounds, rootWidthPx, rootHeightPx, progress?.value ?: 1f, smoothPacing)
+        albumContainerFrame(sourceBounds, rootWidthPx, rootHeightPx, progress?.value ?: 1f, smoothPacing, transition?.centerCover == true)
     }
 
     Box(
@@ -5737,7 +5740,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     sourceRadius = with(density) { (transition?.sourceCornerRadiusDp ?: 0f).dp.toPx() },
                     progress = { progress?.value ?: 1f },
                     reveal = { if (pageReady) 1f else 0f },
-                    smoothPacing = smoothPacing
+                    smoothPacing = smoothPacing,
+                    centerCover = transition?.centerCover == true
                 ))
                 .background(MaterialTheme.colorScheme.background)
         ) {
@@ -5761,7 +5765,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
                 .graphicsLayer {
                     val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
                     val heroBounds = containerFrame().bounds
-                    alpha = if (!pageReady) 1f else albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing)
+                    alpha = if (!pageReady) 1f else albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                     clip = true
                     shape = MediaHeroShape(heroBounds, lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())

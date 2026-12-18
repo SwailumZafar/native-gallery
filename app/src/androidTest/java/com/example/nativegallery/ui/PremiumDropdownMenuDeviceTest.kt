@@ -146,7 +146,7 @@ class PremiumDropdownMenuDeviceTest {
         } finally {frame.recycle()}
     }
 
-    @Test fun kebabDotsUnfoldIntoIconsAndThePopoverHasAnIntermediateSpringExit() {
+    @Test fun iconsAndLabelsAppearTogetherAndStayAlignedThroughTheSpring() {
         var open by mutableStateOf(false)
         lateinit var view: android.view.View
         rule.setContent {
@@ -157,7 +157,12 @@ class PremiumDropdownMenuDeviceTest {
                         PremiumOverflowButton(open, { open = !open }, "Fixture kebab")
                         PremiumDropdownMenu(open, { open = false }, Modifier.testTag("kebab-popover")) {
                             listOf("Refresh", "Select all", "Settings").forEach { label ->
-                                PremiumDropdownMenuItem({ androidx.compose.material3.Text(label) }, { open = false },
+                                PremiumDropdownMenuItem({
+                                    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(12.dp).background(Color.Cyan))
+                                        Text(label)
+                                    }
+                                }, { open = false },
                                     leadingIcon = { Box(Modifier.size(20.dp).background(Color.Magenta)) })
                             }
                         }
@@ -170,8 +175,11 @@ class PremiumDropdownMenuDeviceTest {
             val frame = captureEditorScreen(rule, view)
             var xSum = 0L; var ySum = 0L; var count = 0
             val rows = sortedSetOf<Int>()
+            val labelRows = sortedSetOf<Int>()
             for (y in 150 until frame.height step 2) for (x in 0 until frame.width step 2) {
                 val color = frame.getPixel(x, y)
+                val cyan = minOf(android.graphics.Color.green(color), android.graphics.Color.blue(color))
+                if (cyan > 40 && android.graphics.Color.red(color) < cyan * .35f) labelRows += y
                 val pink = minOf(android.graphics.Color.red(color), android.graphics.Color.blue(color))
                 if (pink > 40 && android.graphics.Color.green(color) < pink * .35f) {
                     xSum += x; ySum += y; count++
@@ -181,10 +189,16 @@ class PremiumDropdownMenuDeviceTest {
             File(folder, "$name.png").outputStream().use { frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             frame.recycle()
             val groups = rows.zipWithNext().count { (a, b) -> b - a > 4 } + if (rows.isEmpty()) 0 else 1
+            if (labelRows.isNotEmpty() || rows.isNotEmpty()) {
+                assertEquals("Labels and icons must appear on the same frame: $name", 3, groups)
+                assertEquals(2, labelRows.zipWithNext().count { (a,b) -> b - a > 4 })
+                assertEquals("Icons must remain beside labels throughout the motion",
+                    labelRows.average().toFloat(), rows.average().toFloat(), 3f)
+            }
             if (count <= 10 || groups != 3) return null
             return androidx.compose.ui.geometry.Offset(xSum.toFloat() / count, ySum.toFloat() / count)
         }
-        fun center(name: String) = requireNotNull(scanCenter(name)) { "All three flying menu icons must remain visible: $name" }
+        fun center(name: String) = requireNotNull(scanCenter(name)) { "All three menu icons must remain visible: $name" }
         rule.mainClock.autoAdvance = false
         try {
             rule.onNodeWithContentDescription("Fixture kebab").performClick()
@@ -201,8 +215,8 @@ class PremiumDropdownMenuDeviceTest {
                     flight += sample
                 } else if (firstVisibleAt != null) fail("Icons disappeared during their approach at $elapsed ms")
             }
-            assertTrue("Icons must become visible promptly, not wait until landing: $firstVisibleAt", firstVisibleAt != null && firstVisibleAt!! <= 200)
-            assertTrue("The flight must have several visible intermediate positions", flight.size >= 4)
+            assertTrue("Icons must become visible promptly, not wait until landing: $firstVisibleAt", firstVisibleAt != null && firstVisibleAt!! <= 160)
+            assertTrue("The menu must remain visible throughout its spring", flight.size >= 4)
             val moving = flight.first()
             rule.mainClock.advanceTimeBy(80)
             var previous = center("settling-start")
@@ -221,7 +235,7 @@ class PremiumDropdownMenuDeviceTest {
                 assertTrue("Icons must approach their final slots without reversing or snapping back: $a / $b / $resting", after <= before + 1.5f)
                 if (before > 6f) assertTrue("Icons must keep moving until they reach their slots", before - after > .5f)
             }
-            assertTrue("Icons must travel from the kebab instead of appearing at rest: $moving / $resting", (moving - resting).getDistance() > 12f)
+            assertTrue("The panel should scale into position: $moving / $resting", (moving - resting).getDistance() > 3f)
             rule.onNodeWithText("Settings").assertIsDisplayed()
             Espresso.pressBack()
             rule.mainClock.advanceTimeBy(64)

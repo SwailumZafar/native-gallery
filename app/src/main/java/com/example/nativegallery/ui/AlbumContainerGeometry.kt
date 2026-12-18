@@ -20,10 +20,9 @@ internal fun LayoutCoordinates.albumBoundsInWindow(): Rect {
 internal fun albumLargeTileFraction(source: Rect, width: Float): Float =
     GalleryMotion.smoothstep(0.60f, 0.90f, source.width / width.coerceAtLeast(1f))
 
-/** Two-column covers need the same centered aperture as the hero. The miniature-page
- * stretch belongs to the smaller Basic/Compact tiles, not the Medium cover's handoff. */
-internal fun albumCenteredApertureFraction(source: Rect, width: Float): Float =
-    max(albumLargeTileFraction(source, width),
+/** Basic can use different column counts. Keep its cover centered regardless of width. */
+internal fun albumCenteredApertureFraction(source: Rect, width: Float, centerCover: Boolean = false): Float =
+    if (centerCover) 1f else max(albumLargeTileFraction(source, width),
         GalleryMotion.smoothstep(0.36f, 0.43f, source.width / width.coerceAtLeast(1f)))
 
 /** Zero acceleration at the cover handoff, without changing either animation's clock. */
@@ -53,11 +52,11 @@ internal fun albumCoverTransform(width: Float, height: Float, bounds: Rect): Alb
 }
 
 internal fun albumCoverAlpha(source: Rect, progress: Float, width: Float = Float.POSITIVE_INFINITY,
-    smoothPacing: Boolean = false): Float {
+    smoothPacing: Boolean = false, centerCover: Boolean = false): Float {
     // The slow-motion reference retains the page until the final cover-sized part
     // of the collapse. A large cover must not replace the still-tall shrinking grid.
     val banner = GalleryMotion.smoothstep(1.2f, 2.2f, source.width / source.height.coerceAtLeast(1f))
-    val large = albumCenteredApertureFraction(source, width)
+    val large = albumCenteredApertureFraction(source, width, centerCover)
     val fraction = albumSpatialFraction(progress, large, smoothPacing)
     val start = lerp(0f, 0.08f, large)
     val end = lerp(lerp(0.16f, 0.20f, banner), 0.62f, large)
@@ -66,8 +65,8 @@ internal fun albumCoverAlpha(source: Rect, progress: Float, width: Float = Float
 
 /** Uniform page scaling, with a top anchor for small tiles and a center mask for wide cards. */
 internal fun albumContainerFrame(source: Rect, width: Float, height: Float, progress: Float,
-    smoothPacing: Boolean = false): AlbumContainerFrame {
-    val large = albumCenteredApertureFraction(source, width)
+    smoothPacing: Boolean = false, centerCover: Boolean = false): AlbumContainerFrame {
+    val large = albumCenteredApertureFraction(source, width, centerCover)
     val fraction = albumSpatialFraction(progress, large, smoothPacing)
     // A native album is a miniature page for most of its journey. Its height only
     // compresses into the cover near the source, rather than cropping away rows

@@ -43,7 +43,10 @@ internal class PhotoReviewState : ViewModel() {
         current?.takeIf { it.id == expectedId }?.let { choices = choices + PhotoReviewChoice(it.id, keep) }
     }
     fun undo() { if (!busy && choices.isNotEmpty()) choices = choices.dropLast(1) }
-    fun restore(id: String) { choices = choices.map { if (it.id == id) it.copy(keep = true) else it } }
+    fun revise(id: String, keep: Boolean) {
+        choices = choices.map { if (it.id == id) it.copy(keep = keep) else it }
+    }
+    fun restore(id: String) = revise(id, keep = true)
     fun chooseAgain() { reviewing = false; queue = emptyList(); choices = emptyList(); exitingCount = 0 }
     fun pauseReview() { busy = false; exitingCount = 0; reviewing = false }
     fun resumeReview() { if (queue.isNotEmpty()) reviewing = true }

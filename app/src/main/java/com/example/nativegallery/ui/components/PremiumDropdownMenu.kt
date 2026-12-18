@@ -1,7 +1,6 @@
 package com.example.nativegallery.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
@@ -26,13 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,29 +39,20 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +60,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -87,23 +74,13 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
-private val MenuOpenEasing = CubicBezierEasing(0.20f, 0f, 0.20f, 1f)
-
-private class KebabIcon(val ordinal: Int, val content: State<(@Composable () -> Unit)?>, val color: State<Color>) {
-    var coordinates by mutableStateOf<LayoutCoordinates?>(null)
-}
-private class KebabMotion(val progress: State<Float>, val anchor: State<Offset>) {
-    var root: LayoutCoordinates? = null
-    var viewport: LayoutCoordinates? = null
-    val icons = mutableStateMapOf<Int, KebabIcon>()
-    var nextRow = 0
-}
-private val LocalKebabMotion = staticCompositionLocalOf<KebabMotion?> { null }
+private class MenuRows { var next = 0 }
+private val LocalMenuRows = staticCompositionLocalOf<MenuRows?> { null }
 
 private class MatureMenuPositionProvider(
     private val contentOffset: DpOffset,
     private val density: Density,
-    private val onTransformOriginCalculated: (TransformOrigin, Offset, Boolean) -> Unit
+    private val onTransformOriginCalculated: (TransformOrigin) -> Unit
 ) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -113,7 +90,6 @@ private class MatureMenuPositionProvider(
     ): IntOffset {
         val marginPx = with(density) { 12.dp.roundToPx() }
         val gapPx = with(density) { 6.dp.roundToPx() }
-        val gutterPx = with(density) { 50.dp.roundToPx() }
         val offsetXPx = with(density) { contentOffset.x.roundToPx() }
         val offsetYPx = with(density) { contentOffset.y.roundToPx() }
 
@@ -131,22 +107,19 @@ private class MatureMenuPositionProvider(
 
         val spaceBelow = windowSize.height - anchorBounds.bottom - gapPx - marginPx
         val spaceAbove = anchorBounds.top - gapPx - marginPx
-        val openBelow = spaceBelow >= popupContentSize.height - gutterPx || spaceBelow >= spaceAbove
+        val openBelow = spaceBelow >= popupContentSize.height || spaceBelow >= spaceAbove
 
         val rawY = if (openBelow) {
-            anchorBounds.bottom + gapPx + offsetYPx - gutterPx
+            anchorBounds.bottom + gapPx + offsetYPx
         } else {
-            anchorBounds.top - gapPx - popupContentSize.height - offsetYPx + gutterPx
+            anchorBounds.top - gapPx - popupContentSize.height - offsetYPx
         }
         val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
         val y = rawY.coerceIn(marginPx, maxY)
 
         val width = popupContentSize.width.coerceAtLeast(1)
-        val height = popupContentSize.height.coerceAtLeast(1)
         val pivotX = (anchorCenterX - x).toFloat() / width
-        val anchor = Offset((anchorCenterX - x).toFloat(), (anchorBounds.top + anchorBounds.height / 2 - y).toFloat())
-        val pivotY = anchor.y / height
-        onTransformOriginCalculated(TransformOrigin(pivotX, pivotY), anchor, openBelow)
+        onTransformOriginCalculated(TransformOrigin(pivotX.coerceIn(0f, 1f), if (openBelow) 0f else 1f))
 
         return IntOffset(x, y)
     }
@@ -168,19 +141,11 @@ fun PremiumDropdownMenu(
         val density = LocalDensity.current
         var transformOrigin by remember { mutableStateOf(TransformOrigin(0.92f, 0.05f)) }
         var positioned by remember { mutableStateOf(false) }
-        val anchor = remember { mutableStateOf(Offset.Zero) }
-        var opensBelow by remember { mutableStateOf(true) }
         val positionProvider = remember(offset, density) {
-            MatureMenuPositionProvider(
-                contentOffset = offset,
-                density = density,
-                onTransformOriginCalculated = { pivot, origin, below ->
-                    transformOrigin = pivot
-                    anchor.value = origin
-                    opensBelow = below
-                    positioned = true
-                }
-            )
+            MatureMenuPositionProvider(offset, density) { pivot ->
+                transformOrigin = pivot
+                positioned = true
+            }
         }
         val colors = MaterialTheme.colorScheme
         val isDark = colors.surface.luminance() < 0.5f
@@ -197,110 +162,37 @@ fun PremiumDropdownMenu(
             properties = PopupProperties(focusable = true)
         ) {
             LaunchedEffect(expanded, positioned) {
-                if (expanded && positioned) {
-                    // Let the full-sized, transparent popup commit its anchor/pivot first.
-                    // Window creation must not consume the visible opening animation.
-                    withFrameNanos { }
-                    visibleState.targetState = true
-                }
+                if (expanded && positioned) visibleState.targetState = true
             }
             val transition = rememberTransition(visibleState, label = "overflow-menu")
-            val progress = transition.animateFloat(
-                transitionSpec = { tween(if (targetState) 320 else 220, easing = MenuOpenEasing) },
-                label = "overflow icon flight"
+            val reveal = transition.animateFloat(
+                transitionSpec = { tween(if (targetState) 185 else 145, easing = FastOutSlowInEasing) },
+                label = "menu opacity"
             ) { if (it) 1f else 0f }
-            val panel = transition.animateFloat(
+            val scale = transition.animateFloat(
                 transitionSpec = {
-                    spring(dampingRatio = if (targetState) .86f else .94f, stiffness = if (targetState) 400f else 520f)
-                },
-                label = "overflow reveal"
-            ) { if (it) 1f else 0f }
-            val motion = remember(progress) { KebabMotion(progress, anchor) }
-            // The transparent gutter includes the anchor, so the flying dots are not clipped
-            // by the popup window. Layout and hit targets remain fixed throughout the spring.
-            Box(Modifier.onGloballyPositioned { motion.root = it }) {
-            Column(Modifier.width(IntrinsicSize.Max)) {
-                if (opensBelow) Box(Modifier.fillMaxWidth().height(50.dp).clickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest))
-                Box(modifier.widthIn(min = 208.dp, max = 296.dp)
-                    .onGloballyPositioned { motion.viewport = it }) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = containerColor,
-                    tonalElevation = 0.dp,
-                    shadowElevation = if (isDark) 14.dp else 10.dp,
-                    border = BorderStroke(0.5.dp, borderColor),
-                    modifier = Modifier.matchParentSize().graphicsLayer {
-                        alpha = panel.value.coerceIn(0f, 1f)
-                        scaleX = .96f + .04f * panel.value; scaleY = scaleX
-                        val origin = anchor.value
-                        val bodyTop = if (opensBelow) 50.dp.toPx() else 0f
-                        this.transformOrigin = TransformOrigin(origin.x / size.width.coerceAtLeast(1f),
-                            (origin.y - bodyTop) / size.height.coerceAtLeast(1f))
-                    }
-                ) { }
-                    CompositionLocalProvider(LocalKebabMotion provides motion) { Column(
-                        modifier = Modifier
-                            .width(IntrinsicSize.Max)
-                            .verticalScroll(rememberScrollState())
-                            .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-                            .padding(6.dp),
-                        content = content
-                    ) }
-                }
-                if (!opensBelow) Box(Modifier.fillMaxWidth().height(50.dp).clickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest))
-            }
-            FloatingKebabIcons(motion)
-            }
-        }
-    }
-}
-
-/** One fixed coordinate space for the full flight: no shared-layer transfer or moving targets. */
-@Composable
-private fun androidx.compose.foundation.layout.BoxScope.FloatingKebabIcons(motion: KebabMotion) {
-    Box(Modifier.matchParentSize().clearAndSetSemantics { }.drawWithContent {
-        val root = motion.root?.takeIf { it.isAttached }
-        val viewport = motion.viewport?.takeIf { it.isAttached }
-        if (motion.progress.value >= .99f && root != null && viewport != null) {
-            val bounds = root.localBoundingBoxOf(viewport, clipBounds = false)
-            clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { this@drawWithContent.drawContent() }
-        } else drawContent()
-    }) {
-        motion.icons.values.forEach { entry ->
-            androidx.compose.runtime.key(entry.ordinal) {
-                val amount = { ((motion.progress.value - entry.ordinal.coerceAtMost(6) * .025f) /
-                    (1f - entry.ordinal.coerceAtMost(6) * .025f)).coerceIn(0f, 1f) }
-                Box(Modifier.size(20.dp).graphicsLayer {
-                    val root = motion.root?.takeIf { it.isAttached }
-                    val target = entry.coordinates?.takeIf { it.isAttached }
-                    val viewport = motion.viewport?.takeIf { it.isAttached }
-                    if (root == null || target == null || viewport == null) {
-                        alpha = 0f
-                    } else {
-                        val center = root.localPositionOf(target, Offset(target.size.width / 2f, target.size.height / 2f))
-                        val bounds = root.localBoundingBoxOf(viewport, clipBounds = false)
-                        val p = amount()
-                        val origin = motion.anchor.value + Offset(0f, ((entry.ordinal % 3 - 1) * 5).dp.toPx())
-                        translationX = origin.x + (center.x - origin.x) * p - size.width / 2f
-                        translationY = origin.y + (center.y - origin.y) * p - size.height / 2f
-                        alpha = if (center.y + size.height / 2f < bounds.top || center.y - size.height / 2f > bounds.bottom) 0f
-                            else motion.progress.value.coerceIn(0f, 1f)
-                    }
-                }) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val dot = (1f - amount() * 2.3f).coerceIn(0f, 1f)
-                        if (dot > 0f) drawCircle(entry.color.value.copy(alpha = dot), 2.dp.toPx(), center)
-                    }
-                    CompositionLocalProvider(LocalContentColor provides entry.color.value) {
-                        Box(Modifier.fillMaxSize().graphicsLayer {
-                            val p = amount(); alpha = ((p - .08f) / .58f).coerceIn(0f, 1f)
-                            scaleX = .85f + .15f * p; scaleY = scaleX
-                        }, contentAlignment = Alignment.Center) {
-                            entry.content.value?.invoke() ?: Icon(Icons.Filled.ChevronRight, null)
-                        }
-                    }
+                    if (targetState) spring(dampingRatio = .82f, stiffness = 520f)
+                    else tween(165, easing = FastOutSlowInEasing)
+                }, label = "menu scale"
+            ) { if (it) 1f else .93f }
+            // One layer keeps every glyph attached to its label, even during reversal.
+            val pivot = transformOrigin
+            val rows = remember { MenuRows() }
+            Surface(
+                modifier = modifier.widthIn(min = 208.dp, max = 296.dp).width(IntrinsicSize.Max)
+                    .graphicsLayer {
+                        alpha = reveal.value
+                        scaleX = scale.value
+                        scaleY = scale.value
+                        this.transformOrigin = pivot
+                    },
+                shape = RoundedCornerShape(20.dp),
+                color = containerColor,
+                shadowElevation = if (isDark) 12.dp else 8.dp,
+                border = BorderStroke(.5.dp, borderColor)
+            ) {
+                CompositionLocalProvider(LocalMenuRows provides rows) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(6.dp), content = content)
                 }
             }
         }
@@ -325,8 +217,8 @@ fun PremiumDropdownMenuItem(
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val hapticFeedback = LocalHapticFeedback.current
-    val motion = LocalKebabMotion.current
-    val ordinal = remember(motion) { motion?.let { it.nextRow++ } ?: 0 }
+    val rows = LocalMenuRows.current
+    val ordinal = remember(rows) { rows?.let { it.next++ } ?: 0 }
     val labelColor = when {
         !enabled -> colors.onSurface.copy(alpha = 0.36f)
         destructive -> colors.error
@@ -337,15 +229,7 @@ fun PremiumDropdownMenuItem(
         destructive -> colors.error
         else -> colors.onSurfaceVariant
     }
-    val currentIcon = rememberUpdatedState(leadingIcon)
-    val currentColor = rememberUpdatedState(iconColor)
-    val entry = remember(motion, ordinal) { KebabIcon(ordinal, currentIcon, currentColor) }
-    DisposableEffect(motion, entry) {
-        motion?.icons?.set(ordinal, entry)
-        onDispose { motion?.icons?.remove(ordinal) }
-    }
-
-    Column {
+    Column(Modifier.fillMaxWidth()) {
     if (ordinal > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), thickness = .5.dp,
         color = colors.outlineVariant.copy(alpha = .4f))
     Row(
@@ -371,21 +255,13 @@ fun PremiumDropdownMenuItem(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(20.dp).onGloballyPositioned { coordinates ->
-            entry.coordinates = coordinates
-        }) {
-            if (motion == null) CompositionLocalProvider(LocalContentColor provides iconColor) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (leadingIcon != null) leadingIcon() else Icon(Icons.Filled.ChevronRight, null)
-                }
+        CompositionLocalProvider(LocalContentColor provides iconColor) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (leadingIcon != null) leadingIcon() else Icon(Icons.Filled.ChevronRight, null)
             }
         }
         Spacer(Modifier.width(12.dp))
-        Box(modifier = Modifier.weight(1f).graphicsLayer {
-            val p = motion?.progress?.value ?: 1f
-            alpha = ((p - .05f) / .65f).coerceIn(0f, 1f)
-            translationX = 4.dp.toPx() * (1f - p)
-        }) {
+        Box(modifier = Modifier.weight(1f)) {
             ProvideTextStyle(
                 value = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.5.sp,

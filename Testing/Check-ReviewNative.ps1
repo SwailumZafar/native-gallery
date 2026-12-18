@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Device,[string]$Version='0.9.69',[int]$AdbPort=5038)
+param([Parameter(Mandatory)][string]$Device,[string]$Version='0.9.70',[int]$AdbPort=5038)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $adbExe=Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
@@ -68,9 +68,17 @@ for($i=0;$i -lt 4 -and !(Find $tree 'text' 'Swipe review');$i++){
 }
 Tap (Find $tree 'text' 'Swipe review')
 $tree=Ui
-Tap (Find $tree 'content-desc' 'Open review trash')
+$choicesEnabled=[version]$Version -ge [version]'0.9.70'
+$trashTitle='Trash'
+if($choicesEnabled){
+    Tap (Find $tree 'content-desc' 'Review choices')
+    $tree=Ui
+    if(!(Find $tree 'text' 'Review choices')){throw 'Review choices did not appear.'}
+    Tap (Find $tree 'content-desc' 'Open Gallery trash')
+    $trashTitle='Gallery trash'
+}else{Tap (Find $tree 'content-desc' 'Open review trash')}
 $tree=Ui
-if(!(Find $tree 'text' 'Trash')){throw 'Swipe review did not open its shared trash view.'}
+if(!(Find $tree 'text' $trashTitle)){throw 'Swipe review did not open its shared trash view.'}
 $previewChecked=$false
 $tile=$tree.SelectNodes('//node')|Where-Object {
     if($_.package -ne $package -or $_.clickable -ne 'true'){return $false}
@@ -83,17 +91,58 @@ if($tile){
     $tree=Ui
     GestureBack
     $tree=Ui
-    if(!(Find $tree 'text' 'Trash')){throw 'Back from a trash preview did not return to trash.'}
+    if(!(Find $tree 'text' $trashTitle)){throw 'Back from a trash preview did not return to trash.'}
     $previewChecked=$true
 }
 GestureBack
 $tree=Ui
+if($choicesEnabled){
+    if(!(Find $tree 'text' 'Review choices')){throw 'Back from Gallery trash did not return to choices.'}
+    GestureBack
+    $tree=Ui
+}
 if(!(Find $tree 'text' 'Swipe review')){throw 'Back did not return to Swipe review.'}
 $start=$tree.SelectNodes('//node')|Where-Object {$_.package -eq $package -and $_.text -match '^Review [\d,]+ photos?$' -and (Bounds $_)}|Select-Object -First 1
 $deckBackChecked=$false
 if($start){
     Tap $start
     $tree=Ui
+    if($choicesEnabled){
+        # Keep and mark a photo in memory, then cancel the real Gallery confirmation.
+        Tap (Find $tree 'text' 'Keep')
+        $tree=Ui
+        Tap (Find $tree 'text' 'Trash')
+        $tree=Ui
+        Tap (Find $tree 'content-desc' 'Review choices')
+        $tree=Ui
+        Tap (Find $tree 'text' 'Kept (1)')
+        $tree=Ui
+        Tap (Find $tree 'text' 'Marked (1)')
+        $tree=Ui
+        $choice=$tree.SelectNodes('//node')|Where-Object {
+            if($_.package -ne $package -or $_.clickable -ne 'true'){return $false}
+            $b=Bounds $_
+            $b -and ($b[2]-$b[0]) -gt 400 -and ($b[3]-$b[1]) -gt 400
+        }|Select-Object -First 1
+        Tap $choice
+        $tree=Ui
+        if(!(Find $tree 'text' 'Keep photo')){throw 'Full photo preview was not visible.'}
+        GestureBack
+        $tree=Ui
+        Tap (Find $tree 'text' 'Move 1 to trash')
+        $tree=Ui
+        if(!(Find $tree 'text' 'Are you sure?')){throw 'Gallery confirmation did not appear.'}
+        Tap (Find $tree 'text' 'Cancel')
+        $tree=Ui
+        if(!(Find $tree 'text' 'Marked (1)')){throw 'Cancelled move lost the pending choice.'}
+        GestureBack
+        $tree=Ui
+        # Return both simulated choices to their initial state.
+        foreach($index in 1..2){
+            Tap (Find $tree 'content-desc' 'Undo last choice')
+            $tree=Ui
+        }
+    }
     GestureBack
     $tree=Ui
     if(!(Find $tree 'text' 'Resume review')){throw 'Back from the deck did not preserve its review in the picker.'}
@@ -102,6 +151,41 @@ if($start){
 GestureBack
 $tree=Ui
 Tap (Find $tree 'text' 'Albums')
-[ordered]@{version=$Version;optimized=(!$debuggable);menuActions=$true;sharedTrash=$true;returnedToReview=$true;gestureNavigation=$gestureNavigation;trashPreviewBack=$previewChecked;deckBackToPicker=$deckBackChecked;personalMediaChanged=$false}|
+$basicChecked=$false
+if($choicesEnabled){
+    $tree=Ui
+    $oldLayout=@('Hero','Big tiles','Medium','Basic','Compact','List') |
+        Where-Object { Find $tree 'text' $_ } | Select-Object -First 1
+    if(!$oldLayout){throw 'No layout control on the Albums screen.'}
+    try {
+        if($oldLayout -ne 'Basic'){
+            Tap (Find $tree 'text' $oldLayout)
+            $tree=Ui
+            Tap (Find $tree 'text' 'Basic')
+            $tree=Ui
+        }
+        if(!(Find $tree 'text' 'Basic')){throw 'Basic was not selected.'}
+        $cover=Find $tree 'content-desc' 'All photos'
+        if(!$cover){throw 'All photos cover is not visible.'}
+        $before=$cover.bounds
+        Tap $cover
+        $tree=Ui
+        if(!(Find $tree 'text' 'All photos')){throw 'All photos did not open.'}
+        GestureBack
+        $tree=Ui
+        $after=(Find $tree 'content-desc' 'All photos').bounds
+        if($before -ne $after){throw "Cover bounds changed: $before to $after"}
+        $basicChecked=$true
+    } finally {
+        if($oldLayout -ne 'Basic' -and (Find $tree 'text' 'Basic')){
+            Tap (Find $tree 'text' 'Basic')
+            $tree=Ui
+            Tap (Find $tree 'text' $oldLayout)
+            $tree=Ui
+            if(!(Find $tree 'text' $oldLayout)){throw 'Could not restore the original layout.'}
+        }
+    }
+}
+[ordered]@{version=$Version;optimized=(!$debuggable);menuActions=$true;basicCoverReturn=$basicChecked;sharedTrash=$true;returnedToReview=$true;gestureNavigation=$gestureNavigation;trashPreviewBack=$previewChecked;deckBackToPicker=$deckBackChecked;reviewChoicesAndCancel=($choicesEnabled -and $deckBackChecked);personalMediaChanged=$false}|
     ConvertTo-Json|Tee-Object -FilePath (Join-Path $archive 'native-review-result.json')
 Write-Output 'PASS: native menu, Swipe review trash and return navigation; no media changes.'
