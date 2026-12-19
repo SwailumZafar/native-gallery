@@ -673,7 +673,8 @@ fun GalleryApp(
     val navigationScroll = remember(scrollDensity.density) {
         NavigationScrollVisibility(with(scrollDensity) { 40.dp.toPx() }, with(scrollDensity) { 24.dp.toPx() })
     }
-    val canScrollNavigation by rememberUpdatedState(destination == GalleryDestination.Main && selectedTab != GalleryTab.Menu && !viewerVisible)
+    val canScrollNavigation by rememberUpdatedState(destination == GalleryDestination.Main &&
+        albumTransition == null && !albumClosePreparing && selectedTab != GalleryTab.Menu && !viewerVisible)
     val currentNavigationList by rememberUpdatedState(if (selectedTab == GalleryTab.Photos) photosListState else albumsListState)
     val navigationScrollConnection = remember(navigationScroll) {
         object : NestedScrollConnection {
@@ -690,7 +691,11 @@ fun GalleryApp(
     }
     LaunchedEffect(destination, selectedTab, viewerVisible) {
         navigationScroll.reset()
-        bottomNavigationVisible = true
+        // Keep the scroll-hidden state across a folder visit. Reappearing behind
+        // an expanding tile otherwise starts a second, competing bar animation.
+        if (destination != GalleryDestination.AlbumDetail && albumTransition == null) {
+            bottomNavigationVisible = true
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -1589,8 +1594,8 @@ fun GalleryApp(
         ).coerceIn(1, 10)
         val openingWarmItemCount = albumOpeningWarmItemCount(openingColumns,
             transitionRootBoundsInWindow.width, transitionRootBoundsInWindow.height)
-        val firstViewportMedia = sortAlbumMedia(openingMedia, albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest)
-            .take(openingWarmItemCount)
+        val openingSort = albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
+        val hasTileTransition = tileBounds?.isUsableTransitionBounds() == true
         selectedMediaIds = emptySet()
 
         // Warm the exact preview keys while the tile expands. Video cache reads are cheap;
@@ -1598,17 +1603,19 @@ fun GalleryApp(
         prefetchScope.launch {
             // Let the tapped cover submit its first frame before queuing warm-up work.
             withFrameNanos { }
+            val firstViewportMedia = withContext(Dispatchers.Default) {
+                sortAlbumMedia(openingMedia, openingSort).take(openingWarmItemCount)
+            }
             prefetchMediaThumbnails(
                 context = context.applicationContext,
                 mediaItems = firstViewportMedia,
                 thumbnailSizes = listOf(384),
                 maxItems = firstViewportMedia.size,
                 pinInMemory = true,
-                videoCacheOnly = true
+                videoCacheOnly = hasTileTransition
             )
         }
 
-        val hasTileTransition = tileBounds?.isUsableTransitionBounds() == true
         if (hasTileTransition) {
             albumTileBounds[album.id] = tileBounds
             albumTransitionKey += 1
@@ -1625,21 +1632,12 @@ fun GalleryApp(
                 centerCover = albumLayoutMode == AlbumLayoutMode.Basic && !album.id.startsWith("person:"),
                 source = capturedSource,
                 previewBitmap = DisplayedBitmapCache.get(album.coverUri),
-                sortMode = albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
+                sortMode = openingSort
             )
             return
         }
         navigationViewModel.selectAlbumForOpening(album.id)
         navigationViewModel.showAlbumDetail()
-        prefetchScope.launch {
-            prefetchMediaThumbnails(
-                context = context.applicationContext,
-                mediaItems = firstViewportMedia,
-                thumbnailSizes = listOf(384),
-                maxItems = firstViewportMedia.size,
-                pinInMemory = true
-            )
-        }
     }
 
     fun finishCloseAlbumDetail() {
@@ -2947,18 +2945,24 @@ fun GalleryApp(
                                 (navigationTransitionIdle || closingAlbum != null || mediaCloseTransition?.mediaItem?.isVideo == true)
                             val barRevealStart = rootHeightPx - with(density) { 110.dp.toPx() }
                             val barRevealEnd = rootHeightPx - with(density) { 24.dp.toPx() }
+                            val springAtBar = albumTransition?.takeIf {
+                                it.classicAnimation && it.tileBounds.bottom - transitionRootBoundsInWindow.top >= barRevealStart
+                            }
                             GalleryBottomBar(
                                 selectedTab = selectedTab,
                                 pager = mainPagerState,
                                 visible = shouldShowBottomBar && bottomNavigationVisible,
-                                albumReturnVisibility = closingAlbum?.takeIf { bottomNavigationVisible && !peopleGridOpen }?.let { closing -> {
+                                albumMotionVisibility = if (!bottomNavigationVisible || peopleGridOpen) null
+                                else if (springAtBar != null) {
+                                    { springBarVisibility(springAtBar.motion.progress.value) }
+                                } else closingAlbum?.let { closing -> {
                                     val source = closing.tileBounds.relativeToRoot(transitionRootBoundsInWindow, rootWidthPx, rootHeightPx)
                                     val bottom = albumContainerFrame(source, rootWidthPx, rootHeightPx, closing.motion.progress.value,
                                         smoothPacing = !closing.classicAnimation, centerCover = closing.centerCover).bounds.bottom
                                     1f - GalleryMotion.smoothstep(barRevealStart, barRevealEnd, bottom)
                                 } },
                                 onAlbumsLongPress = ::openLockedMedia,
-                                onTabSelected = { tab -> if (closingAlbum == null) selectMainTab(tab) }
+                                onTabSelected = { tab -> if (albumTransition == null) selectMainTab(tab) }
                             )
                         }
                     }
@@ -5673,7 +5677,9 @@ internal fun PositionAwareAlbumTransitionOverlay(
         rootBoundsInWindow = rootBoundsInWindow,
         fallbackRootWidth = rootWidthPx,
         fallbackRootHeight = rootHeightPx,
-        clampToViewport = classic
+        // The source may extend under the floating bar and off the screen.
+        // Keep its actual origin, letting the window clip the moving cover.
+        clampToViewport = false
     ) ?: Rect(0f, 0f, rootWidthPx, rootHeightPx)
     val moving = transition != null && sourceBounds.isUsableTransitionBounds()
     if (transition != null && !moving) {
@@ -5684,7 +5690,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
     }
     val pageReady by rememberAlbumPageReady(
         pageAlbum.id,
-        deferNewPage = !classic && moving && transition?.mode == AlbumTransitionMode.Opening &&
+        deferNewPage = moving && transition?.mode == AlbumTransitionMode.Opening &&
             (transition.source?.available == true || transition.previewBitmap != null)
     )
     // If composing the first grid takes a frame longer, blend from the actual
@@ -6206,7 +6212,7 @@ internal fun GalleryBottomBar(
     selectedTab: GalleryTab,
     visible: Boolean,
     pager: androidx.compose.foundation.pager.PagerState? = null,
-    albumReturnVisibility: (() -> Float)? = null,
+    albumMotionVisibility: (() -> Float)? = null,
     onAlbumsLongPress: () -> Unit = {},
     onTabSelected: (GalleryTab) -> Unit
 ) {
@@ -6236,7 +6242,7 @@ internal fun GalleryBottomBar(
 
     val visibilityProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (albumReturnVisibility != null) snap() else spring(
+        animationSpec = if (albumMotionVisibility != null) snap() else spring(
             dampingRatio = 1f,
             stiffness = 320f
         ),
@@ -6313,12 +6319,12 @@ internal fun GalleryBottomBar(
             .graphicsLayer {
                 // The bar belongs to the retained Albums page. Reveal it as that
                 // area is uncovered, without a second entrance after the hero lands.
-                val reveal = (albumReturnVisibility?.invoke() ?: visibilityProgress).coerceIn(0f, 1f)
+                val reveal = (albumMotionVisibility?.invoke() ?: visibilityProgress).coerceIn(0f, 1f)
                 alpha = reveal
-                val scale = if (albumReturnVisibility != null) 1f else 0.88f + 0.12f * reveal
+                val scale = if (albumMotionVisibility != null) 1f else 0.88f + 0.12f * reveal
                 scaleX = scale
                 scaleY = scale
-                translationY = if (albumReturnVisibility != null) 0f else hideDistancePx * (1f - reveal)
+                translationY = if (albumMotionVisibility != null) 0f else hideDistancePx * (1f - reveal)
             },
         contentAlignment = Alignment.Center
     ) {

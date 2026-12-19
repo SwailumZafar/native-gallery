@@ -69,32 +69,9 @@ internal fun RefreshArtwork(
                             }
                         }
                     }
-                    GalleryRefreshStyle.BalloonPop -> {
-                        val burst = ease((release - .19f) / .42f)
-                        val inflate = .42f + .58f * p.coerceAtMost(1f) + .14f * ease(release * 5f)
-                        val body = primary.copy(alpha = opacity * (1f - ease(burst * 2.6f)))
-                        scale(inflate, Offset(32f, 46f)) {
-                            val string = Path().apply {
-                                moveTo(32f, 44f)
-                                cubicTo(21f, 50f, 43f, 52f, 30f, 60f)
-                            }
-                            drawPath(string, body, style = Stroke(2.3f, cap = StrokeCap.Round))
-                            drawOval(body, Offset(17f, 8f), Size(30f, 36f))
-                            segment(Offset(30f, 45f), Offset(34f, 45f), body, 3f)
-                            drawArc(Color.White.copy(alpha = body.alpha * .73f), 195f, 53f, false,
-                                Offset(22f, 14f), Size(20f, 24f), style = Stroke(3.2f, cap = StrokeCap.Round))
-                        }
-                        // A single burst settles into orbit, even on a long library scan.
-                        repeat(10) { i ->
-                            val a = tau * i / 10f + motion.rotation * PI.toFloat() / 180f
-                            val radius = burst * (16f + 5f * sin(i * 2f + angle)) + 8f * sin(PI.toFloat() * burst)
-                            val delta = Offset(cos(a), sin(a))
-                            val pos = center + delta * radius
-                            val ink = when (i % 3) { 0 -> secondary; 1 -> Color(0xFFE59028); else -> primary }
-                            val half = delta * (1.6f + 1.1f * cos(a + angle))
-                            segment(pos - half, pos + half, ink.copy(alpha = opacity * ease(burst * 3f)), 3.8f)
-                        }
-                    }
+                    GalleryRefreshStyle.BalloonPop -> drawBalloonPop(
+                        p, motion.elapsedCycles, primary, secondary, opacity
+                    )
                     GalleryRefreshStyle.BouncingDots -> repeat(3) { i ->
                         val wave = sin(angle * 2f - i * 1.18f)
                         val lift = blend * wave
@@ -134,6 +111,83 @@ internal fun RefreshArtwork(
                     }
                 }
             }
+        }
+    }
+}
+
+/** The knot anchors inflation. The skin splits at its widest point and the pieces tumble down. */
+private fun DrawScope.drawBalloonPop(pull: Float, time: Float, primary: Color, secondary: Color, opacity: Float) {
+    fun smooth(value: Float): Float {
+        val x = value.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+    val pi = PI.toFloat()
+    val tension = smooth(time / .16f)
+    val split = smooth((time - .155f) / .075f)
+    val inflate = .44f + .56f * pull.coerceAtMost(1f) + .10f * tension
+    val origin = Offset(32f, 27f - 1.7f * tension)
+    val body = primary.copy(alpha = opacity * (1f - split))
+    if (split < 1f) {
+        scale(inflate * (1f + .12f * split), inflate * (1f - .035f * tension), Offset(32f, 44f)) {
+            val skin = Path().apply {
+                moveTo(32f, 44f)
+                cubicTo(24f, 44f, 15f, 32f, 15f, 22f)
+                cubicTo(15f, 1f, 49f, 1f, 49f, 22f)
+                cubicTo(49f, 32f, 40f, 44f, 32f, 44f)
+                close()
+            }
+            drawPath(skin, body)
+            drawArc(Color.White.copy(alpha = body.alpha * .75f), 190f, 61f, false,
+                Offset(21f, 13f), Size(22f, 23f), style = Stroke(3.3f, cap = StrokeCap.Round))
+        }
+    }
+    val snap = smooth((time - .16f) / .24f)
+    if (snap < 1f) {
+        translate(0f, 11f * snap) {
+            val ink = primary.copy(alpha = opacity * (1f - snap))
+            val string = Path().apply {
+                moveTo(32f, 45f)
+                cubicTo(22f + tension * 7f, 49f, 43f - tension * 8f, 54f, 30f, 60f)
+            }
+            drawPath(string, ink, style = Stroke(2.1f, cap = StrokeCap.Round))
+            drawLine(ink, Offset(30f, 45f), Offset(34f, 45f), 3.6f, StrokeCap.Round)
+        }
+    }
+    if (time <= .155f) return
+
+    // A short pressure flash traces the same outline as the balloon, then dissipates.
+    val flash = smooth((time - .155f) / .18f)
+    if (flash < 1f) drawCircle(primary.copy(alpha = .65f * opacity * sin(pi * flash)),
+        17f + 11f * flash, origin, style = Stroke(2.5f * (1f - flash)))
+
+    repeat(12) { i ->
+        val a = i * pi / 6f + .12f
+        val age = (time - .155f - (i % 3) * .011f).coerceAtLeast(0f)
+        val spread = 1f - (1f - (age / .29f).coerceAtMost(1f)).pow(3)
+        val radius = 13f + spread * (9f + 4f * sin(4f * i))
+        val tumble = 12f * age + i * 2.4f
+        val x = origin.x + cos(a) * radius + 3f * spread * sin(tumble)
+        val y = origin.y + sin(a) * radius * .78f - 15f * age + (62f + 9f * (i % 4)) * age * age
+        val tint = when (i % 4) {
+            0, 3 -> primary
+            1 -> secondary
+            else -> Color(0xFFEA982C)
+        }
+        fun fleck(position: Offset, rotation: Float, alpha: Float) {
+            if (alpha <= 0f) return
+            val direction = Offset(cos(rotation), sin(rotation)) * (2.1f + .8f * sin(rotation))
+            drawLine(tint.copy(alpha = opacity * alpha), position - direction, position + direction,
+                2.1f + 1.4f * abs(cos(rotation)), StrokeCap.Round)
+        }
+        fleck(Offset(x, y), a + tumble, smooth(age / .065f) * smooth((62f - y) / 13f))
+
+        // If scanning takes longer, lighter pieces keep drifting through the same space.
+        val drift = time - .65f - (i * 7 % 12) * .064f
+        if (drift > 0f) {
+            val fall = (drift / .85f) % 1f
+            val spin = i + fall * 4f * pi
+            fleck(Offset(11f + i * 3.8f + 4f * sin(spin), 5f + 53f * fall), spin,
+                .9f * smooth(fall / .22f) * smooth((1f - fall) / .24f))
         }
     }
 }

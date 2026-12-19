@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RefreshArtworkMotionTest {
+    @Test fun confettiKeepsFallingAcrossClockWrapAndPausesForCompletion() {
+        val motion = RefreshArtworkMotion()
+        motion.update(RefreshPhase.Refreshing, 1f, .97f)
+        motion.update(RefreshPhase.Refreshing, 1f, .03f)
+        assertEquals(1.03f, motion.elapsedCycles, .001f)
+        motion.update(RefreshPhase.Success, 0f, 0f)
+        assertEquals(1.03f, motion.elapsedCycles, .001f)
+        motion.update(RefreshPhase.Idle, .1f, 0f)
+        assertEquals(0f, motion.elapsedCycles, .001f)
+    }
+
     @Test fun releaseStartsFromTheLastPullAngleAndCompletionHoldsTheVisiblePose() {
         val motion=RefreshArtworkMotion()
         motion.update(RefreshPhase.Idle,1.2f,0f)

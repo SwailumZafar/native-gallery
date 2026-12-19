@@ -42,7 +42,11 @@ class GalleryRefinementDeviceTest {
     @get:Rule val rule = createComposeRule()
     @Before fun awake() = TestScreenAwake.enable()
 
-    @Test fun openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot() {
+    @Test fun openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot() = coverEndpoints(false)
+
+    @Test fun springStartsImmediatelyAtThePartiallyVisibleBottomCover() = coverEndpoints(true)
+
+    private fun coverEndpoints(bottom: Boolean) {
         val sources = AlbumTransitionSources<GraphicsLayer>()
         val transition = mutableStateOf<AlbumTransitionSpec?>(null)
         val hiddenId = derivedStateOf { transition.value?.album?.id }
@@ -56,7 +60,9 @@ class GalleryRefinementDeviceTest {
                 CompositionLocalProvider(LocalAlbumTransitionSources provides sources) {
                     Box(Modifier.fillMaxSize().background(Color.Black).testTag("endpoint-root")
                         .onGloballyPositioned { root = it.albumBoundsInWindow() }) {
-                        Box(Modifier.offset(30.dp, 90.dp).size(140.dp, 100.dp)
+                        val placement = if (bottom) Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                            .offset(y = 32.dp) else Modifier.offset(30.dp, 90.dp)
+                        Box(placement.size(140.dp, 100.dp)
                             .graphicsLayer { scaleX = 0.93f; scaleY = 0.93f; translationX = 17f }
                             .clip(RoundedCornerShape(14.dp))
                             .albumTransitionSource("endpoint", hiddenId, cornerRadiusDp = 14f)
@@ -103,11 +109,18 @@ class GalleryRefinementDeviceTest {
                 val source = sources.get("endpoint")!!
                 transition.value = AlbumTransitionSpec(1, Album("endpoint", "Generated cover", 1, emptyList()),
                     source.boundsInWindow, 14f * source.boundsInWindow.width / source.size.width,
-                    AlbumTransitionMode.Opening, source = source)
+                    AlbumTransitionMode.Opening, source = source, classicAnimation = bottom)
             }
             rule.mainClock.advanceTimeByFrame()
             assertSameCover()
-            val closing = AlbumTransitionMotion(false)
+            if (bottom) {
+                assertTrue(transition.value!!.tileBounds.bottom > root.bottom)
+                rule.mainClock.advanceTimeBy(64)
+                val progress = transition.value!!.motion.progress.value
+                assertTrue("The spring must already be moving", progress > .01f)
+                assertTrue("No separate bar delay", springBarVisibility(progress) < 1f)
+            }
+            val closing = AlbumTransitionMotion(false, classic = bottom)
             runBlocking { closing.progress.snapTo(0f) }
             rule.runOnIdle { transition.value = transition.value!!.copy(key = 2, mode = AlbumTransitionMode.Closing, motion = closing) }
             rule.mainClock.advanceTimeByFrame()

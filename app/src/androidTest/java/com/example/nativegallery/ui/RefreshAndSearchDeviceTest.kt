@@ -24,6 +24,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.data.*
+import com.example.nativegallery.model.Album
+import com.example.nativegallery.model.AlbumLayoutMode
 import com.example.nativegallery.ui.components.*
 import com.example.nativegallery.ui.theme.GalleryTheme
 import java.io.File
@@ -92,6 +94,47 @@ class RefreshAndSearchDeviceTest {
         } finally { rule.mainClock.autoAdvance = true }
     }
 
+    @Test fun captionsStayCenteredAbovePhotosAndAlbums() {
+        var albums by mutableStateOf(false)
+        var completion = CompletableDeferred<Boolean>()
+        lateinit var view: View
+        rule.setContent {
+            val current = LocalView.current
+            SideEffect { view = current }
+            GalleryTheme(darkTheme = true) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("refresh-page")) {
+                    if (albums) {
+                        AlbumsScreen(listOf(Album("demo", "Fixture", 2, emptyList())), AlbumLayoutMode.Basic,
+                            {}, {}, {}, {}, onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
+                            contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(),
+                            refreshStyle = GalleryRefreshStyle.BalloonPop, refreshAction = { completion.await() })
+                    } else {
+                        PhotosScreen(emptyList(), contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(),
+                            refreshStyle = GalleryRefreshStyle.SyncSpin, refreshAction = { completion.await() })
+                    }
+                }
+            }
+        }
+        for (title in listOf("Photos", "Albums")) {
+            rule.runOnIdle { albums = title == "Albums"; completion = CompletableDeferred() }
+            val page = rule.onNodeWithTag("refresh-page")
+            page.performTouchInput { swipe(Offset(center.x, height * .28f), Offset(center.x, height * .88f), 480) }
+            rule.waitUntil(5000) { rule.onAllNodesWithText("Syncing library", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            val header = rule.onAllNodesWithText(title, useUnmergedTree = true).fetchSemanticsNodes().minOf { it.boundsInRoot.top }
+            val caption = rule.onNodeWithTag("refresh-caption", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val middle = page.fetchSemanticsNode().boundsInRoot.center.x
+            assertEquals(middle, caption.center.x, 1.1f)
+            assertTrue("Caption must clear $title", caption.bottom < header)
+            val frame = captureEditorScreen(rule, view)
+            File(context.getExternalFilesDir(null), "refresh-$title.png").outputStream().use {
+                frame.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            frame.recycle()
+            completion.complete(true)
+            if (!albums) Thread.sleep(1900)
+        }
+    }
+
     @Test fun everyRefreshStyleFollowsTheRealGestureAndWaitsForCompletionBeforeItsCheckmark() {
         var style by mutableStateOf(GalleryRefreshStyle.SyncSpin)
         var completion = CompletableDeferred<Boolean>()
@@ -126,6 +169,9 @@ class RefreshAndSearchDeviceTest {
                 assertTrue("Refresh artwork must leave the camera area clear: $name", change <= 12)
             }
             val art = rule.onNodeWithTag("refresh-art-${style.name}").fetchSemanticsNode().boundsInWindow
+            val caption = rule.onNodeWithTag("refresh-caption", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+            assertEquals("Center caption under icon", art.center.x, caption.center.x, 1.5f)
+            assertTrue("Keep type below the artwork", caption.top >= art.bottom - 1f)
             val density = context.resources.displayMetrics.density
             assertTrue("Refresh artwork should be compact", art.width <= 40f * density + 1f)
             val insets = view.rootWindowInsets

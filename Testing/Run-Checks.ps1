@@ -9,7 +9,7 @@ param(
     [string]$AdbPath = (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')
 )
 $ErrorActionPreference = 'Stop'
-$version = if ($Version) { $Version } elseif ($Check -in @('Review','Refresh','PhotoTools')) { '0.9.72' } elseif ($Check -eq 'Motion') { '0.9.64' } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
+$version = if ($Version) { $Version } elseif ($Check -eq 'Refresh') { '0.9.73' } elseif ($Check -in @('Review','PhotoTools')) { '0.9.72' } elseif ($Check -eq 'Motion') { '0.9.64' } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
 $artifacts = Join-Path $PSScriptRoot $version
 if (-not (Test-Path -LiteralPath $AdbPath)) { throw "ADB was not found: $AdbPath" }
 if (-not $Device) {
@@ -91,6 +91,9 @@ if ($Check -eq 'Launch') {
         } else { Write-Host 'Optional MI-GAN fixture absent. Skipping the AI-only device check.' }
     }
     $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } 'Refinements' { $refinements } 'Motion' { $motion } 'PhotoTools' { $photoTools } 'Refresh' { 'com.example.nativegallery.ui.RefreshAndSearchDeviceTest' } 'Review' { $review } }
+    if ($Check -eq 'Refresh' -and [version]$version -ge [version]'0.9.73') {
+        $classes += ',com.example.nativegallery.ui.GalleryRefinementDeviceTest#springStartsImmediatelyAtThePartiallyVisibleBottomCover,com.example.nativegallery.ui.GalleryRefinementDeviceTest#openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot,com.example.nativegallery.ui.UsefulFeaturesUiTest#navigationStretchesAlongTheFingerAndReturnsToRest'
+    }
     & $AdbPath -P $AdbPort -s $Device shell am instrument -w -r -e class $classes 'com.swailumzafar.nativegallery.test/androidx.test.runner.AndroidJUnitRunner' 2>&1 | Tee-Object -FilePath $log
 }
 $text = Get-Content -LiteralPath $log -Raw

@@ -3,12 +3,12 @@
 package com.example.nativegallery.ui.components
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +45,10 @@ internal fun GalleryRefreshBox(
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val refresh by rememberUpdatedState(onRefresh)
+    val exposure = animateFloatAsState(
+        if (phase != RefreshPhase.Idle) 1f else state.distanceFraction.coerceIn(0f, 1.12f),
+        spring(dampingRatio = .86f, stiffness = 630f), label = "refresh exposure")
+    val bandHeight = remember { mutableIntStateOf(0) }
     PullToRefreshBox(
         isRefreshing = phase == RefreshPhase.Refreshing,
         state = state,
@@ -65,21 +69,29 @@ internal fun GalleryRefreshBox(
             }
         },
         modifier = modifier,
-        indicator = { GalleryRefreshIndicator(style, state, phase, Modifier.align(Alignment.TopCenter)) },
-        content = content
-    )
+        indicator = {
+            GalleryRefreshIndicator(style, state, phase, exposure, bandHeight, Modifier.align(Alignment.TopCenter))
+        }
+    ) {
+        // Photos and Albums already reserve the status bar. Add just the measured
+        // indicator height, moving the retained list without changing its scroll state.
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            translationY = bandHeight.intValue * exposure.value.coerceIn(0f, 1.12f)
+        }, content = content)
+    }
 }
 
 @Composable
-private fun GalleryRefreshIndicator(style: GalleryRefreshStyle, state: PullToRefreshState, phase: RefreshPhase, modifier: Modifier) {
+private fun GalleryRefreshIndicator(
+    style: GalleryRefreshStyle, state: PullToRefreshState, phase: RefreshPhase,
+    exposure: State<Float>, bandHeight: MutableIntState, modifier: Modifier
+) {
     var lastPhase by remember { mutableStateOf(RefreshPhase.Idle) }
-    LaunchedEffect(phase) { if (phase != RefreshPhase.Idle) lastPhase = phase }
-    val exposure = animateFloatAsState(
-        if (phase != RefreshPhase.Idle) 1f else state.distanceFraction.coerceIn(0f, 1.15f),
-        spring(dampingRatio = 0.82f, stiffness = 560f), label = "refresh exposure")
-    // Reset the previous check while invisible, so the next pull never plays it backwards.
-    val stillExiting by remember(exposure) { derivedStateOf { exposure.value > .06f } }
-    val displayPhase = if (phase == RefreshPhase.Idle && state.distanceFraction < .01f && stillExiting)
+    val visible by remember(exposure) { derivedStateOf { exposure.value > .04f } }
+    LaunchedEffect(phase, visible) {
+        if (phase != RefreshPhase.Idle || !visible) lastPhase = phase
+    }
+    val displayPhase = if (phase == RefreshPhase.Idle && state.distanceFraction < .01f && visible)
         lastPhase else phase
     val message = when (displayPhase) {
         RefreshPhase.Refreshing -> "Syncing library"
@@ -87,27 +99,46 @@ private fun GalleryRefreshIndicator(style: GalleryRefreshStyle, state: PullToRef
         RefreshPhase.Failed -> "Couldn't refresh"
         RefreshPhase.Idle -> if (state.distanceFraction >= 1f) "Release to refresh" else "Pull to refresh"
     }
-    // Apply safe insets outside the animated layer. Artwork fades in place instead
-    // of travelling through the display cutout on its way offscreen.
+    val surface = MaterialTheme.colorScheme.background
+    // Keep the label and icon on the same center line, including during the
+    // entrance. Mask scrolling content underneath without covering the cutout.
     Box(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-        .padding(top = 8.dp).height(68.dp).clipToBounds(), contentAlignment = Alignment.TopCenter) {
-    Column(Modifier.graphicsLayer {
-        val shown = exposure.value
-        alpha = ((shown - .08f) / .7f).coerceIn(0f, 1f)
-        translationY = (1f - shown.coerceIn(0f, 1f)) * 6f * density
-        scaleX = 0.92f + 0.08f * shown.coerceIn(0f, 1f); scaleY = scaleX
-    }.semantics { contentDescription = "$message · ${style.label}" }.testTag("gallery-refresh-indicator"),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(34.dp)) {
-            RefreshArtwork(style, { state.distanceFraction }, displayPhase, Modifier.fillMaxSize())
-        }
-        AnimatedContent(message, Modifier.padding(top = 2.dp).height(18.dp).width(160.dp),
-            contentAlignment = Alignment.Center,
-            transitionSpec = { (fadeIn(tween(160)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false)) },
-            label = "refresh status") { status ->
-            Text(status, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        .clipToBounds().drawBehind {
+            val fraction = exposure.value.coerceIn(0f, 1f)
+            if (fraction > 0f) drawRect(surface, size = Size(size.width, size.height * fraction))
+        }, contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.fillMaxWidth().onSizeChanged { bandHeight.intValue = it.height }
+            .graphicsLayer {
+                val shown = exposure.value.coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(.5f, 0f)
+                scaleX = shown
+                scaleY = shown
+                alpha = ((shown - .16f) / .58f).coerceIn(0f, 1f)
+            }.semantics { contentDescription = "$message · ${style.label}" }
+            .testTag("gallery-refresh-indicator")
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            RefreshArtwork(style, { state.distanceFraction }, displayPhase, Modifier.size(34.dp))
+            Spacer(Modifier.height(3.dp))
+            RefreshCaption(message)
         }
     }
+}
+
+@Composable
+private fun RefreshCaption(message: String) {
+    // One text node owns the line. Even reversing across the threshold mid-fade
+    // cannot draw the incoming and outgoing captions over one another.
+    var shown by remember { mutableStateOf(message) }
+    val opacity = remember { Animatable(1f) }
+    LaunchedEffect(message) {
+        if (shown != message) {
+            opacity.animateTo(0f, tween(75))
+            shown = message
+        }
+        opacity.animateTo(1f, tween(125))
     }
+    Text(shown, Modifier.fillMaxWidth().testTag("refresh-caption").graphicsLayer { alpha = opacity.value },
+        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
