@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.geometry.Rect
+import com.example.nativegallery.data.ViewerTransitionStyle
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +54,8 @@ internal fun PhotoReviewScreen(
     onOpenDeleted: (RecentlyDeletedMedia, Rect) -> Unit = { _, _ -> },
     onRestoreDeleted: (List<RecentlyDeletedMedia>) -> Unit = {},
     onDeleteForever: (List<RecentlyDeletedMedia>) -> Unit = {},
-    backEnabled: Boolean = true
+    backEnabled: Boolean = true,
+    viewerStyle: ViewerTransitionStyle = ViewerTransitionStyle.Normal
 ) {
     val photos = remember(media) { reviewablePhotos(media) }
     val available = remember(photos) { photos.associateBy { it.id } }
@@ -65,6 +68,7 @@ internal fun PhotoReviewScreen(
     var trashOpen by rememberSaveable { mutableStateOf(false) }
     var replaceSession by remember { mutableStateOf(false) }
     val choicePages = rememberSaveableStateHolder()
+    val resultKey = "choices:${state.albumId ?: ""}"
     val completed = state.reviewing && state.current == null && state.exitingCount == 0
     val page = when {
         trashOpen -> ReviewPage.GalleryTrash
@@ -91,7 +95,7 @@ internal fun PhotoReviewScreen(
     AnimatedContent(page, transitionSpec = {
         val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
         (fadeIn(tween(200)) + slideInHorizontally(spring(.9f, 420f)) { direction * it / 10 }) togetherWith
-            (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -direction * it / 16 })
+            (fadeOut(tween(170, delayMillis = 85)) + slideOutHorizontally(tween(200)) { -direction * it / 16 })
     }, label = "review navigation") { showing ->
     when (showing) {
         ReviewPage.GalleryTrash -> RecentlyDeletedScreen(
@@ -100,8 +104,8 @@ internal fun PhotoReviewScreen(
             onDeleteForeverSelected = onDeleteForever, contentPadding = PaddingValues(),
             title = "Gallery trash"
         )
-        ReviewPage.Choices -> choicePages.SaveableStateProvider("choices") {
-            ReviewChoices(state, available, onBack = ::back, onOpenTrash = { trashOpen = true },
+        ReviewPage.Choices -> choicePages.SaveableStateProvider(resultKey) {
+            ReviewChoices(state, available, viewerStyle, onBack = ::back, onOpenTrash = { trashOpen = true },
                 onTrash = onTrash, active = page == ReviewPage.Choices && backEnabled)
         }
         ReviewPage.Session -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -112,27 +116,32 @@ internal fun PhotoReviewScreen(
                 if (state.reviewing) IconButton({ state.undo() }, enabled = state.choices.isNotEmpty() && !state.busy) {
                     Icon(Icons.AutoMirrored.Filled.Undo, "Undo last choice")
                 }
+                if (!state.reviewing && state.current != null) {
+                    IconButton({ state.resumeReview() }) {
+                        Icon(Icons.Default.PlayArrow, "Resume review")
+                    }
+                }
                 IconButton({ showChoices = true }, enabled = !state.busy) {
                     BadgedBox(badge = { if (state.choices.isNotEmpty()) Badge { Text("${state.choices.size}") } }) {
-                        Icon(Icons.Default.FactCheck, "Review choices")
+                        Icon(Icons.AutoMirrored.Filled.FactCheck, "Review choices")
                     }
                 }
             })
         AnimatedContent(state.reviewing, Modifier.weight(1f), transitionSpec = {
-            (fadeIn(tween(180)) + slideInHorizontally(spring(.86f,400f)) { it / 12 }) togetherWith fadeOut(tween(120))
+            (fadeIn(tween(180)) + slideInHorizontally(spring(.86f,400f)) { it / 12 }) togetherWith fadeOut(tween(140, delayMillis = 80))
         }, label = "review stage") { reviewing ->
             if (!reviewing) Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ albumPicker = true }) {
-                        Icon(Icons.Default.PhotoAlbum, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                        Text(albums.firstOrNull { it.id == state.albumId }?.name ?: "All photos", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Default.ExpandMore, null)
-                    }
-                    Spacer(Modifier.weight(1f))
+                val title = albums.firstOrNull { it.id == state.albumId }?.name ?: "All photos"
+                Surface(Modifier.fillMaxWidth().padding(vertical = 12.dp).bouncyClickable { albumPicker = true },
+                    color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp)) {
+                    ReviewAlbumRow(title, scoped, state.progressIn(state.albumId), picker = false)
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.selectedIds.isEmpty()) "Select photos or review the whole album" else "${selected.size} selected",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f))
                     if (state.selectedIds.isNotEmpty()) TextButton({ state.selectedIds = emptySet() }) { Text("Clear") }
                 }
-                Text("Choose photos, or review the whole album.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
                 if (scoped.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Text("No photos in this album") }
                 else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f).testTag("review-selection"),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -145,11 +154,10 @@ internal fun PhotoReviewScreen(
                         }
                     }
                 }
-                if (state.queue.isNotEmpty()) FilledTonalButton({ state.resumeReview() }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                    Text(if (state.current == null) "View results" else "Resume review")
-                }
-                Button({ if (state.choices.isEmpty()) { choicePages.removeState("choices"); state.begin(selected) } else replaceSession = true }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                    Text("Review ${selected.size} ${if (selected.size == 1) "photo" else "photos"}")
+                Button({ if (state.choices.isEmpty()) { choicePages.removeState(resultKey); state.begin(selected) } else replaceSession = true }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp)) {
+                    AnimatedContent(selected.size, label = "review count") { count ->
+                        Text("Review $count ${if (count == 1) "photo" else "photos"}")
+                    }
                 }
             } else Column(Modifier.fillMaxSize()) {
                 val progress by animateFloatAsState(if (state.queue.isEmpty()) 1f else state.choices.size.toFloat()/state.queue.size,
@@ -169,7 +177,7 @@ internal fun PhotoReviewScreen(
         onDismissRequest = { replaceSession = false },
         title = { Text("Start a new review?") },
         text = { Text("Your previous choices will be cleared. No photos will be moved to trash.") },
-        confirmButton = { TextButton({ replaceSession = false; choicePages.removeState("choices"); state.begin(selected) }) { Text("Start new review") } },
+        confirmButton = { TextButton({ replaceSession = false; choicePages.removeState(resultKey); state.begin(selected) }) { Text("Start new review") } },
         dismissButton = { TextButton({ replaceSession = false }) { Text("Cancel") } }
     )
     if (albumPicker) {
@@ -180,18 +188,62 @@ internal fun PhotoReviewScreen(
             Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding().padding(20.dp)) {
                 Text("Choose an album", style = MaterialTheme.typography.titleLarge)
                 SearchPill(Modifier.padding(vertical = 12.dp), "Search albums", query, onQueryChange = { query = it })
-                LazyColumn {
-                    item { TextButton({ scope.launch { sheet.hide(); state.albumId = null; state.selectedIds = emptySet(); albumPicker = false } }) { Text("All photos · ${photos.size}") } }
-                    items(albums.filter { !it.isAllPhotos && it.name.contains(query, true) }, key = { it.id }) { album ->
-                        val count = albumMedia[album.id].orEmpty().count { it.id in available }
-                        if (count > 0) ListItem(headlineContent = { Text(album.name) }, supportingContent = { Text("$count ${if (count == 1) "photo" else "photos"}") },
-                            leadingContent = { Icon(Icons.Default.PhotoAlbum, null) }, modifier = Modifier.bouncyClickable {
-                                scope.launch { sheet.hide(); state.albumId = album.id; state.selectedIds = emptySet(); albumPicker = false }
-                            })
+                val matches = remember(albums, query) { albums.filter { !it.isAllPhotos && !it.isHidden && it.name.contains(query.trim(), true) } }
+                fun choose(id: String?) {
+                    scope.launch {
+                        sheet.hide()
+                        state.selectAlbum(id)
+                        albumPicker = false
+                    }
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if ("All photos".contains(query.trim(), true)) item {
+                        AlbumOption("All photos", null, photos, state, ::choose)
+                    }
+                    items(matches, key = { it.id }) { album ->
+                        val candidates = albumMedia[album.id].orEmpty()
+                        val entries = remember(candidates, available) {
+                            reviewablePhotos(candidates).filter { it.id in available }
+                        }
+                        if (entries.isNotEmpty()) AlbumOption(album.name, album.id, entries, state, ::choose)
+                    }
+                    if (matches.isEmpty() && !"All photos".contains(query.trim(), true)) item {
+                        Text("No matching albums", Modifier.padding(16.dp))
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AlbumOption(title: String, id: String?, photos: List<MediaItem>, state: PhotoReviewState, choose: (String?) -> Unit) {
+    val selected = state.albumId == id
+    Surface(Modifier.fillMaxWidth().bouncyClickable { choose(id) }, shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
+        ReviewAlbumRow(title, photos, state.progressIn(id), picker = true, selected = selected)
+    }
+}
+
+@Composable
+private fun ReviewAlbumRow(title: String, photos: List<MediaItem>, progress: Pair<Int, Int>?,
+    picker: Boolean, selected: Boolean = false) {
+    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        val cover = photos.firstOrNull()
+        if (cover != null) GalleryImage(cover.imageRes, cover.contentUri ?: cover.previewUri, "Cover for $title",
+            Modifier.size(if (picker) 60.dp else 48.dp), cornerRadius = 12.dp, thumbnailSize = 256,
+            cacheRevision = mediaThumbnailCacheRevision(cover), animateImageChanges = true)
+        else Icon(Icons.Default.PhotoAlbum, null, Modifier.size(48.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (progress != null) "${progress.first} of ${progress.second} reviewed"
+                else "${photos.size} ${if (photos.size == 1) "photo" else "photos"}",
+                style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f))
+            if (progress != null) LinearProgressIndicator(progress = { progress.first.toFloat() / progress.second },
+                modifier = Modifier.fillMaxWidth().height(3.dp), gapSize = 0.dp, drawStopIndicator = {})
+        }
+        if (!picker) Icon(Icons.Default.ExpandMore, "Choose an album")
+        else if (selected) Icon(Icons.Default.CheckCircle, "Current album", tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -303,5 +355,8 @@ internal fun ReviewImage(item: MediaItem, modifier: Modifier) {
     GalleryImage(item.imageRes, item.contentUri ?: item.previewUri, "Photo to review", modifier,
         cornerRadius = 18.dp, contentScale = ContentScale.Fit, thumbnailSize = 1600,
         loadQuality = ImageLoadQuality.HighQuality, backgroundColor = Color.Black,
-        cacheRevision = "${item.dateModifiedMillis}", animatedPlaceholder = false)
+        cacheRevision = com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(item),
+        initialBitmap = remember(item.id) {
+            com.example.nativegallery.ui.components.DisplayedBitmapCache.get(item.contentUri ?: item.previewUri)
+        }, animatedPlaceholder = false)
 }

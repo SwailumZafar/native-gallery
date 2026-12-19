@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,14 +18,9 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,7 +29,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.*
 
 internal enum class RefreshPhase { Idle, Refreshing, Success, Failed }
 
@@ -64,7 +57,7 @@ internal fun GalleryRefreshBox(
                     val succeeded = try { refresh() }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { false }
-                    delay((900L - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0))
+                    delay((980L - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0))
                     phase = if (succeeded) RefreshPhase.Success else RefreshPhase.Failed
                     delay(700)
                     phase = RefreshPhase.Idle
@@ -72,33 +65,9 @@ internal fun GalleryRefreshBox(
             }
         },
         modifier = modifier,
-        indicator = { GalleryRefreshIndicator(style, state, phase, Modifier.align(Alignment.TopCenter)) }
-    ) {
-        if (style == GalleryRefreshStyle.ElasticHeader) {
-            ElasticRefreshEdge(state, phase, content)
-        } else content()
-    }
-}
-
-@Composable
-private fun ElasticRefreshEdge(state: PullToRefreshState, phase: RefreshPhase, content: @Composable BoxScope.() -> Unit) {
-    val jellyColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .22f)
-    val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current).toFloat()
-    val bend = animateFloatAsState(
-        if (phase == RefreshPhase.Idle) state.distanceFraction.coerceIn(0f, 1.4f) else 0f,
-        spring(dampingRatio = 0.72f, stiffness = 260f), label = "elastic list edge")
-    Box(Modifier.fillMaxSize().drawWithContent {
-        val amount = bend.value * 22.dp.toPx()
-        val top = safeTop + 8.dp.toPx()
-        val edge = Path().apply {
-            addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, top))
-            moveTo(0f, top); quadraticTo(size.width / 2f, top + amount, size.width, top)
-            lineTo(size.width, size.height); lineTo(0f, size.height); close()
-        }
-        val stretch = Path().apply { moveTo(0f, top); quadraticTo(size.width / 2f, top + amount, size.width, top); close() }
-        drawPath(stretch, jellyColor)
-        clipPath(edge) { this@drawWithContent.drawContent() }
-    }, content = content)
+        indicator = { GalleryRefreshIndicator(style, state, phase, Modifier.align(Alignment.TopCenter)) },
+        content = content
+    )
 }
 
 @Composable
@@ -106,9 +75,12 @@ private fun GalleryRefreshIndicator(style: GalleryRefreshStyle, state: PullToRef
     var lastPhase by remember { mutableStateOf(RefreshPhase.Idle) }
     LaunchedEffect(phase) { if (phase != RefreshPhase.Idle) lastPhase = phase }
     val exposure = animateFloatAsState(
-        if (phase != RefreshPhase.Idle) 1f else state.distanceFraction.coerceIn(0f, 1.2f),
-        spring(dampingRatio = 0.8f, stiffness = 340f), label = "refresh exposure")
-    val displayPhase = if (phase == RefreshPhase.Idle && state.distanceFraction < .01f) lastPhase else phase
+        if (phase != RefreshPhase.Idle) 1f else state.distanceFraction.coerceIn(0f, 1.15f),
+        spring(dampingRatio = 0.82f, stiffness = 560f), label = "refresh exposure")
+    // Reset the previous check while invisible, so the next pull never plays it backwards.
+    val stillExiting by remember(exposure) { derivedStateOf { exposure.value > .06f } }
+    val displayPhase = if (phase == RefreshPhase.Idle && state.distanceFraction < .01f && stillExiting)
+        lastPhase else phase
     val message = when (displayPhase) {
         RefreshPhase.Refreshing -> "Syncing library"
         RefreshPhase.Success -> "Updated"
@@ -126,7 +98,7 @@ private fun GalleryRefreshIndicator(style: GalleryRefreshStyle, state: PullToRef
         scaleX = 0.92f + 0.08f * shown.coerceIn(0f, 1f); scaleY = scaleX
     }.semantics { contentDescription = "$message · ${style.label}" }.testTag("gallery-refresh-indicator"),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(38.dp)) {
+        Box(Modifier.size(34.dp)) {
             RefreshArtwork(style, { state.distanceFraction }, displayPhase, Modifier.fillMaxSize())
         }
         AnimatedContent(message, Modifier.padding(top = 2.dp).height(18.dp).width(160.dp),

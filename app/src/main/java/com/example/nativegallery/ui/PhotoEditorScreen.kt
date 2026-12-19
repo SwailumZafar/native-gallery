@@ -48,7 +48,7 @@ import kotlin.math.*
 private enum class EditorTool(val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Adjust("Adjust",Icons.Default.Tune), Crop("Crop",Icons.Default.Crop), Filters("Filters",Icons.Default.Filter),
     Markup("Markup",Icons.Default.Draw), Privacy("Privacy",Icons.Default.BlurOn),
-    Background("Portrait",Icons.Default.Portrait)
+    Background("Portrait",Icons.Default.Portrait), Repair("Magic Eraser", Icons.Default.AutoFixHigh)
 }
 private enum class EditorCropPreset(val title: String,val ratio: Float?) {
     Free("Free",null), Original("Original",null), Square("1:1",1f), Portrait("4:5",4f/5), Story("9:16",9f/16),
@@ -60,6 +60,8 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     initialPreview: Bitmap? = null,
     onBack: ()->Unit, onSaved: (Uri)->Unit) {
     val state=remember(mediaItem.id) {PhotoEditorState()}
+    val eraser = remember(mediaItem.id) { EraserState() }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val recipe=state.recipe
     var tool by remember {mutableStateOf(EditorTool.Adjust)}
     var adjustment by remember {mutableStateOf(PhotoAdjustment.Brightness)}
@@ -92,6 +94,10 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     var pendingMark by remember {mutableStateOf<PhotoEditStroke?>(null)}
     val scope=rememberCoroutineScope()
     val cropMode=tool==EditorTool.Crop
+    val repairing = tool == EditorTool.Repair
+    val selection = repairing && eraser.strokes.isNotEmpty()
+    val redoSelection = repairing && eraser.redo.isNotEmpty()
+    val locked = saving || eraser.busy
 
     LaunchedEffect(tool,session,portraitAttempt) {
         val engine=session ?: return@LaunchedEffect
@@ -110,10 +116,11 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
         val source=repository.loadPreview(mediaItem)
         if(source==null) error="Could not open this photo." else {
             source.prepareToDraw()
-            session=PhotoEditorPreviewSession(source)
+            session=PhotoEditorPreviewSession(source, RepairModel.file(context))
         }
     }
-    val displayRecipe=if(cropMode) recipe.copy(cropRect=null) else recipe
+    val displayRecipe = eraser.pending?.let { recipe.copy(repairs = recipe.repairs + it) }
+        ?: if(cropMode) recipe.copy(cropRect=null) else recipe
     val currentDisplayRecipe by rememberUpdatedState(displayRecipe)
     LaunchedEffect(session) {
         val engine=session ?: return@LaunchedEffect
@@ -124,13 +131,25 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             try {
                 val context=currentCoroutineContext()
                 val frame=withContext(Dispatchers.Default) {engine.render(next) {context.ensureActive()}}
-                ensureActive();engine.publish(frame);preview=frame
+                ensureActive()
+                engine.publish(frame)
+                preview=frame
+                if (eraser.pending != null && next.repairs.lastOrNull() === eraser.pending) {
+                    state.commit(next)
+                    eraser.clear()
+                }
             } catch(cancelled:CancellationException) {throw cancelled}
-            catch(_:Exception) {error="Could not update this preview."}
+            catch(failure:Exception) {
+                if (eraser.pending != null) {
+                    error = if (failure is IllegalArgumentException) "Select a smaller area with more background."
+                        else "Couldn’t repair this area. Try a smaller brush or switch off AI."
+                    eraser.pending = null
+                } else error="Could not update this preview."
+            }
             finally {updating=false}
         }
     }
-    val referenceRecipe=displayRecipe.copy(filter=PhotoEditFilter.Original,filterStrength=1f,adjustments=PhotoAdjustments(),strokes=emptyList(),backgroundColor=null)
+    val referenceRecipe=displayRecipe.copy(filter=PhotoEditFilter.Original,filterStrength=1f,adjustments=PhotoAdjustments(),strokes=emptyList(),backgroundColor=null,repairs=emptyList())
     LaunchedEffect(session,referenceRecipe,split) {
         val engine=session ?: return@LaunchedEffect
         if(!split) return@LaunchedEffect
@@ -147,7 +166,11 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
         state.finishInteraction()
     }
     fun selectTool(next: EditorTool) {
-        if(next==tool || saving) return
+        if(next==tool || locked) return
+        if (selection) { error = "Erase or clear your selection first."; return }
+        eraser.clear()
+        eraser.resetView()
+        error = null
         if(cropMode) applyCrop() else state.finishInteraction()
         split=false;originalHeld=false;draftMark=null
         if(next==EditorTool.Crop) {
@@ -161,7 +184,8 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
         tool=next
     }
     fun closeEditor() {
-        if(saving) return
+        if(locked) return
+        if (selection) { eraser.clear(); error = null; return }
         if(cropMode) {state.cancelInteraction();tool=EditorTool.Adjust}
         else if(state.recipe!=PhotoEditRecipe()) discardDialog=true else onBack()
     }
@@ -174,9 +198,11 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
         Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick=::closeEditor,enabled=!saving) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"Close editor")}
             Text("Edit photo",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            IconButton(onClick=state::undo,enabled=state.canUndo && !saving && !cropMode) {Icon(Icons.AutoMirrored.Filled.Undo,"Undo")}
-            IconButton(onClick=state::redo,enabled=state.canRedo && !saving && !cropMode) {Icon(Icons.AutoMirrored.Filled.Redo,"Redo")}
-            TextButton(enabled=session!=null && !saving,onClick={
+            IconButton(onClick={ if (selection) eraser.undo() else state.undo() },
+                enabled=(selection || state.canUndo) && !locked && !cropMode) {Icon(Icons.AutoMirrored.Filled.Undo,"Undo")}
+            IconButton(onClick={ if (redoSelection) eraser.restore() else state.redo() },
+                enabled=(redoSelection || (!selection && state.canRedo)) && !locked && !cropMode) {Icon(Icons.AutoMirrored.Filled.Redo,"Redo")}
+            TextButton(enabled=session!=null && !locked && !selection,onClick={
                 if(cropMode) applyCrop() else state.finishInteraction()
                 saving=true;error=null
                 scope.launch {
@@ -234,10 +260,16 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                     } finally {draftMark=null}
                 }
             }
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                scaleX = eraser.zoom
+                scaleY = eraser.zoom
+                translationX = eraser.pan.x
+                translationY = eraser.pan.y
+            }, contentAlignment = Alignment.Center) {
             if(frame!=null) {
                 AnimatedContent(frame,Modifier.fillMaxSize(),
-                    contentKey={listOf(it.recipe.rotationDegrees,it.recipe.flipHorizontal,it.recipe.flipVertical,it.recipe.cropRect,it.recipe.backgroundColor)},
-                    transitionSpec={(fadeIn(tween(180))+scaleIn(tween(180),initialScale=.985f)) togetherWith fadeOut(tween(140))},label="editor-geometry") { shown ->
+                    contentKey={listOf(it.recipe.rotationDegrees,it.recipe.flipHorizontal,it.recipe.flipVertical,it.recipe.cropRect,it.recipe.backgroundColor,it.recipe.repairs)},
+                    transitionSpec={(fadeIn(tween(180))+scaleIn(tween(180),initialScale=.985f)) togetherWith fadeOut(tween(140, delayMillis=120))},label="editor-geometry") { shown ->
                     DisposableEffect(shown.bitmap) {session?.retain(shown.bitmap);onDispose {session?.release(shown.bitmap)}}
                     Image(shown.bitmap.asImageBitmap(),"Edited photo",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
                 }
@@ -275,7 +307,12 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             // Keep the edited photo opaque underneath. Fading both layers causes a
             // dark dip halfway through a press/release, even when the photos match.
             if(source!=null) Image(source.asImageBitmap(),"Original photo",Modifier.fillMaxSize().graphicsLayer {alpha=holdAlpha}.background(Color.Black),contentScale=ContentScale.Fit)
-            Box(touchModifier)
+            }
+            if (drawing) Box(touchModifier)
+            if (repairing && source != null && frame != null) {
+                RepairOverlay(eraser, frame, source.width, source.height,
+                    !locked && !split && !originalHeld && frame.recipe == displayRecipe) { error = it }
+            }
             if(cropMode && frame!=null) {
                 val locked = cropPreset == EditorCropPreset.Passport || cropPreset == EditorCropPreset.IdCard ||
                     (recipe.backgroundColor != null && cropPreset == EditorCropPreset.Square)
@@ -312,6 +349,10 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             transitionSpec={(fadeIn(tween(160))+slideInVertically(spring(stiffness=550f)){it/12}) togetherWith (fadeOut(tween(100))+slideOutVertically(tween(120)){-it/16})},label="editor-tools") { active ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=6.dp)) {
                 when(active) {
+                    EditorTool.Repair -> EraserControls(eraser, preview?.recipe == displayRecipe && !split && !saving) {
+                        error = null
+                        eraser.pending = PhotoRepair(eraser.strokes, eraser.ai)
+                    }
                     EditorTool.Background -> {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                             if(portraitBusy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
@@ -399,8 +440,8 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            EditorTool.entries.forEach { tab ->FilterChip(tool==tab,{selectTool(tab)},enabled=!saving,label={Text(tab.title)},leadingIcon={Icon(tab.icon,null,Modifier.size(17.dp))})}
-            IconButton({resetDialog=true},enabled=!saving) {Icon(Icons.Default.RestartAlt,"Reset edits")}
+            EditorTool.entries.forEach { tab ->FilterChip(tool==tab,{selectTool(tab)},enabled=!locked,label={Text(tab.title)},leadingIcon={Icon(tab.icon,null,Modifier.size(17.dp))})}
+            IconButton({resetDialog=true},enabled=!locked) {Icon(Icons.Default.RestartAlt,"Reset edits")}
         }
         error?.let {Text(it,Modifier.padding(horizontal=16.dp,vertical=6.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
     }
@@ -419,6 +460,7 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     }
     if(textDialog) EditorTextDialog(text,onDismiss={textDialog=false}) {text=it;textDialog=false}
     if(resetDialog) EditorConfirmDialog("Reset edits?","You can bring them back with Undo.","Reset",{resetDialog=false}) {
+        eraser.clear(); eraser.resetView(); error = null
         state.cancelInteraction();state.commit(PhotoEditRecipe());tool=EditorTool.Adjust
     }
     if(discardDialog) EditorConfirmDialog("Discard edits?",null,"Discard",{discardDialog=false},onBack)
@@ -430,7 +472,7 @@ private fun EditorChoices(content: @Composable RowScope.()->Unit) {
 }
 
 @Composable
-private fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange:(Float)->Unit,onFinished:()->Unit) {
+internal fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange:(Float)->Unit,onFinished:()->Unit) {
     Column(Modifier.fillMaxWidth().padding(top=4.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)

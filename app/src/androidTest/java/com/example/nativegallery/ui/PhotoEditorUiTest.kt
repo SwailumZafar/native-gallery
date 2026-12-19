@@ -81,6 +81,58 @@ class PhotoEditorUiTest {
         rule.waitForIdle()
         return context.contentResolver.openInputStream(outputs.last()).use {BitmapFactory.decodeStream(it)}
     }
+    @Test fun magicEraserSupportsBrushAutoUndoAndCopy() {
+        val sample = Bitmap.createBitmap(384, 256, Bitmap.Config.ARGB_8888)
+        sample.eraseColor(android.graphics.Color.rgb(42, 140, 185))
+        android.graphics.Canvas(sample).drawCircle(192f, 128f, 19f, android.graphics.Paint().apply {
+            color = android.graphics.Color.RED
+        })
+        file.outputStream().use { sample.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        sample.recycle()
+        open()
+        tab("Magic Eraser")
+        val area = rule.onNodeWithTag("repair-canvas")
+        val erase = rule.onNodeWithText("Erase")
+        val undo = rule.onNodeWithContentDescription("Undo")
+        val redo = rule.onNodeWithContentDescription("Redo")
+        area.performTouchInput {
+            pinch(start0 = center - Offset(100f, 0f), end0 = center - Offset(135f, 0f),
+                start1 = center + Offset(100f, 0f), end1 = center + Offset(135f, 0f), durationMillis = 300L)
+        }
+        rule.onNodeWithText("Fit").assertExists()
+        erase.assertIsNotEnabled()
+        // At 1.35x the screen-space brush spans 47 source pixels, covering the 38 px disk.
+        slider("Brush size", .25f)
+        area.performTouchInput { click(center) }
+        erase.assertIsEnabled()
+        undo.performClick()
+        erase.assertIsNotEnabled()
+        redo.performClick()
+        saveScreen("eraser-highlight.png")
+        erase.performClick()
+        ready()
+        // Rendering completes before the old photo leaves its crossfade.
+        rule.waitUntil(3_000) { center().let { it.blue > .55f && it.red < .3f } }
+        rule.onNodeWithText("Fit").performScrollTo().performClick()
+        undo.performClick()
+        ready()
+        rule.waitUntil(3_000) { center().red > .9f }
+        rule.onNodeWithText("Tap object").performClick()
+        area.performTouchInput { click(center) }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Erase") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        saveScreen("eraser-selection.png")
+        erase.performClick()
+        ready()
+        rule.waitForIdle()
+        val copy = save()
+        assertEquals(384, copy.width)
+        assertTrue(android.graphics.Color.blue(copy.getPixel(192, 128)) > 130)
+        copy.recycle()
+        val original = BitmapFactory.decodeFile(file.absolutePath)
+        assertEquals(android.graphics.Color.RED, original.getPixel(192, 128))
+        original.recycle()
+    }
+
     @Test fun theViewerPhotoStaysVisibleFromTheEditorsFirstFrame() {
         val opening=BitmapFactory.decodeFile(file.absolutePath)
         rule.mainClock.autoAdvance=false
@@ -255,8 +307,9 @@ class PhotoEditorUiTest {
         assertEquals(after.red,center().red,.025f)
         tab("Crop");rule.onNodeWithText("9:16").performScrollTo().performClick()
         rule.onNodeWithText("Apply crop").performScrollTo().performClick();ready()
+        rule.waitForIdle()
         rule.onNodeWithContentDescription("Hold original").performTouchInput {down(center)}
-        rule.mainClock.autoAdvance=false;rule.mainClock.advanceTimeBy(220)
+        rule.mainClock.autoAdvance=false;rule.mainClock.advanceTimeBy(320)
         val original=pixels()
         assertEquals("The original's letterbox must not expose the cropped preview",Color.Black,original[original.width/2,original.height/8])
         rule.onNodeWithContentDescription("Hold original").performTouchInput {up()}

@@ -58,8 +58,8 @@ internal class PhotoEditorState {
 
 internal data class EditorPreviewFrame(val bitmap: Bitmap, val recipe: PhotoEditRecipe, val geometry: PhotoEditGeometry, val sequence: Long)
 
-internal class PhotoEditorPreviewSession(val source: Bitmap) {
-    private val renderer=PhotoEditRenderer(source)
+internal class PhotoEditorPreviewSession(val source: Bitmap, model: java.io.File? = null) {
+    private val renderer=PhotoEditRenderer(source, model)
     private val mutex=Mutex()
     private val pool=mutableListOf<Bitmap>()
     private var front: Bitmap?=null

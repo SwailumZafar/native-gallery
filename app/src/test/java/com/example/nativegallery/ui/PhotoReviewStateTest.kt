@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoReviewStateTest {
+    @Test fun switchingAlbumsPreservesOnlyTheirOwnDecisionsAndPrunesMissingPhotos() {
+        val state = PhotoReviewState()
+        state.selectAlbum("one")
+        state.begin(listOf(photo("a"), photo("b"), photo("c")))
+        state.decide(false)
+        state.decide(true)
+        state.selectAlbum("two")
+        assertTrue(state.queue.isEmpty())
+        assertTrue(state.trashIds.isEmpty())
+        state.begin(listOf(photo("d"), photo("e")))
+        state.decide(false)
+        state.prune(setOf("a", "c", "d", "e"))
+        state.selectAlbum("one")
+        assertEquals("c", state.current?.id)
+        assertEquals(setOf("a"), state.trashIds)
+        assertEquals(1 to 2, state.progressIn("two"))
+        state.selectAlbum("two")
+        assertEquals(setOf("d"), state.trashIds)
+        assertEquals("e", state.current?.id)
+    }
+
     @Test fun shortFastFlicksHaveTheSameThresholdInBothDirections() {
         assertEquals(true,reviewSwipeDecision(80f,1000f,1800f,24f))
         assertEquals(false,reviewSwipeDecision(-80f,1000f,-1800f,24f))

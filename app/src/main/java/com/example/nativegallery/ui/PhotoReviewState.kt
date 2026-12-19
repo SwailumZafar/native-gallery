@@ -22,7 +22,28 @@ internal fun reviewablePhotos(items: List<MediaItem>): List<MediaItem> = items.f
 internal data class PhotoReviewChoice(val id: String, val keep: Boolean)
 
 internal class PhotoReviewState : ViewModel() {
+    private data class Session(val queue: List<MediaItem>, val choices: List<PhotoReviewChoice>, val selected: Set<String>)
+    private val sessions = mutableMapOf<String?, Session>()
     var albumId by mutableStateOf<String?>(null)
+        private set
+
+    fun selectAlbum(id: String?) {
+        if (id == albumId) return
+        if (queue.isNotEmpty() || selectedIds.isNotEmpty()) sessions[albumId] = Session(queue, choices, selectedIds)
+        val session = sessions.remove(id)
+        albumId = id
+        queue = session?.queue.orEmpty()
+        choices = session?.choices.orEmpty()
+        selectedIds = session?.selected.orEmpty()
+        pauseReview()
+    }
+
+    fun progressIn(id: String?): Pair<Int, Int>? {
+        val session = sessions[id]
+        val total = if (id == albumId) queue.size else session?.queue?.size ?: 0
+        val count = if (id == albumId) choices.size else session?.choices?.size ?: 0
+        return if (total > 0) count to total else null
+    }
     var selectedIds by mutableStateOf<Set<String>>(emptySet())
     var reviewing by mutableStateOf(false)
         private set
@@ -51,6 +72,10 @@ internal class PhotoReviewState : ViewModel() {
     fun pauseReview() { busy = false; exitingCount = 0; reviewing = false }
     fun resumeReview() { if (queue.isNotEmpty()) reviewing = true }
     fun prune(availableIds: Set<String>) {
+        sessions.replaceAll { _, saved ->
+            Session(saved.queue.filter { it.id in availableIds }, saved.choices.filter { it.id in availableIds },
+                saved.selected.intersect(availableIds))
+        }
         queue = queue.filter { it.id in availableIds }
         choices = choices.filter { it.id in availableIds }
         selectedIds = selectedIds.intersect(availableIds)

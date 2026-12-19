@@ -1,0 +1,331 @@
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest:
+INSTRUMENTATION_STATUS: test=reversingAnExitKeepsTheMenuAndItsActionsAvailable
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=reversingAnExitKeepsTheMenuAndItsActionsAvailable
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=rowAndLabelAlignmentRemainEvenAcrossTheDividerAndBottomAnchors
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=rowAndLabelAlignmentRemainEvenAcrossTheDividerAndBottomAnchors
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=iconsAndLabelsAppearTogetherAndStayAlignedThroughTheSpring
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=iconsAndLabelsAppearTogetherAndStayAlignedThroughTheSpring
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=anInitiallyExpandedMenuActuallyFadesInInsteadOfAppearingAtFullOpacity
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=anInitiallyExpandedMenuActuallyFadesInInsteadOfAppearingAtFullOpacity
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=settledIconsStayInsideTheMenuViewportWhenScrollingLongMenus
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=settledIconsStayInsideTheMenuViewportWhenScrollingLongMenus
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.GalleryRefinementDeviceTest:
+INSTRUMENTATION_STATUS: test=everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryRefinementDeviceTest
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest:
+INSTRUMENTATION_STATUS: test=cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=albumAndIndividualPhotoSelectionScopeTheReview
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=albumAndIndividualPhotoSelectionScopeTheReview
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=actualSwipesUndoAndTrashReviewNeverDeleteUntilConfirmation
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=10
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=actualSwipesUndoAndTrashReviewNeverDeleteUntilConfirmation
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=rapidShortFlicksKeepAndTrashWithoutWaitingForThePreviousExit
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=11
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=rapidShortFlicksKeepAndTrashWithoutWaitingForThePreviousExit
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=12
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Failed: assertDoesNotExist.
+Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'choice-preview')
+Node found:
+Node #1970 at (l=48.0, t=140.0, r=1216.0, b=2780.0)px, Tag: 'choice-preview'
+Has 6 children, 1 sibling
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+	at com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest.reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile(PhotoReviewAndPortraitDeviceTest.kt:211)
+
+INSTRUMENTATION_STATUS: stream=
+Error in reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile(com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest):
+java.lang.AssertionError: Failed: assertDoesNotExist.
+Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'choice-preview')
+Node found:
+Node #1970 at (l=48.0, t=140.0, r=1216.0, b=2780.0)px, Tag: 'choice-preview'
+Has 6 children, 1 sibling
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+	at com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest.reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile(PhotoReviewAndPortraitDeviceTest.kt:211)
+
+INSTRUMENTATION_STATUS: test=reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=completedReviewOpensBothGroupsAndOnlySubmitsRevisedMarks
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=13
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=completedReviewOpensBothGroupsAndOnlySubmitsRevisedMarks
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=sharedTrashShowsConfirmedPhotosAndVideosRestoresAndPreservesTheReview
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=14
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=sharedTrashShowsConfirmedPhotosAndVideosRestoresAndPreservesTheReview
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=systemBackClosesTheViewerThenTrashThenPausesTheDeckWithoutLosingProgress
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest
+INSTRUMENTATION_STATUS: current=15
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=systemBackClosesTheViewerThenTrashThenPausesTheDeckWithoutLosingProgress
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryPolishTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.GalleryPolishTest:
+INSTRUMENTATION_STATUS: test=recentlyDeletedEmptyStateRendersAndLauncherScalesCleanly
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.GalleryPolishTest
+INSTRUMENTATION_STATUS: current=16
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=recentlyDeletedEmptyStateRendersAndLauncherScalesCleanly
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+com.example.nativegallery.ui.UsefulFeaturesUiTest:
+INSTRUMENTATION_STATUS: test=pressingOneTabLeavesItsNeighborsAndTheBarFixed
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=17
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: expected:<Rect.fromLTRB(362.2, 32.1, 425.8, 95.7)> but was:<Rect.fromLTRB(364.0, 35.0, 424.0, 95.0)>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at org.junit.Assert.assertEquals(Assert.java:146)
+	at com.example.nativegallery.ui.UsefulFeaturesUiTest.pressingOneTabLeavesItsNeighborsAndTheBarFixed(UsefulFeaturesUiTest.kt:658)
+
+INSTRUMENTATION_STATUS: stream=
+Error in pressingOneTabLeavesItsNeighborsAndTheBarFixed(com.example.nativegallery.ui.UsefulFeaturesUiTest):
+java.lang.AssertionError: expected:<Rect.fromLTRB(362.2, 32.1, 425.8, 95.7)> but was:<Rect.fromLTRB(364.0, 35.0, 424.0, 95.0)>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at org.junit.Assert.assertEquals(Assert.java:146)
+	at com.example.nativegallery.ui.UsefulFeaturesUiTest.pressingOneTabLeavesItsNeighborsAndTheBarFixed(UsefulFeaturesUiTest.kt:658)
+
+INSTRUMENTATION_STATUS: test=pressingOneTabLeavesItsNeighborsAndTheBarFixed
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=albumsHoldOpensLockedShortcutOnceAndDraggingStillSelectsTabs
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=18
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=albumsHoldOpensLockedShortcutOnceAndDraggingStillSelectsTabs
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=navigationIconColorsPreviewTheHoveredTabBeforeRelease
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=com.example.nativegallery.ui.UsefulFeaturesUiTest
+INSTRUMENTATION_STATUS: current=19
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=19
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=navigationIconColorsPreviewTheHoveredTabBeforeRelease
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_RESULT: stream=
+
+Time: 52.099
+There were 2 failures:
+1) reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile(com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest)
+java.lang.AssertionError: Failed: assertDoesNotExist.
+Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'choice-preview')
+Node found:
+Node #1970 at (l=48.0, t=140.0, r=1216.0, b=2780.0)px, Tag: 'choice-preview'
+Has 6 children, 1 sibling
+
+	at androidx.compose.ui.test.SemanticsNodeInteraction.assertDoesNotExist(SemanticsNodeInteraction.kt:100)
+	at com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest.reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile(PhotoReviewAndPortraitDeviceTest.kt:211)
+2) pressingOneTabLeavesItsNeighborsAndTheBarFixed(com.example.nativegallery.ui.UsefulFeaturesUiTest)
+java.lang.AssertionError: expected:<Rect.fromLTRB(362.2, 32.1, 425.8, 95.7)> but was:<Rect.fromLTRB(364.0, 35.0, 424.0, 95.0)>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at org.junit.Assert.assertEquals(Assert.java:146)
+	at com.example.nativegallery.ui.UsefulFeaturesUiTest.pressingOneTabLeavesItsNeighborsAndTheBarFixed(UsefulFeaturesUiTest.kt:658)
+
+FAILURES!!!
+Tests run: 19,  Failures: 2
+
+
+INSTRUMENTATION_CODE: -1

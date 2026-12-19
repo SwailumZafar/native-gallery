@@ -6,6 +6,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import com.example.nativegallery.data.ViewerTransitionStyle
+import com.example.nativegallery.ui.components.*
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -23,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,13 +45,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.model.MediaItem
-import com.example.nativegallery.ui.components.GalleryScreenHeader
-import com.example.nativegallery.ui.components.MediaThumbnail
 
 @Composable
 internal fun ReviewChoices(
     state: PhotoReviewState,
     available: Map<String, MediaItem>,
+    viewerStyle: ViewerTransitionStyle,
     onBack: () -> Unit,
     onOpenTrash: () -> Unit,
     onTrash: (List<MediaItem>) -> Unit,
@@ -52,18 +63,20 @@ internal fun ReviewChoices(
     var showKept by rememberSaveable { mutableStateOf(marked.isEmpty() && kept.isNotEmpty()) }
     var previewId by rememberSaveable { mutableStateOf<String?>(null) }
     val items = if (showKept) kept else marked
+    var heroReady by remember { mutableStateOf(false) }
     val preview = previewId
     val keptScroll = rememberLazyGridState()
     val markedScroll = rememberLazyGridState()
-    BackHandler(active && preview != null) { previewId = null }
-    LaunchedEffect(items, preview) {
-        if (preview != null && items.none { it.id == preview }) previewId = null
-    }
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+    var mode by rememberSaveable { mutableStateOf(AlbumDetailGridMode.Spacious) }
+    val tileBounds = remember { mutableMapOf<String, Rect>() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)
+        .onGloballyPositioned { origin = it.boundsInWindow().topLeft }) {
         Column(Modifier.fillMaxSize().then(if (preview != null) Modifier.clearAndSetSemantics { } else Modifier)) {
             GalleryScreenHeader("Review choices", onBack,
-                subtitle = if (state.choices.isEmpty()) "No photos to review" else "Tap a photo to view or change your choice",
+                subtitle = if (state.choices.isEmpty()) "No photos to review" else "Tap to preview or reassign",
                 trailingContent = {
+                    ChoiceLayoutMenu(mode) { mode = it }
                     IconButton(onOpenTrash) { Icon(Icons.Default.DeleteOutline, "Open Gallery trash") }
                 })
             BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)
@@ -72,7 +85,7 @@ internal fun ReviewChoices(
                 val slot = maxWidth / 2
                 val offset by animateDpAsState(if (showKept) 0.dp else slot,
                     spring(.86f, 480f), label = "review tab")
-                Box(Modifier.offset(x = offset).width(slot).height(46.dp)
+                Box(Modifier.offset { IntOffset(offset.roundToPx(), 0) }.width(slot).height(46.dp)
                     .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)))
                 Row {
                     listOf("Kept (${kept.size})", "Marked (${marked.size})").forEachIndexed { index, title ->
@@ -102,17 +115,30 @@ internal fun ReviewChoices(
                         Text(if (keep) "No kept photos" else "Nothing marked for trash",
                             style = MaterialTheme.typography.titleMedium)
                     }
-                } else LazyVerticalGrid(
-                    columns = GridCells.Fixed(2), modifier = Modifier.fillMaxSize(),
-                    state = if (keep) keptScroll else markedScroll,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp)
-                ) {
-                    items(group, key = { it.id }) { item ->
-                        MediaThumbnail(item, Modifier.aspectRatio(.84f).animateItem()
-                            .testTag("choice-${item.id}"), cornerRadius = 16.dp,
-                            onClick = { if (showKept == keep) previewId = item.id })
+                } else BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+                    val scroll = if (keep) keptScroll else markedScroll
+                    val spacing = if (mode.columns <= 2) 10.dp else 4.dp
+                    val radius = if (mode.columns <= 2) 16.dp else 8.dp
+                    val ratio = if (mode.columns <= 2) .84f else 1f
+                    val width = (maxWidth - spacing * (mode.columns - 1)) / mode.columns
+                    val animatedWidth by animateDpAsState(width, spring(.86f, 420f), label = "choice width")
+                    val animatedHeight by animateDpAsState(width / ratio, spring(.86f, 420f), label = "choice height")
+                    // One grid owns each thumbnail during the reflow. Placement and size
+                    // follow the same spring, with no second set of image requests.
+                    LazyVerticalGrid(GridCells.Fixed(mode.columns), Modifier.fillMaxSize().testTag("choices-grid"),
+                        state = scroll, verticalArrangement = Arrangement.spacedBy(spacing),
+                        horizontalArrangement = Arrangement.spacedBy(spacing), contentPadding = PaddingValues(bottom = 12.dp)) {
+                        items(group, key = { it.id }) { item ->
+                            MediaThumbnail(item, Modifier.animateItem(placementSpec = spring(.86f, 420f))
+                                .aspectRatio(ratio).graphicsLayer {
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                                    scaleX = animatedWidth / width
+                                    scaleY = animatedHeight / (width / ratio)
+                                }.testTag("choice-${item.id}"), cornerRadius = radius,
+                                isSharedElementSourceHidden = heroReady && preview == item.id,
+                                onBoundsChanged = { if (keep == showKept) tileBounds[item.id] = it },
+                                onClick = { if (active && showKept == keep) previewId = item.id })
+                        }
                     }
                 }
             }
@@ -134,44 +160,150 @@ internal fun ReviewChoices(
                 Text(if (!state.reviewing || state.current == null) "Back to photos" else "Continue reviewing")
             }
         }
-        AnimatedVisibility(preview != null && items.isNotEmpty(),
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = .96f, animationSpec = spring(.9f, 460f)),
-            exit = fadeOut(tween(140)) + scaleOut(targetScale = .97f)) {
-            // Keep the exiting preview stable even if the last item changes groups.
-            val start = remember { items.indexOfFirst { it.id == preview }.coerceAtLeast(0) }
-            val group = remember { items }
-            val pager = rememberPagerState(initialPage = start) { group.size }
-            val current = group[pager.currentPage]
-            Surface(Modifier.fillMaxSize().testTag("choice-preview"), color = MaterialTheme.colorScheme.background) {
-                Column {
-                    GalleryScreenHeader(if (showKept) "Kept" else "Marked for trash", { previewId = null },
-                        subtitle = "${pager.currentPage + 1} of ${group.size}")
-                    HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp,
-                        key = { group[it].id }) { index ->
-                        ChoicePhoto(group[index])
-                    }
-                    FilledTonalButton({
-                        state.revise(current.id, keep = !showKept)
-                        previewId = null
-                    }, Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp),
-                        enabled = active && preview != null && !pager.isScrollInProgress && current.id in available) {
-                        Icon(if (showKept) Icons.Default.DeleteOutline else Icons.Default.Check, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (showKept) "Mark for trash" else "Keep photo")
-                    }
-                }
+        if (preview != null && items.isNotEmpty()) {
+            val grid = if (showKept) keptScroll else markedScroll
+            ChoiceViewer(items, preview, showKept, active, viewerStyle, mode.columns, grid,
+                tile = { id -> tileBounds[id]?.translate(-origin) },
+                onReady = { heroReady = true },
+                onPage = { previewId = it },
+                onClosed = { revision ->
+                    heroReady = false
+                    previewId = null
+                    if (revision != null) state.revise(revision, keep = !showKept)
+                })
+        } else if (preview != null) LaunchedEffect(Unit) { previewId = null }
+    }
+}
+
+@Composable
+private fun ChoiceLayoutMenu(mode: AlbumDetailGridMode, select: (AlbumDetailGridMode) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ expanded = true }) { Icon(Icons.Default.GridView, "Review layout") }
+        PremiumDropdownMenu(expanded, { expanded = false }) {
+            AlbumDetailGridMode.entries.forEach { option ->
+                PremiumDropdownMenuItem(
+                    text = { Text("${option.label()} · ${option.columns} ${if (option.columns == 1) "column" else "columns"}") },
+                    leadingIcon = { Icon(if (option == mode) Icons.Default.Check else Icons.Default.GridView, null) },
+                    onClick = { expanded = false; select(option) })
             }
         }
     }
 }
 
 @Composable
-private fun ChoicePhoto(item: MediaItem) {
+private fun ChoiceViewer(
+    group: List<MediaItem>, selected: String, kept: Boolean, active: Boolean,
+    style: ViewerTransitionStyle, columns: Int, grid: LazyGridState,
+    tile: (String) -> Rect?, onReady: () -> Unit, onPage: (String) -> Unit, onClosed: (String?) -> Unit
+) {
+    val pager = rememberPagerState(initialPage = group.indexOfFirst { it.id == selected }.coerceAtLeast(0)) { group.size }
+    val current = group[pager.currentPage.coerceIn(group.indices)]
+    val progress = remember { Animatable(0f) }
+    val fast = style == ViewerTransitionStyle.Fast
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    var root by remember { mutableStateOf(Offset.Zero) }
+    var closing by remember { mutableStateOf(false) }
+    var revise by remember { mutableStateOf(false) }
+    var zoomed by remember { mutableStateOf(false) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val springBack = remember { Animatable(0f) }
+    var returning by remember { mutableStateOf(false) }
+    val dy = { if (returning) springBack.value else drag }
+    val pull = { (dy() / viewport.height.coerceAtLeast(1f)).coerceIn(0f, .5f) }
+    val full = fittedMediaRect(viewport.width, viewport.height, current).translate(viewport.topLeft)
+    val target = tile(current.id)?.takeIf { it.width > 0 && it.height > 0 } ?: full
+    fun close(change: Boolean = false) {
+        if (!closing) { revise = change; closing = true }
+    }
+    BackHandler(active) { close() }
+    LaunchedEffect(current.id) {
+        onPage(current.id)
+        zoomed = false
+        val index = pager.currentPage
+        val info = grid.layoutInfo
+        val cell = info.visibleItemsInfo.firstOrNull { it.key == current.id }
+        if (cell == null || cell.offset.y < 0 || cell.offset.y + cell.size.height > info.viewportEndOffset) {
+            grid.scrollToItem(index.coerceIn(group.indices))
+        }
+    }
+    LaunchedEffect(closing, viewport != Rect.Zero) {
+        if (viewport == Rect.Zero) return@LaunchedEffect
+        onReady()
+        if (closing) {
+            progress.animateTo(0f, if (fast) GalleryMotion.ViewerHeroCloseSpringFast else GalleryMotion.ViewerHeroCloseSpring)
+            onClosed(if (revise) current.id else null)
+        } else progress.animateTo(1f, spring(
+            dampingRatio = if (fast) GalleryMotion.MediaOpenDampingFast else GalleryMotion.MediaOpenDamping,
+            stiffness = if (fast) GalleryMotion.MediaOpenStiffnessFast else GalleryMotion.MediaOpenStiffness))
+    }
+    val animating by remember { derivedStateOf { progress.isRunning || progress.value < 1f } }
+    val moving = closing || animating
+    val backdrop = { GalleryMotion.smoothstep(.05f, .72f, progress.value) * (1f - pull() * 1.8f) }
+    val chromeAlpha = { GalleryMotion.smoothstep(.65f, 1f, progress.value) * (1f - pull() * 2f) }
+    Box(Modifier.fillMaxSize().testTag("choice-preview")
+        .onGloballyPositioned { root = it.boundsInWindow().topLeft }
+        .draggable(rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
+            Orientation.Vertical, enabled = !zoomed && !moving && !returning,
+            onDragStopped = { velocity ->
+                if (pull() > .15f || (velocity > 1200f && pull() > .025f)) close()
+                else scope.launch {
+                    springBack.snapTo(drag)
+                    returning = true
+                    springBack.animateTo(0f, spring(.82f, 460f))
+                    drag = 0f
+                    returning = false
+                }
+            })) {
+        Surface(Modifier.fillMaxSize().graphicsLayer { this.alpha = backdrop() }, color = MaterialTheme.colorScheme.background) {}
+        Column(Modifier.fillMaxSize()) {
+            GalleryScreenHeader(if (kept) "Kept" else "Marked for trash", { close() },
+                modifier = Modifier.graphicsLayer { this.alpha = chromeAlpha() },
+                subtitle = "${pager.currentPage + 1} of ${group.size}")
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()
+                .onGloballyPositioned { viewport = it.boundsInWindow().translate(-root) }
+                .graphicsLayer {
+                    this.alpha = GalleryMotion.smoothstep(.88f, 1f, progress.value)
+                    translationY = dy()
+                    scaleX = 1f - pull() * .5f
+                    scaleY = scaleX
+                },
+                pageSpacing = 12.dp, userScrollEnabled = !moving && !zoomed,
+                key = { group[it].id }) { index ->
+                ChoicePhoto(group[index]) { if (pager.currentPage == index) zoomed = it }
+            }
+            FilledTonalButton({ close(true) },
+                Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp)
+                    .graphicsLayer { this.alpha = chromeAlpha() },
+                enabled = active && !closing && !pager.isScrollInProgress) {
+                Icon(if (kept) Icons.Default.DeleteOutline else Icons.Default.Check, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (kept) "Mark for trash" else "Keep photo")
+            }
+        }
+        if (moving && viewport != Rect.Zero) {
+            val scale = 1f - pull() * .5f
+            val end = Rect(full.center + Offset(0f, dy()) - Offset(full.width, full.height) * (scale / 2f), full.size * scale)
+            val bitmap = remember(current.id, closing) { DisplayedBitmapCache.get(current.contentUri) ?: DisplayedBitmapCache.get(current.previewUri) }
+            ReferenceMediaHeroFrame(current, target, end, progress = { progress.value }, backdropAlpha = { 0f },
+                cornerRadius = { ((if (columns <= 2) 16f else 8f) * (1f - progress.value)).dp },
+                initialBitmap = bitmap, thumbnailSize = 1600, loadQuality = ImageLoadQuality.HighQuality,
+                cachedOnly = false, modifier = Modifier.testTag("choice-transition").graphicsLayer {
+                    alpha = 1f - GalleryMotion.smoothstep(.96f, 1f, progress.value)
+                })
+        }
+    }
+}
+
+@Composable
+private fun ChoicePhoto(item: MediaItem, onZoom: (Boolean) -> Unit) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     fun transform(scale: Float, offset: Offset) {
         zoom = scale.coerceIn(1f, 5f)
+        onZoom(zoom > 1f)
         val dx = size.width * (zoom - 1f) / 2
         val dy = size.height * (zoom - 1f) / 2
         pan = Offset(offset.x.coerceIn(-dx, dx), offset.y.coerceIn(-dy, dy))

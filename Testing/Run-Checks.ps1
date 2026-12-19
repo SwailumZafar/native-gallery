@@ -9,7 +9,7 @@ param(
     [string]$AdbPath = (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')
 )
 $ErrorActionPreference = 'Stop'
-$version = if ($Version) { $Version } elseif ($Check -eq 'Review') { '0.9.70' } elseif ($Check -eq 'Refresh') { '0.9.66' } elseif ($Check -eq 'PhotoTools') { '0.9.65' } elseif ($Check -eq 'Motion') { '0.9.64' } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
+$version = if ($Version) { $Version } elseif ($Check -in @('Review','Refresh','PhotoTools')) { '0.9.72' } elseif ($Check -eq 'Motion') { '0.9.64' } elseif ($Check -eq 'Refinements') { '0.9.62' } elseif ($Check -in @('Intro','Launch','Interaction')) { '0.9.61' } elseif ($Check -eq 'Resume') { '0.9.60' } else { '0.9.59' }
 $artifacts = Join-Path $PSScriptRoot $version
 if (-not (Test-Path -LiteralPath $AdbPath)) { throw "ADB was not found: $AdbPath" }
 if (-not $Device) {
@@ -72,6 +72,23 @@ if ($Check -eq 'Launch') {
     $review = 'com.example.nativegallery.ui.PremiumDropdownMenuDeviceTest,com.example.nativegallery.ui.GalleryRefinementDeviceTest#openingAndClosingEndpointsStayOnTheDrawnCoverInsideAnOffsetRoot,com.example.nativegallery.ui.GalleryRefinementDeviceTest#everyAlbumLayoutHasAnIntermediateTransitionAndOnlyOneLayoutControl,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#completedReviewOpensBothGroupsAndOnlySubmitsRevisedMarks,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#actualSwipesUndoAndTrashReviewNeverDeleteUntilConfirmation,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#albumAndIndividualPhotoSelectionScopeTheReview,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#sharedTrashShowsConfirmedPhotosAndVideosRestoresAndPreservesTheReview,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#rapidShortFlicksKeepAndTrashWithoutWaitingForThePreviousExit,com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#systemBackClosesTheViewerThenTrashThenPausesTheDeckWithoutLosingProgress,com.example.nativegallery.ui.GalleryPolishTest#recentlyDeletedEmptyStateRendersAndLauncherScalesCleanly'
     if ([version]$version -lt [version]'0.9.70') {
         $review = $review.Replace('com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#completedReviewOpensBothGroupsAndOnlySubmitsRevisedMarks,','')
+    }
+    if ($Check -eq 'Review' -and [version]$version -ge [version]'0.9.71') {
+        $review += ',com.example.nativegallery.ui.PhotoReviewAndPortraitDeviceTest#reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile,com.example.nativegallery.ui.UsefulFeaturesUiTest#pressingOneTabLeavesItsNeighborsAndTheBarFixed,com.example.nativegallery.ui.UsefulFeaturesUiTest#navigationIconColorsPreviewTheHoveredTabBeforeRelease,com.example.nativegallery.ui.UsefulFeaturesUiTest#albumsHoldOpensLockedShortcutOnceAndDraggingStillSelectsTabs'
+    }
+    if ($Check -eq 'Review' -and [version]$version -ge [version]'0.9.72') {
+        $review += ',com.example.nativegallery.ui.UsefulFeaturesUiTest#navigationStretchesAlongTheFingerAndReturnsToRest'
+    }
+    if ($Check -eq 'PhotoTools' -and [version]$version -ge [version]'0.9.72') {
+        $model = Join-Path (Split-Path $PSScriptRoot -Parent) 'tmp/migan_pipeline_v2.onnx'
+        if (Test-Path -LiteralPath $model) {
+            if ((Get-FileHash -LiteralPath $model).Hash -ne '6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b') {
+                throw 'Unexpected MI-GAN model checksum.'
+            }
+            & $AdbPath -P $AdbPort -s $Device push $model '/sdcard/Android/data/com.swailumzafar.nativegallery/files/migan_pipeline_v2.onnx'
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to stage the optional test model.' }
+            $photoTools += ',com.example.nativegallery.ui.RepairModelDeviceTest'
+        } else { Write-Host 'Optional MI-GAN fixture absent. Skipping the AI-only device check.' }
     }
     $classes = switch ($Check) { 'Video' { $video } 'Collage' { $collage } 'All' { "$video,$collage" } 'Resume' { $resume } 'Intro' { $intro } 'Interaction' { $interaction } 'Refinements' { $refinements } 'Motion' { $motion } 'PhotoTools' { $photoTools } 'Refresh' { 'com.example.nativegallery.ui.RefreshAndSearchDeviceTest' } 'Review' { $review } }
     & $AdbPath -P $AdbPort -s $Device shell am instrument -w -r -e class $classes 'com.swailumzafar.nativegallery.test/androidx.test.runner.AndroidJUnitRunner' 2>&1 | Tee-Object -FilePath $log

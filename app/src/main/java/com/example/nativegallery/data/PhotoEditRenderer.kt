@@ -67,7 +67,31 @@ internal fun photoFilterMatrix(filter: PhotoEditFilter, strength: Float = 1f): C
 }
 
 /** The same renderer serves preview and export. Scratch storage is reused between preview frames. */
-internal class PhotoEditRenderer(private val source: Bitmap) {
+internal class PhotoEditRenderer(private val source: Bitmap, private val model: java.io.File? = null) {
+    private var repaired: Bitmap? = null
+    private var applied = emptyList<PhotoRepair>()
+
+    private fun basePhoto(repairs: List<PhotoRepair>, checkpoint: () -> Unit): Bitmap {
+        if (repairs.isEmpty()) return source
+        val previous = repaired
+        if (previous != null && applied == repairs) return previous
+        val extend = previous != null && repairs.take(applied.size) == applied
+        val next = (if (extend) previous!! else source).copy(Bitmap.Config.ARGB_8888, true)
+        try {
+            for (i in (if (extend) applied.size else 0) until repairs.size) {
+                checkpoint()
+                applyRepair(next, repairs[i], model, checkpoint)
+            }
+        } catch (failure: Throwable) {
+            next.recycle()
+            throw failure
+        }
+        previous?.recycle()
+        applied = repairs
+        repaired = next
+        return next
+    }
+
     var portraitMask: Bitmap? = null
     private val working = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
     fun render(recipe: PhotoEditRecipe, target: Bitmap? = null, checkpoint: () -> Unit = {}): Bitmap {
@@ -84,7 +108,7 @@ internal class PhotoEditRenderer(private val source: Bitmap) {
             0f,0f,gain*contrast*(1f-warmth),0f,offset, 0f,0f,0f,1f,0f)))
         val canvas = Canvas(working)
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        canvas.drawBitmap(source, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
+        canvas.drawBitmap(basePhoto(recipe.repairs, checkpoint), 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
         if (adjustments.highlights != 0f || adjustments.shadows != 0f) {
             val lut = IntArray(256) { value ->
                 val x = value / 255f
@@ -116,7 +140,7 @@ internal class PhotoEditRenderer(private val source: Bitmap) {
         }
         return output
     }
-    fun close() { working.recycle() }
+    fun close() { repaired?.recycle(); working.recycle() }
 }
 
 private fun sharpen(bitmap: Bitmap, amount: Float, checkpoint: () -> Unit) {

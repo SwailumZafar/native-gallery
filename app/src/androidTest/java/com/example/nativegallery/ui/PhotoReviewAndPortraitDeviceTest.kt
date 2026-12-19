@@ -85,6 +85,8 @@ class PhotoReviewAndPortraitDeviceTest {
             PhotoReviewScreen(photos,albums,photos.groupBy {it.albumId},{},{},state=state)
         } }
         rule.onNodeWithText("All photos").performClick()
+        rule.onNodeWithContentDescription("Cover for Downloads").assertIsDisplayed()
+        screen("review-album-covers")
         rule.onNodeWithText("Downloads").performClick()
         rule.onNodeWithTag("review-select-review-0").performClick()
         rule.onNodeWithText("Review 1 photo").performClick()
@@ -167,8 +169,47 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.onNodeWithText("Move 1 to trash").performClick()
         rule.runOnIdle { assertEquals(listOf("review-1"), requests.single()) }
         androidx.test.espresso.Espresso.pressBack()
-        rule.onNodeWithText("View results").performClick()
+        rule.onNodeWithContentDescription("Review choices").performClick()
         rule.onNodeWithText("Kept (2)").assertIsDisplayed()
+    }
+    @Test fun reviewLayoutChangesBothGroupsAndPreviewReturnsToCurrentTile() {
+        val library=(0..11).map { photos[0].copy(id="large-$it") }
+        val state=PhotoReviewState().apply { begin(library); repeat(12) { decide(it < 6) } }
+        rule.setContent {
+            val host = LocalView.current
+            SideEffect { view = host }
+            GalleryTheme { PhotoReviewScreen(library,emptyList(),emptyMap(),{},{},state=state) }
+        }
+        val large = rule.onNodeWithTag("choice-large-6").fetchSemanticsNode().boundsInRoot.width
+        rule.onNodeWithContentDescription("Review layout").performClick()
+        rule.onNodeWithText("Compact · 4 columns").performClick()
+        assertTrue(rule.onNodeWithTag("choice-large-6").fetchSemanticsNode().boundsInRoot.width < large * .6f)
+        rule.onNodeWithText("Kept (6)").performClick()
+        val tile = rule.onNodeWithTag("choice-large-0")
+        assertTrue(tile.fetchSemanticsNode().boundsInRoot.width < large * .6f)
+        screen("review-compact")
+        rule.mainClock.autoAdvance = false
+        try {
+            tile.performClick()
+            rule.mainClock.advanceTimeBy(96)
+            rule.onNodeWithTag("choice-transition").assertExists()
+            screen("review-opening")
+            rule.mainClock.advanceTimeBy(800)
+            rule.onNodeWithTag("choice-transition").assertDoesNotExist()
+            rule.onNodeWithTag("choice-preview").performTouchInput { swipeLeft() }
+            rule.mainClock.advanceTimeBy(800)
+            rule.onNodeWithText("2 of 6").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Back").performClick()
+            rule.mainClock.advanceTimeBy(96)
+            rule.onNodeWithTag("choice-transition").assertExists()
+            screen("review-return")
+            rule.mainClock.advanceTimeBy(800)
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.onNodeWithTag("choice-large-1").assertIsDisplayed()
+        tile.performClick()
+        rule.onNodeWithTag("choice-preview").performTouchInput { swipeDown() }
+        rule.onNodeWithTag("choice-preview").assertDoesNotExist()
+        assertEquals(6,state.kept)
     }
     @Test fun cancelledSwipesSpringBackAndCommittedSwipesHaveAnIntermediateFrame() {
         val state=PhotoReviewState().apply {begin(photos)}
@@ -243,9 +284,9 @@ class PhotoReviewAndPortraitDeviceTest {
         androidx.test.espresso.Espresso.pressBack()
         rule.onNodeWithTag("review-current").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
-        rule.onNodeWithText("Resume review").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Resume review").assertIsDisplayed()
         rule.runOnIdle {assertEquals(0,featureExits);assertEquals("review-1",state.current?.id)}
-        rule.onNodeWithText("Resume review").performClick()
+        rule.onNodeWithContentDescription("Resume review").performClick()
         rule.onNodeWithTag("review-current").assertIsDisplayed()
         rule.runOnIdle {assertEquals("review-1",state.current?.id);assertEquals(1,state.choices.size)}
         androidx.test.espresso.Espresso.pressBack()

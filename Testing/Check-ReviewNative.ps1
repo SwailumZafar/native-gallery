@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Device,[string]$Version='0.9.70',[int]$AdbPort=5038)
+param([Parameter(Mandatory)][string]$Device,[string]$Version='0.9.71',[int]$AdbPort=5038)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $adbExe=Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
@@ -68,6 +68,15 @@ for($i=0;$i -lt 4 -and !(Find $tree 'text' 'Swipe review');$i++){
 }
 Tap (Find $tree 'text' 'Swipe review')
 $tree=Ui
+$layoutEnabled=[version]$Version -ge [version]'0.9.71'
+if($layoutEnabled){
+    Tap (Find $tree 'content-desc' 'Choose an album')
+    $tree=Ui
+    $cover=$tree.SelectNodes('//node') | Where-Object { $_.package -eq $package -and $_.'content-desc' -like 'Cover for *' } | Select-Object -First 1
+    if(!$cover){throw 'The album picker has no visible photo covers.'}
+    GestureBack
+    $tree=Ui
+}
 $choicesEnabled=[version]$Version -ge [version]'0.9.70'
 $trashTitle='Trash'
 if($choicesEnabled){
@@ -117,6 +126,16 @@ if($start){
         $tree=Ui
         Tap (Find $tree 'text' 'Kept (1)')
         $tree=Ui
+        if($layoutEnabled){
+            Tap (Find $tree 'content-desc' 'Review layout')
+            $tree=Ui
+            Tap (Find $tree 'text' 'Compact · 4 columns')
+            $tree=Ui
+            Tap (Find $tree 'content-desc' 'Review layout')
+            $tree=Ui
+            Tap (Find $tree 'text' 'Spacious · 2 columns')
+            $tree=Ui
+        }
         Tap (Find $tree 'text' 'Marked (1)')
         $tree=Ui
         $choice=$tree.SelectNodes('//node')|Where-Object {
@@ -145,7 +164,13 @@ if($start){
     }
     GestureBack
     $tree=Ui
-    if(!(Find $tree 'text' 'Resume review')){throw 'Back from the deck did not preserve its review in the picker.'}
+    $resumeAttribute=if($layoutEnabled){'content-desc'}else{'text'}
+    if(!(Find $tree $resumeAttribute 'Resume review')){throw 'Back from the deck did not preserve its review in the picker.'}
+    if($layoutEnabled){
+        if((Find $tree 'text' 'Resume review') -or (Find $tree 'text' 'View results')){throw 'Duplicate footer action in review picker.'}
+        $actions=@($tree.SelectNodes('//node') | Where-Object {$_.package -eq $package -and $_.text -match '^Review [\d,]+ photos?$' -and (Bounds $_)})
+        if($actions.Count -ne 1){throw 'Expected one review action with the photo count.'}
+    }
     $deckBackChecked=$true
 }
 GestureBack
@@ -186,6 +211,6 @@ if($choicesEnabled){
         }
     }
 }
-[ordered]@{version=$Version;optimized=(!$debuggable);menuActions=$true;basicCoverReturn=$basicChecked;sharedTrash=$true;returnedToReview=$true;gestureNavigation=$gestureNavigation;trashPreviewBack=$previewChecked;deckBackToPicker=$deckBackChecked;reviewChoicesAndCancel=($choicesEnabled -and $deckBackChecked);personalMediaChanged=$false}|
+[ordered]@{version=$Version;optimized=(!$debuggable);menuActions=$true;albumCoversAndReviewLayout=($layoutEnabled -and $deckBackChecked);basicCoverReturn=$basicChecked;sharedTrash=$true;returnedToReview=$true;gestureNavigation=$gestureNavigation;trashPreviewBack=$previewChecked;deckBackToPicker=$deckBackChecked;reviewChoicesAndCancel=($choicesEnabled -and $deckBackChecked);personalMediaChanged=$false}|
     ConvertTo-Json|Tee-Object -FilePath (Join-Path $archive 'native-review-result.json')
 Write-Output 'PASS: native menu, Swipe review trash and return navigation; no media changes.'

@@ -108,7 +108,8 @@ data class PhotoEditRecipe(
     val straightenDegrees: Float = 0f,
     val perspectiveHorizontal: Float = 0f,
     val perspectiveVertical: Float = 0f,
-    val backgroundColor: Int? = null
+    val backgroundColor: Int? = null,
+    val repairs: List<PhotoRepair> = emptyList()
 )
 
 class PhotoEditorRepository(context: Context) {
@@ -126,7 +127,7 @@ class PhotoEditorRepository(context: Context) {
         val decoded = decodeBitmap(sourceUri) ?: return@withContext null
         return@withContext try {
             val matte = if (recipe.backgroundColor != null) PortraitSegmentation.createMask(decoded) else null
-            val renderer = PhotoEditRenderer(decoded)
+            val renderer = PhotoEditRenderer(decoded, RepairModel.file(appContext))
             renderer.portraitMask = matte
             val workContext = kotlin.coroutines.coroutineContext
             try {

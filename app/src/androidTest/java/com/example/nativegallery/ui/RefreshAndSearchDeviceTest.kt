@@ -123,7 +123,7 @@ class RefreshAndSearchDeviceTest {
                 val after = frame.getPixel(x, y)
                 val change = kotlin.math.abs(Color.red(before) - Color.red(after)) +
                     kotlin.math.abs(Color.green(before) - Color.green(after)) + kotlin.math.abs(Color.blue(before) - Color.blue(after))
-                assertTrue("Refresh artwork and the elastic edge must leave the camera area clear: $name", change <= 12)
+                assertTrue("Refresh artwork must leave the camera area clear: $name", change <= 12)
             }
             val art = rule.onNodeWithTag("refresh-art-${style.name}").fetchSemanticsNode().boundsInWindow
             val density = context.resources.displayMetrics.density
@@ -180,7 +180,7 @@ class RefreshAndSearchDeviceTest {
             } finally { rule.mainClock.autoAdvance = true }
             Thread.sleep(850)
         }
-        assertEquals(10, requests)
+        assertEquals(4, requests)
     }
 
     @Test fun rapidSearchDismissalCancelsThePendingFocusRequest() {
@@ -287,7 +287,7 @@ class RefreshAndSearchDeviceTest {
         } finally { rule.mainClock.autoAdvance = true }
     }
 
-    @Test fun allTenRefreshChoicesPersistWithoutOverwritingOtherSettings() {
+    @Test fun allFourRefreshChoicesPersistWithoutOverwritingOtherSettings() {
         val preferencesName = "refresh-style-test-${System.nanoTime()}"
         val isolated = object : ContextWrapper(context) {
             override fun getApplicationContext(): Context = this

@@ -36,8 +36,8 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 73
-        versionName = "0.9.70"
+        versionCode = 75
+        versionName = "0.9.72"
         testInstrumentationRunner = when {
             providers.gradleProperty("galleryLaunchSmoke").orNull == "true" ->
                 "com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation"
@@ -129,6 +129,7 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2@aar")
     implementation("org.opencv:opencv:4.12.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.window:window:1.5.1")

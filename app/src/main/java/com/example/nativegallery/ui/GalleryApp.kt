@@ -97,6 +97,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -2948,6 +2949,7 @@ fun GalleryApp(
                             val barRevealEnd = rootHeightPx - with(density) { 24.dp.toPx() }
                             GalleryBottomBar(
                                 selectedTab = selectedTab,
+                                pager = mainPagerState,
                                 visible = shouldShowBottomBar && bottomNavigationVisible,
                                 albumReturnVisibility = closingAlbum?.takeIf { bottomNavigationVisible && !peopleGridOpen }?.let { closing -> {
                                     val source = closing.tileBounds.relativeToRoot(transitionRootBoundsInWindow, rootWidthPx, rootHeightPx)
@@ -3000,6 +3002,8 @@ fun GalleryApp(
                             val albumNavigation = destinationTransition.currentState == GalleryDestination.AlbumDetail ||
                                 destinationTransition.targetState == GalleryDestination.AlbumDetail
                             val useAlbumHero = albumNavigation && albumTransition != null
+                            val reviewTransition = destinationTransition.currentState == GalleryDestination.PhotoReview ||
+                                destinationTransition.targetState == GalleryDestination.PhotoReview
                             val mainAlpha = destinationTransition.animateFloat(
                                 transitionSpec = {
                                     when {
@@ -3019,7 +3023,9 @@ fun GalleryApp(
                             Box(
                                 modifier = Modifier.fillMaxSize()
                                     .graphicsLayer {
-                                        alpha = if (albumClosePreparing) 1f else mainAlpha.value
+                                        // The moving opaque page reveals the retained screen beneath it.
+                                        // Fading both sides together exposes the empty scaffold mid-slide.
+                                        alpha = if (albumClosePreparing || useAlbumHero || reviewTransition) 1f else mainAlpha.value
                                         translationX = mainOffset.value * size.width / if (albumNavigation) 8f else 10f
                                     }
                                     .then(
@@ -3552,7 +3558,8 @@ fun GalleryApp(
                                     sourceGridColumns = adaptivePolicy.utilityGridColumns) },
                                 onRestoreDeleted = ::restoreDeletedMediaItems,
                                 onDeleteForever = ::deleteDeletedMediaItems,
-                                backEnabled = photoReviewHandlesBack
+                                backEnabled = photoReviewHandlesBack,
+                                viewerStyle = settings.viewerTransitionStyle
                             )
                             GalleryDestination.UsefulScreenshots -> UsefulScreenshotsScreen(
                                 media = visibleMedia,
@@ -5680,6 +5687,9 @@ internal fun PositionAwareAlbumTransitionOverlay(
         deferNewPage = !classic && moving && transition?.mode == AlbumTransitionMode.Opening &&
             (transition.source?.available == true || transition.previewBitmap != null)
     )
+    // If composing the first grid takes a frame longer, blend from the actual
+    // captured cover rather than snapping to the current spatial fraction.
+    val pageReveal = animateFloatAsState(if (pageReady) 1f else 0f, tween(110), label = "album cover handoff")
     LaunchedEffect(transition?.key, pageReady) {
         if (pageReady && transition?.mode == AlbumTransitionMode.Opening && !committed) onCommitted(transition)
     }
@@ -5765,8 +5775,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
                 .graphicsLayer {
                     val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
                     val heroBounds = containerFrame().bounds
-                    alpha = if (!pageReady) 1f else albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
+                    alpha = lerp(1f, cover, pageReveal.value)
                     clip = true
                     shape = MediaHeroShape(heroBounds, lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
                 }
@@ -6029,7 +6039,7 @@ private fun ReferenceMediaCloseOverlay(
 }
 
 @Composable
-private fun ReferenceMediaHeroFrame(
+internal fun ReferenceMediaHeroFrame(
     mediaItem: MediaItem,
     startBounds: Rect,
     endBounds: Rect,
@@ -6156,7 +6166,7 @@ private fun lerpRect(start: Rect, stop: Rect, fraction: Float): Rect {
     )
 }
 
-private fun fittedMediaRect(rootWidthPx: Float, rootHeightPx: Float, mediaItem: MediaItem): Rect {
+internal fun fittedMediaRect(rootWidthPx: Float, rootHeightPx: Float, mediaItem: MediaItem): Rect {
     val mediaWidth = mediaItem.width?.takeIf { it > 0 }?.toFloat()
     val mediaHeight = mediaItem.height?.takeIf { it > 0 }?.toFloat()
     if (mediaWidth == null || mediaHeight == null || rootWidthPx <= 0f || rootHeightPx <= 0f) {
@@ -6195,6 +6205,7 @@ private fun scaledRectAroundCenter(rect: Rect, scale: Float, offset: Offset): Re
 internal fun GalleryBottomBar(
     selectedTab: GalleryTab,
     visible: Boolean,
+    pager: androidx.compose.foundation.pager.PagerState? = null,
     albumReturnVisibility: (() -> Float)? = null,
     onAlbumsLongPress: () -> Unit = {},
     onTabSelected: (GalleryTab) -> Unit
@@ -6220,7 +6231,6 @@ internal fun GalleryBottomBar(
     val threshold12Px = with(density) { (tabWidth * 2f + tabGap * 1.5f).toPx() }
     val hapticFeedback = LocalHapticFeedback.current
 
-    val currentSelectedTab by rememberUpdatedState(selectedTab)
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
     val currentOnAlbumsLongPress by rememberUpdatedState(onAlbumsLongPress)
 
@@ -6236,67 +6246,62 @@ internal fun GalleryBottomBar(
     val targetPage = selectedTab.pageIndex().toFloat()
     var isPressed by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
+    // A bounded displacement, local to the tab being dragged. Never move the hit targets.
+    var pull by remember { mutableStateOf(Offset.Zero) }
     var dragPage by remember { mutableStateOf<Float?>(null) }
     var previewTab by remember { mutableStateOf<GalleryTab?>(null) }
-    val effectiveTarget = dragPage ?: targetPage
-
-    val contentWidthPx = with(density) { contentWidth.toPx() }
-    var touchAnchorXRatio by remember { mutableFloatStateOf(0.5f) }
-    var touchPullXPx by remember { mutableFloatStateOf(0f) }
-    var touchPullYPx by remember { mutableFloatStateOf(0f) }
-
-    val animatedPullX by animateFloatAsState(
-        targetValue = if (isPressed || isDragging) touchPullXPx else 0f,
-        animationSpec = if (isPressed || isDragging) {
-            spring(dampingRatio = 0.68f, stiffness = 850f)
-        } else {
-            spring(dampingRatio = 0.52f, stiffness = 420f)
-        },
-        label = "bottomNavPullX"
-    )
-
-    val animatedPullY by animateFloatAsState(
-        targetValue = if (isPressed || isDragging) touchPullYPx else 0f,
-        animationSpec = if (isPressed || isDragging) {
-            spring(dampingRatio = 0.72f, stiffness = 950f)
-        } else {
-            spring(dampingRatio = 0.52f, stiffness = 420f)
-        },
-        label = "bottomNavPullY"
-    )
-
-    val barBounceScale by animateFloatAsState(
-        targetValue = if (isPressed || isDragging) 0.94f else 1.0f,
-        animationSpec = if (isPressed || isDragging) {
-            spring(dampingRatio = 0.72f, stiffness = 850f)
-        } else {
-            spring(dampingRatio = 0.50f, stiffness = 380f)
-        },
-        label = "bottomNavBounce"
-    )
+    val fingerOnPage = pager?.interactionSource?.collectIsDraggedAsState()?.value == true
+    var followingPage by remember { mutableStateOf(false) }
+    LaunchedEffect(fingerOnPage, pager?.isScrollInProgress) {
+        if (fingerOnPage) followingPage = true
+        else if (pager?.isScrollInProgress != true) followingPage = false
+    }
+    val pageGesture = (fingerOnPage || followingPage) && pager != null
+    val effectiveTarget = dragPage ?: if (pageGesture)
+        (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 2f) else targetPage
+    val highlighted = when {
+        isDragging -> previewTab ?: selectedTab
+        pageGesture -> pageToGalleryTab(effectiveTarget.roundToInt())
+        else -> selectedTab
+    }
+    val pulse = remember { tabs.map { Animatable(0f) } }
+    val scope = rememberCoroutineScope()
+    fun bounce(tab: GalleryTab) {
+        scope.launch {
+            val springValue = pulse[tab.pageIndex()]
+            springValue.animateTo(0f, spring(.48f, 590f), initialVelocity = 7.8f)
+        }
+    }
+    LaunchedEffect(highlighted) { if (pageGesture) bounce(highlighted) }
 
     val headState = animateFloatAsState(
         targetValue = effectiveTarget,
-        animationSpec = if (isDragging) {
-            spring(dampingRatio = 0.90f, stiffness = 1200f)
+        animationSpec = if (isDragging || pageGesture) {
+            spring(dampingRatio = 0.80f, stiffness = 1900f)
         } else {
-            spring(dampingRatio = 0.76f, stiffness = 650f)
+            spring(dampingRatio = 0.64f, stiffness = 680f)
         },
         label = "bottomNavHead"
     )
     val tailState = animateFloatAsState(
         targetValue = effectiveTarget,
-        animationSpec = if (isDragging) {
-            spring(dampingRatio = 0.92f, stiffness = 950f)
+        animationSpec = if (isDragging || pageGesture) {
+            spring(dampingRatio = 0.85f, stiffness = 980f)
         } else {
-            spring(dampingRatio = 0.88f, stiffness = 320f)
+            spring(dampingRatio = 0.74f, stiffness = 410f)
         },
         label = "bottomNavTail"
     )
 
+    @Composable
+    fun elasticOffset(target: Offset) = androidx.compose.animation.core.animateOffsetAsState(
+        target, if (isDragging) spring(.86f, 1900f) else spring(.52f, 520f),
+        label = "tab rubber band"
+    )
+    val thumbPull = elasticOffset(pull)
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed || isDragging) 0.94f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 700f),
+        targetValue = if (isDragging || pageGesture) 1.015f else if (isPressed && previewTab == selectedTab) .93f else 1f,
+        animationSpec = spring(dampingRatio = 0.59f, stiffness = 680f),
         label = "bottomNavPressScale"
     )
 
@@ -6320,16 +6325,6 @@ internal fun GalleryBottomBar(
         Surface(
             modifier = Modifier
                 .widthIn(min = 220.dp)
-                .graphicsLayer {
-                    val s = barBounceScale
-                    val upwardStretch = (-animatedPullY * 0.0022f).coerceIn(0f, 0.12f)
-                    translationX = 0f
-                    translationY = 0f
-                    rotationZ = 0f
-                    scaleX = 1f - (1f - s) * 0.45f - upwardStretch * 0.22f
-                    scaleY = s + upwardStretch
-                    transformOrigin = TransformOrigin(touchAnchorXRatio, 1.0f)
-                }
                 .clip(containerShape),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             shape = containerShape,
@@ -6342,7 +6337,7 @@ internal fun GalleryBottomBar(
                     .width(contentWidth)
                     .height(tabHeight)
                     .testTag("gallery-bottom-bar")
-                    .pointerInput(Unit) {
+                    .pointerInput(tabStepPx) {
                         fun tabForX(x: Float): GalleryTab =
                             galleryBottomBarTabForX(x, threshold01Px, threshold12Px)
                         fun pageForX(x: Float): Float =
@@ -6351,11 +6346,7 @@ internal fun GalleryBottomBar(
                         coroutineScope { awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startX = down.position.x
-                            val startY = down.position.y
                             val pointerId = down.id
-                            touchAnchorXRatio = (startX / contentWidthPx).coerceIn(0.12f, 0.88f)
-                            touchPullXPx = 0f
-                            touchPullYPx = 0f
                             var hasDragged = false
                             var lastX = startX
                             var lastHoverTab = tabForX(startX)
@@ -6378,11 +6369,7 @@ internal fun GalleryBottomBar(
                                     break
                                 }
                                 val currentX = change.position.x
-                                val currentY = change.position.y
                                 lastX = currentX
-                                touchAnchorXRatio = (currentX / contentWidthPx).coerceIn(0.12f, 0.88f)
-                                touchPullXPx = (currentX - startX).coerceIn(-48f, 48f)
-                                touchPullYPx = (currentY - startY).coerceIn(-64f, 20f)
                                 val dragDist = (change.position - down.position).getDistance()
                                 if (!hasDragged && dragDist > viewConfiguration.touchSlop) {
                                     hold?.cancel()
@@ -6390,11 +6377,19 @@ internal fun GalleryBottomBar(
                                     isDragging = true
                                 }
                                 if (hasDragged && !longPressFired) {
-                                    dragPage = pageForX(currentX)
                                     val hoverTab = tabForX(currentX)
+                                    val delta = change.position - down.position
+                                    // Keep vertical pulls centred even when the press began off-centre.
+                                    val lateral = if (hoverTab == tabForX(startX)) delta.x
+                                        else currentX - (halfTabWidthPx + hoverTab.pageIndex() * tabStepPx)
+                                    fun rubber(px: Float, resistance: Float) = px / (kotlin.math.abs(px) + resistance)
+                                    pull = Offset(rubber(lateral, tabStepPx * .38f), rubber(delta.y, size.height * .72f))
+                                    val follow = GalleryMotion.smoothstep(0f, halfTabWidthPx, kotlin.math.abs(delta.x))
+                                    dragPage = lerp(tabForX(startX).pageIndex().toFloat(), pageForX(currentX), follow)
                                     previewTab = hoverTab
                                     if (hoverTab != lastHoverTab) {
                                         lastHoverTab = hoverTab
+                                        bounce(hoverTab)
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
@@ -6403,17 +6398,16 @@ internal fun GalleryBottomBar(
 
                             val chosenTab = if (hasDragged) tabForX(lastX) else tabForX(startX)
                             if (!longPressFired) {
+                                bounce(chosenTab)
                                 currentOnTabSelected(chosenTab)
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             } finally {
                             hold?.cancel()
                             isDragging = false
+                            pull = Offset.Zero
                             dragPage = null
                             previewTab = null
                             isPressed = false
-                            touchPullXPx = 0f
-                            touchPullYPx = 0f
                             }
                         } }
                     }
@@ -6426,15 +6420,15 @@ internal fun GalleryBottomBar(
                         .graphicsLayer {
                             val h = headState.value
                             val t = tailState.value
-                            val stretchPx = kotlin.math.abs(h - t) * tabStepPx * 0.42f
-                            val centerP = (h + t) / 2f
-                            val squeezeShiftX = (animatedPullX * 0.32f).coerceIn(-16.dp.toPx(), 16.dp.toPx())
-                            val squeezeShiftY = (animatedPullY * 0.28f).coerceIn(-12.dp.toPx(), 4.dp.toPx())
-                            translationX = centerP * tabStepPx + squeezeShiftX
-                            translationY = squeezeShiftY
-                            scaleX = (1f + (stretchPx / baseTabWidthPx) + (kotlin.math.abs(squeezeShiftX) / baseTabWidthPx) * 0.45f) * pressScale
-                            scaleY = (1f + (-squeezeShiftY / baseTabWidthPx) * 0.40f) * pressScale
-                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            val stretch = (kotlin.math.abs(h - t) * tabStepPx / baseTabWidthPx).coerceAtMost(.58f)
+                            translationX = ((h + t) / 2f).coerceIn(-.045f, 2.045f) * tabStepPx
+                            val push = thumbPull.value
+                            val x = kotlin.math.abs(push.x)
+                            val y = kotlin.math.abs(push.y)
+                            translationX += push.x * 3.dp.toPx()
+                            translationY = push.y * 3.5.dp.toPx()
+                            scaleX = (1f + stretch * .46f + x * .18f - y * .09f) * pressScale
+                            scaleY = (1f - stretch * .15f + y * .19f - x * .09f) * pressScale
                         }
                         .clip(tabShape)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
@@ -6444,6 +6438,15 @@ internal fun GalleryBottomBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEachIndexed { index, (tab, icon, label) ->
+                        val pressed = isPressed && previewTab == tab
+                        val tabPull = elasticOffset(if (pressed) pull else Offset.Zero)
+                        val emphasis = animateFloatAsState(
+                            when {
+                                pressed && !isDragging -> .88f
+                                pressed -> 1.035f
+                                highlighted == tab -> 1.06f
+                                else -> 1f
+                            }, spring(if (pressed) .78f else .56f, 760f), label = "tab emphasis")
                         GalleryNavigationItem(
                             modifier = Modifier
                                 .width(tabWidth)
@@ -6459,18 +6462,21 @@ internal fun GalleryBottomBar(
                                         }
                                     }
                                     this.onClick {
+                                        bounce(tab)
                                         currentOnTabSelected(tab)
                                         true
                                     }
                                 }
                                 .graphicsLayer {
-                                    val h = headState.value
-                                    val proximity = (1f - kotlin.math.abs(h - index)).coerceIn(0f, 1f)
-                                    val mag = 1f + proximity * 0.08f
-                                    scaleX = mag
-                                    scaleY = mag
+                                    val lift = pulse[index].value
+                                    val push = tabPull.value
+                                    val strain = kotlin.math.abs(push.x) - kotlin.math.abs(push.y)
+                                    scaleX = emphasis.value + lift * .36f + strain * .105f
+                                    scaleY = emphasis.value + lift * .70f - strain * .12f
+                                    translationX = push.x * 6.dp.toPx()
+                                    translationY = push.y * 5.dp.toPx() - lift * 13.dp.toPx()
                                 },
-                            selected = (previewTab ?: selectedTab) == tab,
+                            selected = highlighted == tab,
                             icon = icon,
                             label = label
                         )

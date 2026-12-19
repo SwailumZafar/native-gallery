@@ -8,6 +8,9 @@
 # feature-specific rules here only when a release-build test proves they are
 # required; broad keep rules would defeat shrinking and obfuscation.
 
+# ONNX Runtime looks up its Java bridge by class and method name via JNI.
+-keep class ai.onnxruntime.** { *; }
+
 # Debug and verbose timing logs are not useful in production builds.
 -assumenosideeffects class android.util.Log {
     public static int d(...);

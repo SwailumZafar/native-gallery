@@ -639,6 +639,59 @@ class UsefulFeaturesUiTest {
         rule.runOnIdle { assertEquals(1, opens); assertEquals(setOf(media[0].id), selected) }
     }
 
+    @Test fun pressingOneTabLeavesItsNeighborsAndTheBarFixed() {
+        var selected by mutableStateOf(GalleryTab.Photos)
+        rule.setContent { GalleryTheme {
+            GalleryBottomBar(selected, true, onTabSelected = { selected = it })
+        } }
+        val bar = rule.onNodeWithTag("gallery-bottom-bar")
+        fun bounds(label: String) = rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+        val resting = bar.fetchSemanticsNode().boundsInRoot
+        val left = bounds("Photos")
+        val middle = bounds("Albums")
+        val right = bounds("Menu")
+        rule.mainClock.autoAdvance = false
+        try {
+            bar.performTouchInput { down(center) }
+            rule.mainClock.advanceTimeBy(180)
+            assertEquals(resting, bar.fetchSemanticsNode().boundsInRoot)
+            assertEquals(left, bounds("Photos"))
+            assertEquals(right, bounds("Menu"))
+            assertTrue(bounds("Albums").width < middle.width * .95f)
+            bar.performTouchInput { up() }
+            rule.mainClock.advanceTimeBy(100)
+            val bounce = bounds("Albums")
+            rule.mainClock.advanceTimeBy(900)
+            assertTrue(bounce.center.y < bounds("Albums").center.y)
+            assertEquals(GalleryTab.Albums, selected)
+            assertEquals(resting, bar.fetchSemanticsNode().boundsInRoot)
+        } finally { rule.mainClock.autoAdvance = true }
+    }
+
+    @Test fun navigationStretchesAlongTheFingerAndReturnsToRest() {
+        rule.setContent { GalleryTheme {
+            GalleryBottomBar(GalleryTab.Albums, true, onTabSelected = {})
+        } }
+        val bar = rule.onNodeWithTag("gallery-bottom-bar")
+        fun bounds() = rule.onNodeWithContentDescription("Albums").fetchSemanticsNode().boundsInRoot
+        val rest = bounds()
+        rule.mainClock.autoAdvance = false
+        try {
+            bar.performTouchInput { down(center); moveTo(center.copy(y = -height * .4f)) }
+            rule.mainClock.advanceTimeBy(220)
+            val up = bounds()
+            assertTrue("Upward pull should lift the tab", up.center.y < rest.center.y)
+            assertTrue("Upward pull should elongate the tab", up.height / up.width > rest.height / rest.width)
+            bar.performTouchInput { moveTo(center.copy(x = center.x + width * .12f)) }
+            rule.mainClock.advanceTimeBy(260)
+            val side = bounds()
+            assertTrue("Horizontal drag should elongate the tab", side.width / side.height > rest.width / rest.height)
+            bar.performTouchInput { up() }
+            rule.mainClock.advanceTimeBy(1100)
+            assertEquals(rest, bounds())
+        } finally { rule.mainClock.autoAdvance = true }
+    }
+
     @Test fun navigationIconColorsPreviewTheHoveredTabBeforeRelease() {
         var selected by mutableStateOf(GalleryTab.Photos)
         var changes = 0
