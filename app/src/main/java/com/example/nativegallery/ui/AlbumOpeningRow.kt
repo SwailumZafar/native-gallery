@@ -31,6 +31,8 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import com.example.nativegallery.ui.components.ThumbnailDiskCache
 import com.example.nativegallery.ui.components.ThumbnailLoadCoordinator
+import com.example.nativegallery.ui.components.ImageLoadQuality
+import com.example.nativegallery.ui.components.loadPersistedThumbnail
 import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
 import com.example.nativegallery.ui.components.mediaThumbnailIsVideo
 import com.example.nativegallery.ui.components.thumbnailCacheIdentityUri
@@ -80,6 +82,13 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
         val cached = withContext(Dispatchers.IO) {
             cacheUris.mapIndexed { index, uri ->
                 initial[index] ?: uri?.let {
+                    val item = mediaItems[index]
+                    if (mediaThumbnailIsVideo(item)) {
+                        // A recovered poster can be the only surviving copy, even when
+                        // the exact 384px entry has already been evicted.
+                        return@let loadPersistedThumbnail(context, requireNotNull(item.contentUri),
+                            384, ImageLoadQuality.Thumbnail, true, mediaThumbnailCacheRevision(item))?.asImageBitmap()
+                    }
                     val key = ThumbnailMemoryCache.key(it, 384)
                     (ThumbnailMemoryCache.getNearest(it, 384) ?: ThumbnailLoadCoordinator.load(key, { bitmap -> !bitmap.isRecycled }) {
                         ThumbnailDiskCache.get(context, key)?.takeUnless { bitmap -> bitmap.isRecycled }

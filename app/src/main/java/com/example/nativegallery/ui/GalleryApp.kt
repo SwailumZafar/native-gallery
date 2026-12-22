@@ -257,6 +257,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -583,6 +584,14 @@ fun GalleryApp(
         }
     }
     var mediaOpenTransition by remember { mutableStateOf<MediaOpenTransitionSpec?>(null) }
+    val videoPlayers: com.example.nativegallery.player.GalleryVideoPlayerStore = viewModel()
+    LaunchedEffect(mediaOpenTransition?.key) {
+        val opening = mediaOpenTransition ?: return@LaunchedEffect
+        if (opening.mediaItem.isVideo && opening.actionMode == ViewerActionMode.Normal) {
+            withFrameNanos { }
+            if (mediaOpenTransition?.key == opening.key) videoPlayers.prime(context, opening.mediaItem)
+        }
+    }
     var pendingMediaOpenKey by remember { mutableStateOf<Int?>(null) }
     var viewerOpeningPreview by remember { mutableStateOf<Bitmap?>(null) }
     var viewerOpeningPreviewId by remember { mutableStateOf<String?>(null) }
@@ -921,6 +930,25 @@ fun GalleryApp(
     }
     val animatedVisibleMedia = rememberAnimatedMediaRemoval(rawVisibleMedia)
     val visibleMedia = animatedVisibleMedia.items
+    // Give the first viewport, foreground gestures and video playback priority.
+    // Avoid scanning large libraries on the composition thread.
+    val recoveryComplete = remember(rawVisibleMedia) { mutableSetOf<String>() }
+    LaunchedEffect(rawVisibleMedia, areAlbumsLoading, navigationPagesWarmed, analysisLifecycleState, destination) {
+        if (!navigationPagesWarmed || areAlbumsLoading || destination != GalleryDestination.Main ||
+            !analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        val candidates = withContext(Dispatchers.Default) {
+            com.example.nativegallery.ui.components.recoveryCandidates(rawVisibleMedia)
+        }
+        if (candidates.isEmpty()) return@LaunchedEffect
+        snapshotFlow { gridScrolling.value }.collectLatest { busy ->
+            if (!busy && recoveryComplete.size < candidates.size) {
+                delay(600)
+                com.example.nativegallery.ui.components.prepareRecoveryPosters(
+                    context.applicationContext, candidates, recoveryComplete
+                )
+            }
+        }
+    }
     val galleryFrontWarmupKey = remember(visibleMedia) {
         visibleMedia.take(InitialPresentationThumbnailCount).joinToString(separator = "|") { it.id }
     }
@@ -1884,7 +1912,13 @@ fun GalleryApp(
                 )
             }
         }
-        if (mediaItem.isVideo || (mediaItem.contentUri != null && actionMode != ViewerActionMode.Locked)) {
+        val immediateVideo = if (mediaItem.isVideo && actionMode == ViewerActionMode.Normal) {
+            VideoPresentationGeometry.forOpening(mediaItem, previewBitmap,
+                com.example.nativegallery.ui.components.preferMedia3Poster(mediaItem))
+        } else null
+        if (immediateVideo != null) {
+            commitOpening(immediateVideo)
+        } else if (mediaItem.isVideo || (mediaItem.contentUri != null && actionMode != ViewerActionMode.Locked)) {
             val openingDestination = destination
             val openingTab = selectedTab
             val openingLifecycle = (context.findActivity() as? ComponentActivity)?.lifecycle
@@ -1930,7 +1964,7 @@ fun GalleryApp(
         } else {
             mediaItem
         }).takeIf { it.contentUri != null }
-        if (warmupItem != null) {
+        if (warmupItem != null && (!warmupItem.isVideo || previewBitmap == null)) {
             prefetchScope.launch {
                 prefetchMediaThumbnails(
                     context = context.applicationContext,
@@ -1940,7 +1974,8 @@ fun GalleryApp(
                         else viewerPhotoDecodeSize
                     ),
                     maxItems = 1,
-                    pinInMemory = warmupItem.isVideo
+                    pinInMemory = warmupItem.isVideo,
+                    videoCacheOnly = warmupItem.isVideo
                 )
             }
         }
@@ -5915,7 +5950,7 @@ private fun ReferenceMediaOpenOverlay(
         loadQuality = if (
             transition.actionMode == ViewerActionMode.Locked || transition.mediaItem.isVideo
         ) ImageLoadQuality.Thumbnail else ImageLoadQuality.HighQuality,
-        cachedOnly = false
+        cachedOnly = transition.mediaItem.isVideo && transition.previewBitmap != null
     )
 }
 

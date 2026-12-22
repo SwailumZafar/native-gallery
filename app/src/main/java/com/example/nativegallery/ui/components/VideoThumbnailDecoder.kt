@@ -72,11 +72,14 @@ internal object VideoThumbnailDecoder {
     fun attach(view: TextureView) { if (view.isAvailable) texture.value = view }
     fun detach(view: TextureView) { if (texture.value === view) texture.value = null }
 
-    suspend fun decode(context: Context, uri: Uri, maxSide: Int): Bitmap? = withContext(workerDispatcher) {
+    suspend fun decode(context: Context, uri: Uri, maxSide: Int, cacheKey: String? = null): Bitmap? = withContext(workerDispatcher) {
         decoderMutex.withLock {
             // Cancellation may wait for a codec release. Keep that wait on our application
             // looper, never the UI thread that must begin the tapped album transition.
             while (true) {
+                // A visible tile can join an in-flight prefetch. Publish before unlocking
+                // so the second request never opens another codec for the same poster.
+                cacheKey?.let { ThumbnailMemoryCache.get(it) }?.takeUnless { it.isRecycled }?.let { return@withLock it }
                 // A held scroll/viewer can outlast a timeout. Keep the visible request pending
                 // until codecs are allowed again; disposing the tile still cancels this wait.
                 val view = readiness.first { it != null } ?: continue
@@ -96,7 +99,11 @@ internal object VideoThumbnailDecoder {
                         pauseWatcher.cancel()
                     }
                 }
-                if (!result.second) return@withLock result.first
+                if (!result.second) {
+                    val bitmap = result.first
+                    if (cacheKey != null && bitmap != null) ThumbnailMemoryCache.replace(cacheKey, bitmap)
+                    return@withLock bitmap
+                }
             }
             @Suppress("UNREACHABLE_CODE")
             null
@@ -109,7 +116,7 @@ internal object VideoThumbnailDecoder {
         } ?: return null
         val player = try { ExoPlayer.Builder(context, galleryVideoRenderersFactory(context))
             .setLooper(applicationLooper)
-            .setMediaSourceFactory(galleryVideoMediaSourceFactory(context))
+            .setMediaSourceFactory(galleryVideoMediaSourceFactory(context, buildSeekIndex = false))
             .build()
         } catch (error: Throwable) { surface.release(); throw error }
         return try {
@@ -131,7 +138,15 @@ internal object VideoThumbnailDecoder {
             var bestFrame: Bitmap? = null
             var bestLuminance = -1.0
             for ((index, positionUs) in (listOf(0L) + candidates).distinct().withIndex()) {
-                if (index > 0 && !awaitFrame(player) { player.seekTo(positionUs / 1_000L) }) continue
+                if (index > 0 && !awaitFrame(player) {
+                        // Only a dark intro on an unindexed video needs expensive index repair.
+                        if (index == 1 && !player.isCurrentMediaItemSeekable) {
+                            val source = galleryVideoMediaSourceFactory(context)
+                                .createMediaSource(MediaItem.fromUri(uri))
+                            player.setMediaSource(source, positionUs / 1_000L)
+                            player.prepare()
+                        } else player.seekTo(positionUs / 1_000L)
+                    }) continue
                 withContext(Dispatchers.Main.immediate) { repeat(2) { awaitDisplayFrame() } }
                 if (!surface.isValid) break
                 val videoSize = player.videoSize

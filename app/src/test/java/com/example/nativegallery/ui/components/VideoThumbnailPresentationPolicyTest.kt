@@ -8,6 +8,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoThumbnailPresentationPolicyTest {
+    @Test fun missingMetadataChoosesCompatibilityDecoderRegardlessOfExtension() {
+        for (mime in listOf("video/mp4", "video/x-matroska", "video/x-flv", "video/avi")) {
+            val unknown = MediaItem("v", "a", MediaType.Video, "clip", "", isVideo = true, mimeType = mime)
+            assertTrue(preferMedia3Poster(unknown))
+            assertTrue(preferMedia3Poster(unknown.copy(width = 0, height = 1080, durationMillis = 0)))
+            assertFalse(preferMedia3Poster(unknown.copy(durationMillis = 10_000)))
+            assertFalse(preferMedia3Poster(unknown.copy(width = 1920, height = 1080)))
+            assertFalse(preferMedia3Poster(unknown.copy(isVideo = false)))
+        }
+    }
+
     @Test fun durationLabelsMatchDuringOpeningAndAfterTheGridBecomesInteractive() {
         val video = MediaItem("video", "camera", MediaType.Video, "Video.mp4", "", durationLabel = "00:45")
         assertEquals("00:45", videoDurationLabel(video, null))

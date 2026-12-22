@@ -207,6 +207,7 @@ internal object ThumbnailLoadCoordinator {
 
 private val thumbnailPrefetchSemaphore = Semaphore(permits = 2)
 private val videoPrefetchSemaphore = Semaphore(permits = 1)
+private val videoCachePrefetchSemaphore = Semaphore(permits = 3)
 private val videoMetadataSemaphore = Semaphore(permits = 2)
 private const val VideoPosterCacheVersion = "native-gallery-video-poster-v2"
 
@@ -214,7 +215,8 @@ private data class ThumbnailPrefetchRequest(
     val uri: Uri,
     val size: Int,
     val isVideo: Boolean,
-    val cacheRevision: String
+    val cacheRevision: String,
+    val preferMedia3: Boolean
 )
 
 internal fun mediaThumbnailCacheRevision(mediaItem: MediaItem): String {
@@ -244,8 +246,7 @@ internal fun rememberVideoDurationMillis(mediaItem: MediaItem): Long? {
     LaunchedEffect(identity, mediaItem.isVideo, mediaItem.durationMillis, scrolling) {
         if (!mediaItem.isVideo || uri == null) return@LaunchedEffect
         snapshotFlow { scrolling.value }.collectLatest { moving ->
-            if (moving) return@collectLatest
-            delay(160L)
+            if (moving || (duration ?: 0L) > 0L) return@collectLatest
             duration = loadVideoDurationMillis(context, mediaItem)
         }
     }
@@ -595,6 +596,7 @@ fun MediaThumbnail(
             animatedPlaceholder = false,
             deferUncachedLoad = deferUncachedLoad,
             isVideo = mediaThumbnailIsVideo(mediaItem),
+            preferMedia3 = preferMedia3Poster(mediaItem),
             cacheRevision = mediaThumbnailCacheRevision(mediaItem),
             animateImageOnLoad = animateImageOnLoad || arriving
         )
@@ -733,10 +735,13 @@ fun GalleryImage(
     sharpenThumbnail: Boolean = false,
     displayedBitmapKey: Any? = null,
     animateImageOnLoad: Boolean = false,
-    animateImageChanges: Boolean = false
+    animateImageChanges: Boolean = false,
+    preferMedia3: Boolean = false
 ) {
     var renderedSize by remember { mutableStateOf(IntSize.Zero) }
-    val requestSize = if (sharpenThumbnail && isVideo) {
+    // The compatibility decoder renders to a small shared surface. Restarting it for
+    // a larger size after 180 ms cancels the very poster the tile is waiting for.
+    val requestSize = if (sharpenThumbnail && isVideo && !preferMedia3) {
         rememberGridVideoThumbnailSize(imageUri, cacheRevision, renderedSize.width, renderedSize.height, thumbnailSize)
     } else thumbnailSize
     val imageState = rememberContentUriBitmap(
@@ -747,6 +752,7 @@ fun GalleryImage(
         allowApproximateCache = allowApproximateCache,
         deferUncachedLoad = deferUncachedLoad,
         isVideo = isVideo,
+        preferMedia3 = preferMedia3,
         cacheRevision = cacheRevision
     )
     val detailBitmap = rememberGridThumbnailDetail(imageUri, cacheRevision, renderedSize.width, renderedSize.height,
@@ -1056,14 +1062,15 @@ suspend fun prefetchMediaThumbnails(
     val requests = mediaItems.asSequence()
         .mapNotNull { mediaItem ->
             mediaItem.contentUri?.let { uri ->
-                Triple(uri, mediaThumbnailIsVideo(mediaItem), mediaThumbnailCacheRevision(mediaItem))
+                uri to mediaItem
             }
         }
         .distinctBy { it.first }
         .take(maxItems.coerceAtLeast(0))
-        .flatMap { (uri, isVideo, cacheRevision) ->
+        .flatMap { (uri, item) ->
             sizes.asSequence().map { size ->
-                ThumbnailPrefetchRequest(uri, size, isVideo, cacheRevision)
+                ThumbnailPrefetchRequest(uri, size, mediaThumbnailIsVideo(item),
+                    mediaThumbnailCacheRevision(item), preferMedia3Poster(item))
             }
         }
         .distinct()
@@ -1075,11 +1082,16 @@ suspend fun prefetchMediaThumbnails(
             // Bound queued work as well as active decodes. Large batches otherwise leave
             // dozens of cancelled requests contending with the newly visible grid.
             requests.groupBy { it.isVideo }.values.map { pipeline -> async {
-            pipeline.chunked(if (pipeline.first().isVideo) 1 else 2).forEach { batch ->
+            val cacheOnly = pipeline.first().isVideo && videoCacheOnly
+            pipeline.chunked(if (cacheOnly) 3 else if (pipeline.first().isVideo) 1 else 2).forEach { batch ->
             batch.map { request ->
                 async {
                     // A slow/paused video codec must never occupy both photo-prefetch slots.
-                    val semaphore = if (request.isVideo) videoPrefetchSemaphore else thumbnailPrefetchSemaphore
+                    val semaphore = when {
+                        cacheOnly -> videoCachePrefetchSemaphore
+                        request.isVideo -> videoPrefetchSemaphore
+                        else -> thumbnailPrefetchSemaphore
+                    }
                     semaphore.withPermit {
                         currentCoroutineContext().ensureActive()
                         val loadQuality = if (request.size >= 1024 && !request.isVideo) {
@@ -1096,6 +1108,7 @@ suspend fun prefetchMediaThumbnails(
                             thumbnailSize = request.size,
                             loadQuality = loadQuality,
                             isVideo = request.isVideo,
+                            preferMedia3 = request.preferMedia3,
                             cacheRevision = request.cacheRevision
                         )
                         if (pinInMemory && bitmap != null) {
@@ -1171,7 +1184,8 @@ private fun rememberContentUriBitmap(
     allowApproximateCache: Boolean,
     isVideo: Boolean,
     cacheRevision: String?,
-    deferUncachedLoad: State<Boolean>?
+    deferUncachedLoad: State<Boolean>?,
+    preferMedia3: Boolean = false
 ): GalleryBitmapResult {
     val context = LocalContext.current.applicationContext
     val cacheUri = imageUri?.let { thumbnailCacheIdentityUri(it, isVideo, cacheRevision) }
@@ -1215,6 +1229,7 @@ private fun rememberContentUriBitmap(
         allowApproximateCache,
         isVideo,
         cacheRevision,
+        preferMedia3,
         deferUncachedLoad
     ) {
         if (imageUri == null || cacheKey == null) {
@@ -1253,7 +1268,7 @@ private fun rememberContentUriBitmap(
 
             var observedRevision = GalleryImageWorkScheduler.mediaRevision()
             while (true) {
-                val loadedBitmap = loadCachedBitmap(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision)
+                val loadedBitmap = loadCachedBitmap(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision, preferMedia3)
                 if (loadedBitmap != null) {
                     GalleryImageWorkScheduler.awaitIdle()
                     bitmap = loadedBitmap
@@ -1291,7 +1306,8 @@ private suspend fun loadCachedBitmap(
     thumbnailSize: Int,
     loadQuality: ImageLoadQuality,
     isVideo: Boolean = false,
-    cacheRevision: String? = null
+    cacheRevision: String? = null,
+    preferMedia3: Boolean = false
 ): Bitmap? {
     val cacheUri = thumbnailCacheIdentityUri(imageUri, isVideo, cacheRevision)
     val cacheKey = ThumbnailMemoryCache.key(cacheUri, thumbnailSize, loadQuality)
@@ -1303,7 +1319,9 @@ private suspend fun loadCachedBitmap(
     // Prefetch uses this path too. Never decode a disk entry again for a live memory hit.
     ThumbnailMemoryCache.get(cacheKey)?.takeIf(validator)?.let { return it }
     if (diskCacheEligible) loadPersistedThumbnail(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision)?.let { return it }
-    val recovered = if (isVideo) withContext(Dispatchers.IO) { RecoveredVideoPosters.load(context, cacheUri) } else null
+    val recovered = if (isVideo && !diskCacheEligible && !isVaultSource) withContext(Dispatchers.IO) {
+        RecoveredVideoPosters.load(context, cacheUri)
+    } else null
     if (recovered != null && max(recovered.bitmap.width, recovered.bitmap.height) >= thumbnailSize) {
         val frame = withContext(Dispatchers.Default) {
             val source = recovered.bitmap
@@ -1341,7 +1359,9 @@ private suspend fun loadCachedBitmap(
     }
     // Disk hits are served above, independently of slow video codecs. Never occupy the
     // shared image-loader permits while queued behind another video's native decoder.
-    val platformBitmap = if (recoveredBackend == VideoPosterBackend.Media3) {
+    val tryMedia3First = isVideo && (recoveredBackend == VideoPosterBackend.Media3 ||
+        (preferMedia3 && recoveredBackend == null))
+    val platformBitmap = if (tryMedia3First) {
         null
     } else if (isVideo) {
         ThumbnailLoadCoordinator.videoDecodeSemaphore.withPermit { decodePlatformThumbnail() }
@@ -1358,19 +1378,20 @@ private suspend fun loadCachedBitmap(
     // A fallback may wait while the user views media. Do not hold the shared image-loader
     // permits or per-key lock during that wait: full-quality photos must still load immediately.
     ThumbnailMemoryCache.get(cacheKey)?.let { return it }
-    val decodedFrame = VideoThumbnailDecoder.decode(context, imageUri, thumbnailSize)
-        ?: return if (recoveredBackend == VideoPosterBackend.Media3) {
+    val decodedFrame = VideoThumbnailDecoder.decode(context, imageUri, thumbnailSize, cacheKey)
+        ?: return if (tryMedia3First) {
             ThumbnailLoadCoordinator.videoDecodeSemaphore.withPermit { decodePlatformThumbnail() }
         } else null
     currentCoroutineContext().ensureActive()
     decodedFrame.prepareToDraw()
-    ThumbnailMemoryCache.replace(cacheKey, decodedFrame)
     if (diskCacheEligible) ThumbnailDiskCache.replace(context, cacheKey, decodedFrame)
-    withContext(Dispatchers.IO) { RecoveredVideoPosters.save(context, cacheUri, VideoPosterBackend.Media3, decodedFrame) }
+    if (!isVaultSource) withContext(Dispatchers.IO) {
+        RecoveredVideoPosters.save(context, cacheUri, VideoPosterBackend.Media3, decodedFrame)
+    }
     return decodedFrame
 }
 
-private suspend fun loadPersistedThumbnail(
+internal suspend fun loadPersistedThumbnail(
     context: Context,
     imageUri: Uri,
     thumbnailSize: Int,
@@ -1388,9 +1409,9 @@ private suspend fun loadPersistedThumbnail(
     ThumbnailMemoryCache.get(cacheKey)?.takeIf(validator)?.let { return it }
     // A slow AVI/MKV source can occupy every decode worker. Cache reads use IO independently.
     val persisted = thumbnailDiskReadSemaphore.withPermit { withContext(Dispatchers.IO) {
-        ThumbnailDiskCache.get(context, cacheKey)?.takeIf(validator)?.also { cached ->
-            if (isVideo) RecoveredVideoPosters.save(context, cacheUri, VideoPosterBackend.Platform, cached)
-        } ?: if (isVideo) RecoveredVideoPosters.load(context, cacheUri)?.bitmap else null
+        // Don't fill the small recovery cache with copies of ordinary platform hits.
+        ThumbnailDiskCache.get(context, cacheKey)?.takeIf(validator)
+            ?: if (isVideo) RecoveredVideoPosters.load(context, cacheUri)?.bitmap else null
     } } ?: return null
     val fitted = withContext(Dispatchers.Default) {
         val side = max(persisted.width, persisted.height)

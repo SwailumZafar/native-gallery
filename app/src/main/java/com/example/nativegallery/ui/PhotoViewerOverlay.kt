@@ -201,6 +201,8 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.player.galleryVideoMediaSourceFactory
 import com.example.nativegallery.player.galleryVideoRenderersFactory
 import com.example.nativegallery.player.GalleryVideoPlayerStore
+import com.example.nativegallery.player.playbackSource
+import com.example.nativegallery.player.canReuse
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -1805,8 +1807,8 @@ private fun ZoomableViewerMedia(
         // display geometry and bitmap, so activation does not replace a fitted image
         // with a cropped one or briefly show an empty player surface.
         var videoItem by remember(mediaItem.id, mediaItem.dateModifiedMillis) { mutableStateOf(mediaItem) }
-        LaunchedEffect(mediaItem.id, mediaItem.dateModifiedMillis) {
-            videoItem = VideoPresentationGeometry.resolve(geometryContext, mediaItem)
+        LaunchedEffect(mediaItem.id, mediaItem.dateModifiedMillis, isActive) {
+            if (!isActive) videoItem = VideoPresentationGeometry.resolve(geometryContext, mediaItem)
         }
         val retainedPoster = remember(mediaItem.id, isActive) {
             DisplayedBitmapCache.get(mediaItem.contentUri) ?: initialPreview
@@ -2468,8 +2470,6 @@ private fun ViewerVideoPlayer(
     var hasPlaybackError by remember(uri) { mutableStateOf(false) }
     var hasRenderedFirstFrame by remember(uri) { mutableStateOf(false) }
     var presentationReady by remember(uri) { mutableStateOf(false) }
-    var entranceComplete by remember(uri) { mutableStateOf(false) }
-    var hasRuntimeVideoSize by remember(uri) { mutableStateOf(false) }
     var playerView by remember(uri) { mutableStateOf<PlayerView?>(null) }
     var cachedPlayerFrame by remember(uri) {
         val cacheUri = thumbnailCacheIdentityUri(uri, isVideo = true, mediaThumbnailCacheRevision(mediaItem))
@@ -2516,14 +2516,6 @@ private fun ViewerVideoPlayer(
     }
     var playerVideoWidth by remember(uri) { mutableIntStateOf(mediaItem.width ?: 0) }
     var playerVideoHeight by remember(uri) { mutableIntStateOf(mediaItem.height ?: 0) }
-    LaunchedEffect(uri) {
-        val resolved = VideoPresentationGeometry.resolve(context.applicationContext, mediaItem)
-        if (!hasRuntimeVideoSize && (resolved.width ?: 0) > 0 && (resolved.height ?: 0) > 0) {
-            playerVideoWidth = resolved.width!!
-            playerVideoHeight = resolved.height!!
-            onDimensionsChanged(playerVideoWidth, playerVideoHeight)
-        }
-    }
     val playerStore: GalleryVideoPlayerStore = viewModel()
     val playerLease = remember(uri) { playerStore.acquire(context) }
     val player = playerLease.player
@@ -2611,14 +2603,13 @@ private fun ViewerVideoPlayer(
         seekToPosition(positionMs + deltaMs)
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, uri) {
         val listener = object : Player.Listener {
             @Suppress("DEPRECATION")
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     val dimensions = videoDisplayDimensions(videoSize.width, videoSize.height,
                         videoSize.unappliedRotationDegrees, videoSize.pixelWidthHeightRatio) ?: return
-                    hasRuntimeVideoSize = true
                     playerVideoWidth = dimensions.width
                     playerVideoHeight = dimensions.height
                     VideoPresentationGeometry.record(mediaItem, dimensions)
@@ -2706,17 +2697,12 @@ private fun ViewerVideoPlayer(
             }
         }
         player.addListener(listener)
-        // Configure after the AndroidView has attached its surface, and keep it paused until
-        // the opening motion settles. Rapid reopens retain the existing source and buffers.
+        // Take over a primed source without resetting its extractor and buffers.
         player.apply {
             pause()
             setSeekParameters(if (isMatroskaVideo) SeekParameters.CLOSEST_SYNC else SeekParameters.DEFAULT)
-            val playerMediaItem = androidx.media3.common.MediaItem.Builder()
-                .setUri(uri)
-                .apply { mediaItem.mimeType?.takeIf { it.isNotBlank() }?.let(::setMimeType) }
-                .build()
-            val reusePreparedMedia = currentMediaItem == playerMediaItem &&
-                playbackState != Player.STATE_IDLE && playerError == null
+            val playerMediaItem = playbackSource(mediaItem)
+            val reusePreparedMedia = canReuse(playerMediaItem)
             if (!reusePreparedMedia) {
                 setMediaItem(playerMediaItem, positionMs.toLong())
             } else if (currentPosition != positionMs.toLong()) {
@@ -2727,6 +2713,10 @@ private fun ViewerVideoPlayer(
             repeatMode = if (currentLoopVideos) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             volume = localPlayerGain(playbackVolume, systemVolumeApplied = true)
             if (!reusePreparedMedia) prepare()
+            else {
+                listener.onVideoSizeChanged(videoSize)
+                if (playbackState == Player.STATE_READY) listener.onPlaybackStateChanged(playbackState)
+            }
         }
         // A rapid reopen may reuse an already prepared player without a new READY event.
         isPrepared = videoPreparedStateAfterPlaybackState(false, player.playbackState)
@@ -2754,10 +2744,6 @@ private fun ViewerVideoPlayer(
         } else {
             onVideoTextureViewAvailable(null)
         }
-    }
-    LaunchedEffect(presentationReady) {
-        if (presentationReady) { delay(180); entranceComplete = true }
-        else entranceComplete = false
     }
     LaunchedEffect(presentationReady, playerView, uri, cachedPlayerFrame) {
         if (!presentationReady || cachedPlayerFrame) return@LaunchedEffect
@@ -2846,7 +2832,7 @@ private fun ViewerVideoPlayer(
         isActive,
         isViewerDragging,
         isPrepared,
-        entranceComplete,
+        presentationReady,
         foregroundPlaybackAllowed,
         lifecycleOwner.lifecycle.currentState
     ) {
@@ -2854,7 +2840,7 @@ private fun ViewerVideoPlayer(
 
         val shouldPlay = shouldVideoPlaybackRun(
             isActive = isActive && !isViewerDragging,
-            isPrepared = isPrepared && entranceComplete,
+            isPrepared = isPrepared && presentationReady,
             foregroundPlaybackAllowed = foregroundPlaybackAllowed,
             lifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         )
@@ -2897,8 +2883,13 @@ private fun ViewerVideoPlayer(
 
     // Draw progress at the display cadence without recomposing the player and controls each frame.
     val smoothPosition = remember(uri) { mutableFloatStateOf(positionMs.toFloat()) }
-    LaunchedEffect(isActive, isPrepared, player) {
-        while (isActive && isPrepared) {
+    LaunchedEffect(isActive, isPrepared, isPlaying, controlsVisible, player) {
+        if (!isActive || !isPrepared || !controlsVisible) return@LaunchedEffect
+        if (!isPlaying) {
+            snapshotFlow { positionMs }.collect { smoothPosition.floatValue = it.toFloat() }
+            return@LaunchedEffect
+        }
+        while (true) {
             androidx.compose.runtime.withFrameNanos { }
             smoothPosition.floatValue = if (isScrubbing || pendingSeekPositionMs != null) positionMs.toFloat()
                 else player.currentPosition.coerceIn(0L, durationMs.coerceAtLeast(1).toLong()).toFloat()
@@ -2912,13 +2903,8 @@ private fun ViewerVideoPlayer(
 
     val playerAlpha by animateFloatAsState(
         targetValue = if (presentationReady) 1f else 0f,
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        animationSpec = tween(90, easing = FastOutSlowInEasing),
         label = "playerAlpha"
-    )
-    val thumbnailAlpha by animateFloatAsState(
-        targetValue = if (presentationReady) 0f else 1f,
-        animationSpec = tween(180, delayMillis = 60),
-        label = "thumbnailAlpha"
     )
 
     BoxWithConstraints(
@@ -2974,7 +2960,8 @@ private fun ViewerVideoPlayer(
                         sharedBoundsTransform = sharedBoundsTransform,
                         sharedElementKeyPrefix = sharedElementKeyPrefix
                     )
-                    .graphicsLayer { alpha = thumbnailAlpha },
+                    // Keep the poster opaque underneath until the texture covers it.
+                    .graphicsLayer { alpha = if (playerAlpha < 1f) 1f else 0f },
                 cornerRadius = 0.dp,
                 contentScale = if (videoFillFrame) ContentScale.Crop else ContentScale.Fit,
                 thumbnailSize = 512,
@@ -2983,6 +2970,7 @@ private fun ViewerVideoPlayer(
                 fallbackImageUri = mediaItem.previewUri,
                 isVideo = true,
                 cacheRevision = mediaThumbnailCacheRevision(mediaItem),
+                cachedOnly = initialPreview != null,
                 initialBitmap = initialPreview
             )
 

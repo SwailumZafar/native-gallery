@@ -153,6 +153,9 @@ import com.example.nativegallery.ui.components.PremiumDropdownMenuItem
 import com.example.nativegallery.ui.components.PremiumOverflowButton
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.VideoBadge
+import com.example.nativegallery.ui.components.preferMedia3Poster
+import com.example.nativegallery.ui.components.rememberVideoDurationMillis
+import com.example.nativegallery.ui.components.videoDurationLabel
 import com.example.nativegallery.ui.components.MediaSelectionActionBar
 import com.example.nativegallery.ui.components.MediaSelectionTopBar
 import com.example.nativegallery.ui.components.SelectionBarSpringEnter
@@ -1600,6 +1603,7 @@ private fun BasicAlbumRow(
                                 thumbnailSize = 384,
                                 animatedPlaceholder = false,
                                 isVideo = album.hasVideoBadge,
+                                preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
                                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
                                 deferUncachedLoad = deferThumbnailLoads,
                                 animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
@@ -1688,6 +1692,7 @@ private fun AlbumListRow(
                 thumbnailSize = 256,
                 animatedPlaceholder = false,
                 isVideo = album.hasVideoBadge,
+                preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
                 cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
                 deferUncachedLoad = deferThumbnailLoads,
                 animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
@@ -2366,11 +2371,12 @@ private fun AlbumDetailPreviewRow(
                     thumbnailSize = 384,
                     cachedOnly = true,
                     isVideo = mediaItem.isVideo,
+                    preferMedia3 = preferMedia3Poster(mediaItem),
                     cacheRevision = mediaThumbnailCacheRevision(mediaItem)
                 )
                 if (mediaItem.isVideo && mediaItem.contentUri != null) {
                     VideoBadge(
-                        duration = mediaItem.durationLabel.orEmpty(),
+                        duration = videoDurationLabel(mediaItem, rememberVideoDurationMillis(mediaItem)),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                     )
@@ -2588,6 +2594,7 @@ private fun AlbumImageCard(
             thumbnailSize = 512,
             animatedPlaceholder = false,
             isVideo = album.hasVideoBadge,
+            preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
             cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
             deferUncachedLoad = deferThumbnailLoads,
             animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,

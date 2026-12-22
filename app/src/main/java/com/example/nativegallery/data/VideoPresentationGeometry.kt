@@ -38,6 +38,18 @@ internal object VideoPresentationGeometry {
         while (cache.size > 128) cache.remove(cache.keys.first())
     }
 
+    /** Skip the retriever when a preview corroborates the indexed aspect. A cropped
+     * or ambiguous preview cannot establish the orientation of an indexed video. */
+    fun forOpening(item: MediaItem, preview: android.graphics.Bitmap?, missingMetadata: Boolean): MediaItem? {
+        val cached = synchronized(lock) { cache[key(item)] }
+        if (cached != null) return item.copy(width = cached.width, height = cached.height)
+        val usable = preview?.takeUnless { it.isRecycled || it.width == it.height }
+        if (missingMetadata) return usable?.let { item.copy(width = it.width, height = it.height) } ?: item
+        usable ?: return null
+        val size = matchingVideoDimensions(item.width, item.height, usable.width, usable.height) ?: return null
+        return item.copy(width = size.width, height = size.height)
+    }
+
     suspend fun resolve(context: Context, item: MediaItem): MediaItem {
         val uri = item.contentUri ?: return item
         val identity = key(item)
@@ -67,4 +79,13 @@ internal object VideoPresentationGeometry {
         val dimensions = task?.let { withTimeoutOrNull(250L) { it.await() } } ?: return item
         return item.copy(width = dimensions.width, height = dimensions.height)
     }
+}
+
+internal fun matchingVideoDimensions(width: Int?, height: Int?, previewWidth: Int, previewHeight: Int): VideoDisplayDimensions? {
+    if (width == null || height == null || width <= 0 || height <= 0 ||
+        previewWidth <= 0 || previewHeight <= 0 || previewWidth == previewHeight) return null
+    val rotated = (width > height) != (previewWidth > previewHeight)
+    val oriented = if (rotated) VideoDisplayDimensions(height, width) else VideoDisplayDimensions(width, height)
+    val ratio = previewWidth.toDouble() * oriented.height / (previewHeight.toDouble() * oriented.width)
+    return oriented.takeIf { ratio in 0.985..1.015 }
 }

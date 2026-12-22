@@ -20,6 +20,9 @@ import com.example.nativegallery.ui.components.VideoThumbnailDecoderHost
 import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
 import com.example.nativegallery.ui.components.ThumbnailLoadCoordinator
 import com.example.nativegallery.ui.components.ThumbnailDiskCache
+import com.example.nativegallery.ui.components.recoveryCandidates
+import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.MediaType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +44,24 @@ import java.io.File
 class VideoThumbnailWorkerTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun idleWarmupOnlyVisitsDistinctIncompletePublicClipsAndBoundsWork() {
+        val clips = (1..100).map { id ->
+            MediaItem("$id", "a", MediaType.Video, "clip", "", isVideo = true,
+                contentUri = Uri.parse("content://media/external/video/media/$id"))
+        }
+        val first = clips.first()
+        val excluded = listOf(
+            first.copy(contentUri = Uri.parse("content://example.vault/a")),
+            first.copy(contentUri = null),
+            first.copy(previewUri = first.contentUri),
+            first.copy(durationMillis = 10_000),
+            first.copy(fileSizeBytes = 0),
+            first.copy(isVideo = false)
+        )
+        assertTrue(recoveryCandidates(excluded).isEmpty())
+        assertTrue(recoveryCandidates(excluded + first + clips) == clips.take(96))
+    }
 
     @Test fun fallbackDecodingUsesItsOwnLooperAndCopiesTheActualVideoFrame(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

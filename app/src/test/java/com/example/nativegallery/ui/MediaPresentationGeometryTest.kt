@@ -2,6 +2,7 @@ package com.example.nativegallery.ui
 
 import com.example.nativegallery.data.VideoDisplayDimensions
 import com.example.nativegallery.data.videoDisplayDimensions
+import com.example.nativegallery.data.matchingVideoDimensions
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import org.junit.Assert.assertEquals
@@ -9,6 +10,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MediaPresentationGeometryTest {
+    @Test fun previewCanConfirmRotationButNotOverrideAspectWithACrop() {
+        assertEquals(VideoDisplayDimensions(1920, 1080), matchingVideoDimensions(1920, 1080, 384, 217))
+        assertEquals(VideoDisplayDimensions(1080, 1920), matchingVideoDimensions(1920, 1080, 216, 384))
+        assertNull(matchingVideoDimensions(1920, 1080, 384, 384))
+        assertNull(matchingVideoDimensions(1920, 1080, 400, 300))
+        assertNull(matchingVideoDimensions(null, 1080, 384, 216))
+        assertNull(matchingVideoDimensions(0, 1080, 384, 216))
+    }
+
     private fun item(video: Boolean, width: Int? = null, height: Int? = null) = MediaItem(
         "fixture", "fixture", if (video) MediaType.Video else MediaType.Photo,
         "Fixture", "Today", isVideo = video, width = width, height = height
