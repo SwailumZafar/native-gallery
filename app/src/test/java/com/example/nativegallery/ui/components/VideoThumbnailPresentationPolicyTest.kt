@@ -25,6 +25,9 @@ class VideoThumbnailPresentationPolicyTest {
         assertEquals("00:45", videoDurationLabel(video, 0L))
         assertEquals("02:03", videoDurationLabel(video, 123_000L))
         assertEquals("1:01:01", videoDurationLabel(video, 3_661_000L))
+        assertEquals("00:00", videoDurationLabel(video, 999L))
+        assertEquals("59:59", videoDurationLabel(video, 3_599_999L))
+        assertEquals("10:00:00", videoDurationLabel(video, 36_000_000L))
     }
 
     @Test

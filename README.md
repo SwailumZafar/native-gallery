@@ -4,7 +4,7 @@ Photo Lane is a privacy-focused Android photo and video gallery built with
 Kotlin and Jetpack Compose. It reads the device library through MediaStore and
 keeps its core organization, search, editing, and vault flows on the device.
 
-> Status: version 0.9.59 pre-release. A candidate Play identity and reproducible
+> Photo Lane 0.9.76 is a pre-release build. A candidate Play identity and reproducible
 > release configuration are in place. Confirm ownership of the final application
 > ID, then complete physical-device, accessibility, and large-library testing
 > before public launch.
@@ -12,6 +12,9 @@ keeps its core organization, search, editing, and vault flows on the device.
 ## Current capabilities
 
 - Date-grouped photo and video timeline with configurable grid density
+- Settings with current preferences and replayable album and viewer motion previews
+- Local video poster recovery for missing metadata, with background preparation while the gallery is idle
+- Magic Eraser with brush repairs and an optional 28 MB MI-GAN download from Hugging Face for on-device processing
 - Albums, favorites, hidden albums, unified search, selection, sharing, and trash flows
 - Saved smart albums with media-type, date, folder/name, and favorite filters
 - Optional offline People scanning with round face thumbnails, saved names, and person photo collections; conservative matching rejects ambiguous bridges, weak detections, and outdated photo revisions

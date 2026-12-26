@@ -2488,8 +2488,10 @@ private fun ViewerVideoPlayer(
             revisionMillis = mediaItem.dateModifiedMillis
         )
     }
-    var durationMs by remember(uri) {
-        mutableIntStateOf(mediaItem.durationMillis?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0)
+    var durationMs by remember(durationCacheIdentity) {
+        val known = preferredVideoDurationMillis(0L, VideoDurationCache.peek(durationCacheIdentity),
+            mediaItem.durationMillis ?: 0L)
+        mutableIntStateOf(known.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }
     var positionMs by rememberSaveable(mediaItem.id) { mutableIntStateOf(0) }
     var isScrubbing by remember(uri) { mutableStateOf(false) }
@@ -2525,6 +2527,7 @@ private fun ViewerVideoPlayer(
     }
 
     LaunchedEffect(uri, durationCacheIdentity, mediaItem.title, mediaItem.mimeType) {
+        if (durationMs > 0) return@LaunchedEffect
         val resolvedDuration = withContext(Dispatchers.IO) {
             VideoDurationCache.get(context.applicationContext, durationCacheIdentity)
                 .takeIf { it > 0L }

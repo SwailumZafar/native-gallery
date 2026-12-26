@@ -32,6 +32,16 @@ import kotlin.math.abs
 
 /** Generated fixtures and captures remain available for future testing; Gallery exports are copies. */
 class CollageMotionDeviceTest {
+    @Test fun backProtectsChangedLayoutUntilDiscardIsConfirmed() {
+        rule.onNodeWithText("1:1").performScrollTo().performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithText("Keep editing").performClick()
+        rule.onNodeWithText("1:1").assertIsSelected()
+        androidx.test.espresso.Espresso.pressBack()
+        rule.onNodeWithText("Discard collage").performClick()
+        rule.onNodeWithTag("collage-maker-screen").assertDoesNotExist()
+    }
+
     @get:Rule val rule = createComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext

@@ -40,6 +40,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +61,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MotionPhotosOn
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -85,6 +87,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -100,6 +103,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -163,11 +168,7 @@ internal object ThumbnailLoadCoordinator {
         loader: suspend () -> Bitmap?
     ): Bitmap? {
         validatedCachedBitmap(cacheKey, validator)?.let { return it }
-        val keyLock = keyLocks.compute(cacheKey) { _, existing ->
-            (existing ?: KeyLock()).also { it.users.incrementAndGet() }
-        } ?: return null
-        return try {
-            keyLock.mutex.withLock {
+        return withKeyLock(cacheKey) {
                 validatedCachedBitmap(cacheKey, validator) ?: loadSemaphore.withPermit {
                     withContext(decodeDispatcher) {
                         currentCoroutineContext().ensureActive()
@@ -180,7 +181,22 @@ internal object ThumbnailLoadCoordinator {
                         }
                     }
                 }
-            }
+        }
+    }
+
+    // Cache-only work must never queue behind a native video decoder. Its own key
+    // lets the opening canvas, viewport prefetch and interactive tile share a read.
+    suspend fun readDisk(cacheKey: String, read: suspend () -> Bitmap?): Bitmap? =
+        withKeyLock("disk:$cacheKey") {
+            ThumbnailMemoryCache.get(cacheKey)?.takeUnless { it.isRecycled } ?: read()
+        }
+
+    private suspend fun withKeyLock(cacheKey: String, block: suspend () -> Bitmap?): Bitmap? {
+        val keyLock = keyLocks.compute(cacheKey) { _, existing ->
+            (existing ?: KeyLock()).also { it.users.incrementAndGet() }
+        } ?: return null
+        return try {
+            keyLock.mutex.withLock { block() }
         } finally {
             keyLocks.computeIfPresent(cacheKey) { _, current ->
                 if (current !== keyLock) {
@@ -230,21 +246,22 @@ internal fun shouldShowVideoThumbnailFallback(isVideo: Boolean, loadComplete: Bo
     return isVideo && loadComplete && !cachedOnly
 }
 
+/** Safe during album entry. Never open a file or preferences for the moving grid. */
+internal fun knownVideoDurationMillis(mediaItem: MediaItem): Long? {
+    val uri = mediaItem.contentUri ?: return mediaItem.durationMillis
+    if (!mediaThumbnailIsVideo(mediaItem)) return mediaItem.durationMillis
+    val key = VideoDurationCache.identity(uri, mediaItem.id, mediaItem.fileSizeBytes, mediaItem.dateModifiedMillis)
+    return VideoDurationCache.peek(key).takeIf { it > 0L } ?: mediaItem.durationMillis
+}
+
 @Composable
 internal fun rememberVideoDurationMillis(mediaItem: MediaItem): Long? {
-    if (mediaItem.previewUri != null && mediaItem.contentUri == mediaItem.previewUri) return mediaItem.durationMillis
+    val known = knownVideoDurationMillis(mediaItem)
+    if ((known ?: 0L) > 0L || !mediaThumbnailIsVideo(mediaItem) || mediaItem.contentUri == null) return known
     val context = LocalContext.current.applicationContext
-    val uri = mediaItem.contentUri
-    val revision = mediaThumbnailCacheRevision(mediaItem)
-    val identity = remember(uri, mediaItem.id, revision) {
-        uri?.let { VideoDurationCache.identity(it, mediaItem.id, mediaItem.fileSizeBytes, mediaItem.dateModifiedMillis) }
-    }
-    var duration by remember(identity, mediaItem.durationMillis) {
-        mutableStateOf(identity?.let(VideoDurationCache::peek)?.takeIf { it > 0L } ?: mediaItem.durationMillis)
-    }
+    var duration by remember(mediaItem) { mutableStateOf(known) }
     val scrolling = LocalGridScrolling.current
-    LaunchedEffect(identity, mediaItem.isVideo, mediaItem.durationMillis, scrolling) {
-        if (!mediaItem.isVideo || uri == null) return@LaunchedEffect
+    LaunchedEffect(mediaItem, scrolling) {
         snapshotFlow { scrolling.value }.collectLatest { moving ->
             if (moving || (duration ?: 0L) > 0L) return@collectLatest
             duration = loadVideoDurationMillis(context, mediaItem)
@@ -272,9 +289,14 @@ internal suspend fun loadVideoDurationMillis(context: Context, mediaItem: MediaI
 internal fun videoDurationLabel(mediaItem: MediaItem, durationMillis: Long?): String {
     val duration = durationMillis?.takeIf { it > 0L } ?: return mediaItem.durationLabel.orEmpty()
     val seconds = duration / 1_000L
-    return if (seconds >= 3_600L) {
-        String.format(java.util.Locale.US, "%d:%02d:%02d", seconds / 3_600L, seconds / 60L % 60L, seconds % 60L)
-    } else String.format(java.util.Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L)
+    return buildString(8) {
+        if (seconds >= 3_600L) append(seconds / 3_600L).append(':')
+        val minutes = seconds / 60L % 60L
+        if (minutes < 10L) append('0')
+        append(minutes).append(':')
+        if (seconds % 60L < 10L) append('0')
+        append(seconds % 60L)
+    }
 }
 
 internal fun thumbnailCacheIdentityUri(
@@ -955,34 +977,32 @@ fun VideoBadge(
     duration: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        color = Color.Black.copy(alpha = 0.42f),
-        shape = RoundedCornerShape(topEnd = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.PlayArrow,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(13.dp)
-            )
-            if (duration.isNotBlank()) {
-                Spacer(Modifier.width(2.dp))
-                Text(
-                    text = duration,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.Normal
-                    )
-                )
+    // A single text node replaces a separate clipped Surface, Row, Icon and Spacer
+    // for every video in the opening frame. Keep the same footprint in both grids.
+    val badge = modifier
+        .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(topEnd = 8.dp))
+        .drawWithCache {
+            val x = if (layoutDirection == LayoutDirection.Ltr) 11.5.dp.toPx() else size.width - 11.5.dp.toPx()
+            val y = size.height / 2f
+            val arrow = Path().apply {
+                moveTo(x - 2.dp.toPx(), y - 4.dp.toPx())
+                lineTo(x + 4.dp.toPx(), y)
+                lineTo(x - 2.dp.toPx(), y + 4.dp.toPx())
+                close()
             }
+            onDrawBehind { drawPath(arrow, Color.White) }
         }
+    if (duration.isBlank()) {
+        Spacer(badge.size(23.dp, 17.dp))
+    } else {
+        BasicText(
+            text = duration,
+            modifier = badge.padding(start = 20.dp, end = 5.dp, top = 2.dp, bottom = 2.dp)
+                .heightIn(min = 13.dp).wrapContentHeight(),
+            maxLines = 1,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Normal)
+        )
     }
 }
 
@@ -1267,8 +1287,11 @@ private fun rememberContentUriBitmap(
             if (!allowUncached) return
 
             var observedRevision = GalleryImageWorkScheduler.mediaRevision()
+            var checkedDisk = loadQuality == ImageLoadQuality.Thumbnail
             while (true) {
-                val loadedBitmap = loadCachedBitmap(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision, preferMedia3)
+                val loadedBitmap = loadCachedBitmap(context, imageUri, thumbnailSize, loadQuality, isVideo,
+                    cacheRevision, preferMedia3, diskAlreadyChecked = checkedDisk)
+                checkedDisk = false
                 if (loadedBitmap != null) {
                     GalleryImageWorkScheduler.awaitIdle()
                     bitmap = loadedBitmap
@@ -1307,7 +1330,8 @@ private suspend fun loadCachedBitmap(
     loadQuality: ImageLoadQuality,
     isVideo: Boolean = false,
     cacheRevision: String? = null,
-    preferMedia3: Boolean = false
+    preferMedia3: Boolean = false,
+    diskAlreadyChecked: Boolean = false
 ): Bitmap? {
     val cacheUri = thumbnailCacheIdentityUri(imageUri, isVideo, cacheRevision)
     val cacheKey = ThumbnailMemoryCache.key(cacheUri, thumbnailSize, loadQuality)
@@ -1318,7 +1342,9 @@ private suspend fun loadCachedBitmap(
     }
     // Prefetch uses this path too. Never decode a disk entry again for a live memory hit.
     ThumbnailMemoryCache.get(cacheKey)?.takeIf(validator)?.let { return it }
-    if (diskCacheEligible) loadPersistedThumbnail(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision)?.let { return it }
+    if (diskCacheEligible && !diskAlreadyChecked) {
+        loadPersistedThumbnail(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision)?.let { return it }
+    }
     val recovered = if (isVideo && !diskCacheEligible && !isVaultSource) withContext(Dispatchers.IO) {
         RecoveredVideoPosters.load(context, cacheUri)
     } else null
@@ -1407,25 +1433,24 @@ internal suspend fun loadPersistedThumbnail(
         !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0
     }
     ThumbnailMemoryCache.get(cacheKey)?.takeIf(validator)?.let { return it }
-    // A slow AVI/MKV source can occupy every decode worker. Cache reads use IO independently.
-    val persisted = thumbnailDiskReadSemaphore.withPermit { withContext(Dispatchers.IO) {
-        // Don't fill the small recovery cache with copies of ordinary platform hits.
-        ThumbnailDiskCache.get(context, cacheKey)?.takeIf(validator)
-            ?: if (isVideo) RecoveredVideoPosters.load(context, cacheUri)?.bitmap else null
-    } } ?: return null
-    val fitted = withContext(Dispatchers.Default) {
-        val side = max(persisted.width, persisted.height)
-        if (side <= thumbnailSize) persisted else {
-            val scale = thumbnailSize.toFloat() / side
-            Bitmap.createScaledBitmap(persisted, (persisted.width * scale).roundToInt().coerceAtLeast(1),
-                (persisted.height * scale).roundToInt().coerceAtLeast(1), true).also {
-                if (it !== persisted) persisted.recycle()
+    return ThumbnailLoadCoordinator.readDisk(cacheKey) {
+        thumbnailDiskReadSemaphore.withPermit { withContext(Dispatchers.IO) {
+            val persisted = ThumbnailDiskCache.get(context, cacheKey)?.takeIf(validator)
+                ?: (if (isVideo) RecoveredVideoPosters.load(context, cacheUri)?.bitmap else null)
+                ?: return@withContext null
+            val side = max(persisted.width, persisted.height)
+            val fitted = if (side <= thumbnailSize) persisted else {
+                val scale = thumbnailSize.toFloat() / side
+                Bitmap.createScaledBitmap(persisted, (persisted.width * scale).roundToInt().coerceAtLeast(1),
+                    (persisted.height * scale).roundToInt().coerceAtLeast(1), true).also {
+                    if (it !== persisted) persisted.recycle()
+                }
             }
-        }
+            fitted.prepareToDraw()
+            ThumbnailMemoryCache.put(cacheKey, fitted)
+            fitted
+        } }
     }
-    fitted.prepareToDraw()
-    ThumbnailMemoryCache.put(cacheKey, fitted)
-    return fitted
 }
 
 private fun loadHighQualityBitmap(

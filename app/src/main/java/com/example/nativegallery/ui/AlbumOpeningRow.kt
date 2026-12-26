@@ -11,8 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -29,21 +27,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
-import com.example.nativegallery.ui.components.ThumbnailDiskCache
-import com.example.nativegallery.ui.components.ThumbnailLoadCoordinator
+import androidx.compose.runtime.toMutableStateList
 import com.example.nativegallery.ui.components.ImageLoadQuality
 import com.example.nativegallery.ui.components.loadPersistedThumbnail
 import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
 import com.example.nativegallery.ui.components.mediaThumbnailIsVideo
 import com.example.nativegallery.ui.components.thumbnailCacheIdentityUri
 import com.example.nativegallery.ui.components.VideoBadge
-import com.example.nativegallery.ui.components.rememberVideoDurationMillis
+import com.example.nativegallery.ui.components.knownVideoDurationMillis
 import com.example.nativegallery.ui.components.videoDurationLabel
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlin.math.sign
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** Keep mounted rows alive; install their handlers/decoders one row per frame after motion. */
 @Composable
@@ -71,32 +67,21 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
             }
         }
     }
-    var images by remember(cacheUris) {
-        mutableStateOf(cacheUris.map { uri ->
+    val images = remember(cacheUris) {
+        cacheUris.map { uri ->
             uri?.let { ThumbnailMemoryCache.getNearest(it, 384) }?.takeUnless { it.isRecycled }?.asImageBitmap()
-        })
+        }.toMutableStateList()
     }
     LaunchedEffect(cacheUris) {
-        if (images.all { it != null }) return@LaunchedEffect
-        val initial = images
-        val cached = withContext(Dispatchers.IO) {
-            cacheUris.mapIndexed { index, uri ->
-                initial[index] ?: uri?.let {
-                    val item = mediaItems[index]
-                    if (mediaThumbnailIsVideo(item)) {
-                        // A recovered poster can be the only surviving copy, even when
-                        // the exact 384px entry has already been evicted.
-                        return@let loadPersistedThumbnail(context, requireNotNull(item.contentUri),
-                            384, ImageLoadQuality.Thumbnail, true, mediaThumbnailCacheRevision(item))?.asImageBitmap()
-                    }
-                    val key = ThumbnailMemoryCache.key(it, 384)
-                    (ThumbnailMemoryCache.getNearest(it, 384) ?: ThumbnailLoadCoordinator.load(key, { bitmap -> !bitmap.isRecycled }) {
-                        ThumbnailDiskCache.get(context, key)?.takeUnless { bitmap -> bitmap.isRecycled }
-                    })?.takeUnless { bitmap -> bitmap.isRecycled }?.asImageBitmap()
-                }
+        // Publish each tile as soon as it is ready. The shared disk reader bounds concurrency.
+        mediaItems.forEachIndexed { index, item ->
+            val uri = item.contentUri ?: return@forEachIndexed
+            if (images[index] == null) launch {
+                val bitmap = loadPersistedThumbnail(context, uri, 384, ImageLoadQuality.Thumbnail,
+                    mediaThumbnailIsVideo(item), mediaThumbnailCacheRevision(item)) ?: return@launch
+                images[index] = bitmap.asImageBitmap()
             }
         }
-        if (cached != initial) images = cached
     }
     val placeholder = MaterialTheme.colorScheme.surfaceVariant
     Box(modifier.layout { measurable, constraints ->
@@ -139,7 +124,7 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
                     val item = mediaItems.getOrNull(index)
                     if (item?.isVideo == true && item.contentUri != null) {
                         VideoBadge(
-                            duration = videoDurationLabel(item, rememberVideoDurationMillis(item)),
+                            duration = videoDurationLabel(item, knownVideoDurationMillis(item)),
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
                     }

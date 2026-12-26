@@ -159,9 +159,16 @@ fun DocumentPhotosScreen(matches: List<DocumentPhotoMatch>, scanning: Boolean, s
             LazyVerticalGrid(GridCells.Fixed(gridColumns.coerceAtLeast(2)), Modifier.fillMaxSize().testTag("document-sections"), state = gridState,
                 contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (activeSections.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    FeatureEmptyState(if (scanning) "Finding your documents…" else "No document photos here yet",
-                        if (query.isNotBlank()) "Try another word or choose All."
-                        else "Photographed bills, receipts, menus, forms and notes appear in their own sections as scanning finds them.")
+                    if (query.isNotBlank() || activeCategory != null) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            FeatureEmptyState("No documents match", if (scanning) "Still scanning. Try another word or category."
+                                else "Try another word or category.")
+                            TextButton(onClick = { query = ""; selectedCategory = null }) { Text("Clear filters") }
+                        }
+                    } else {
+                        FeatureEmptyState(if (scanning) "Finding your documents…" else "No document photos here yet",
+                            "Photographed bills, receipts, menus, forms and notes appear in their own sections as scanning finds them.")
+                    }
                 }
                 for (section in activeSections) {
                     item(key = "section-${section.category.name}", span = { GridItemSpan(maxLineSpan) }) {

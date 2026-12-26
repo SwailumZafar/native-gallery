@@ -101,8 +101,8 @@ internal class GalleryMediaViewModel(
         val access = _uiState.value.mediaAccess
         if (!access.hasAccess || mutationGate.isWriting) return false
         return try {
-            refreshMutex.withLock { refreshLatestPage(access) }
-            true
+            // A newest-page merge cannot detect removals or edits further down the library.
+            refreshMutex.withLock { refreshFullLibrary(access) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
             Log.w("GalleryMedia", "Pull refresh failed", error)
@@ -297,8 +297,8 @@ internal class GalleryMediaViewModel(
         return false
     }
 
-    private suspend fun refreshFullLibrary(access: MediaAccessState) {
-        if (!isCurrentAccess(access)) return
+    private suspend fun refreshFullLibrary(access: MediaAccessState): Boolean {
+        if (!isCurrentAccess(access) || mutationGate.isWriting) return false
         val queryRevision = mutationGate.revision
         val fastRevision = fastPublicationRevision
         val snapshot = withContext(Dispatchers.IO) {
@@ -306,12 +306,12 @@ internal class GalleryMediaViewModel(
         }
         // A refreshed catalogue must not rebuild the page midway through its hero.
         GalleryImageWorkScheduler.awaitIdle()
-        if (!isCurrentAccess(access) || !mutationGate.canPublish(queryRevision)) return
+        if (!isCurrentAccess(access) || !mutationGate.canPublish(queryRevision)) return false
         if (fastRevision != fastPublicationRevision) {
             // An older in-flight catalogue must not blink a just-published arrival away.
             observerRefreshPending = true
             forceReconciliation = true
-            return
+            return false
         }
         lastFullRefreshElapsedMillis = SystemClock.elapsedRealtime()
         _uiState.update { current ->
@@ -324,6 +324,7 @@ internal class GalleryMediaViewModel(
         GalleryImageWorkScheduler.notifyLibrarySettled()
         withContext(Dispatchers.IO) { repository.saveGallery(access, snapshot) }
         if (recentlyDeletedVisible) refreshTrashedMedia(access)
+        return isCurrentAccess(access) && mutationGate.canPublish(queryRevision)
     }
 
     private fun requestTrashedRefresh() {

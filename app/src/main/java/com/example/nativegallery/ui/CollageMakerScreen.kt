@@ -89,7 +89,8 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val selectable = remember(availableMedia) { availableMedia.filterNot { it.isVideo } }
-    var selectedIds by rememberSaveable { mutableStateOf(initialSelection.filterNot { it.isVideo }.distinctBy { it.id }.take(9).map { it.id }) }
+    val originalIds = rememberSaveable { initialSelection.filterNot { it.isVideo }.distinctBy { it.id }.take(9).map { it.id } }
+    var selectedIds by rememberSaveable { mutableStateOf(originalIds) }
     val byId = remember(selectable, initialSelection) { (initialSelection + selectable).associateBy { it.id } }
     val photos = remember(selectedIds, byId) { selectedIds.mapNotNull(byId::get) }
     var choosing by rememberSaveable { mutableStateOf(selectedIds.size < 2) }
@@ -116,6 +117,7 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
     var panel by rememberSaveable { mutableStateOf(CollagePanel.Layouts) }
     var exportEdge by rememberSaveable { mutableIntStateOf(2400) }
     var saving by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val pickerPositions = rememberSaveableStateHolder()
@@ -130,11 +132,30 @@ fun CollageMakerScreen(availableMedia: List<MediaItem>, initialSelection: List<M
 
     AnimatedFeatureDialog(onDismiss = { savedUri?.let(onSaved); onDismiss() }) { close ->
         fun back() {
-            if (choosing && albumChooserOpen) albumChooserOpen = false
-            else if (choosing && photos.size >= 2) { choosing = false; replacementIndex = -1 }
-            else close()
+            when {
+                saving -> return
+                choosing && albumChooserOpen -> albumChooserOpen = false
+                choosing && photos.size >= 2 -> { choosing = false; replacementIndex = -1 }
+                selectedIds != originalIds || template != CollageTemplate.Bento ||
+                    aspect != CollageAspect.Portrait || backdrop != CollageBackdrop.Obsidian ||
+                    spacing != 8f || radius != 12f || !fillPhotos || exportEdge != 2400 -> confirmDiscard = true
+                else -> close()
+            }
         }
         BackHandler(onBack = ::back)
+        if (confirmDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmDiscard = false },
+                title = { Text("Discard collage?") },
+                text = { Text("Your changes will be lost. Your original photos will stay in the gallery.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmDiscard = false; close() }) {
+                        Text("Discard collage", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } }
+            )
+        }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().testTag("collage-maker-screen")) {
             GalleryScreenHeader("Collage Studio", ::back,
                 subtitle = if (choosing) {

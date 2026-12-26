@@ -24,6 +24,8 @@ import com.example.nativegallery.ui.components.recoveryCandidates
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -44,6 +46,29 @@ import java.io.File
 class VideoThumbnailWorkerTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun openingCanvasAndGridShareOneDiskDecode(): Unit = runBlocking {
+        val key = ThumbnailMemoryCache.key(Uri.parse("content://test/shared-${System.nanoTime()}"), 384)
+        val reads = AtomicInteger()
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            val results = List(8) {
+                async {
+                    ThumbnailLoadCoordinator.readDisk(key) {
+                        reads.incrementAndGet()
+                        kotlinx.coroutines.yield()
+                        ThumbnailMemoryCache.put(key, bitmap)
+                        bitmap
+                    }
+                }
+            }.awaitAll()
+            assertTrue(results.all { it === bitmap })
+            org.junit.Assert.assertEquals(1, reads.get())
+        } finally {
+            ThumbnailMemoryCache.remove(key)
+            bitmap.recycle()
+        }
+    }
 
     @Test fun idleWarmupOnlyVisitsDistinctIncompletePublicClipsAndBoundsWork() {
         val clips = (1..100).map { id ->

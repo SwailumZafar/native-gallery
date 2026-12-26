@@ -100,6 +100,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MotionPhotosOn
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Collections
@@ -116,6 +121,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -421,6 +427,7 @@ fun GalleryApp(
     }
     val mediaStoreWriteRepository = remember(context) { MediaStoreWriteRepository(context) }
     val prefetchScope = rememberCoroutineScope()
+    var albumPrefetch by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val mediaStoreRepository = remember(context) { MediaStoreGalleryRepository(context) }
     val initialMediaAccess = remember(context) { MediaPermissions.currentAccess(context) }
     var initialPermissionPromptHandled by rememberSaveable {
@@ -536,6 +543,7 @@ fun GalleryApp(
     var pendingLockedRestoreConfirmation by remember { mutableStateOf<PendingLockedRestoreConfirmation?>(null) }
     var pendingTrashViewerRestore by remember { mutableStateOf<Pair<MediaItem, Int>?>(null) }
     var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var settingsStart by rememberSaveable { mutableStateOf(SettingsPage.Home) }
     var privateSharingVisible by rememberSaveable { mutableStateOf(false) }
     var privateSharingIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var privateSharingSession by rememberSaveable { mutableStateOf("") }
@@ -585,13 +593,6 @@ fun GalleryApp(
     }
     var mediaOpenTransition by remember { mutableStateOf<MediaOpenTransitionSpec?>(null) }
     val videoPlayers: com.example.nativegallery.player.GalleryVideoPlayerStore = viewModel()
-    LaunchedEffect(mediaOpenTransition?.key) {
-        val opening = mediaOpenTransition ?: return@LaunchedEffect
-        if (opening.mediaItem.isVideo && opening.actionMode == ViewerActionMode.Normal) {
-            withFrameNanos { }
-            if (mediaOpenTransition?.key == opening.key) videoPlayers.prime(context, opening.mediaItem)
-        }
-    }
     var pendingMediaOpenKey by remember { mutableStateOf<Int?>(null) }
     var viewerOpeningPreview by remember { mutableStateOf<Bitmap?>(null) }
     var viewerOpeningPreviewId by remember { mutableStateOf<String?>(null) }
@@ -707,10 +708,15 @@ fun GalleryApp(
         }
     }
 
+    var showPermissionSettings by rememberSaveable { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        mediaViewModel.updateAccess(MediaPermissions.currentAccess(context))
+        val access = MediaPermissions.currentAccess(context)
+        mediaViewModel.updateAccess(access)
+        showPermissionSettings = !access.hasAccess && context.findActivity()?.let { activity ->
+            MediaPermissions.requestPermissions().none { activity.shouldShowRequestPermissionRationale(it) }
+        } == true
     }
 
     val mediaManagementAccessLauncher = rememberLauncherForActivityResult(
@@ -721,12 +727,12 @@ fun GalleryApp(
 
     LaunchedEffect(initialPermissionPromptHandled, mediaAccess.hasAccess) {
         if (!initialPermissionPromptHandled) {
-            initialPermissionPromptHandled = true
-            MediaPermissions.markInitialPromptHandled(context)
             if (!mediaAccess.hasAccess) {
                 delay(180L)
                 permissionLauncher.launch(MediaPermissions.requestPermissions())
             }
+            MediaPermissions.markInitialPromptHandled(context)
+            initialPermissionPromptHandled = true
         }
     }
 
@@ -1137,7 +1143,15 @@ fun GalleryApp(
     }
 
     LaunchedEffect(searchableMedia, visibleAlbums, peopleAlbums, manualSearchRevision, searchScanRunning, normalizedSearchQuery.isNotBlank()) {
-        if (normalizedSearchQuery.isBlank()) { gallerySearchIndex = null; return@LaunchedEffect }
+        if (normalizedSearchQuery.isBlank()) {
+            // A quick clear and retype can reuse the same index. The remember keys above
+            // still invalidate it immediately when the visible library changes.
+            if (gallerySearchIndex != null) {
+                delay(15_000L)
+                gallerySearchIndex = null
+            }
+            return@LaunchedEffect
+        }
         if (gallerySearchIndex != null) return@LaunchedEffect
         delay(120L)
         val extraText = com.example.nativegallery.data.UnifiedGallerySearchRepository(context).loadTerms(searchableMedia, peopleAlbums, peopleGroups)
@@ -1628,7 +1642,8 @@ fun GalleryApp(
 
         // Warm the exact preview keys while the tile expands. Video cache reads are cheap;
         // starting native codecs here would compete with the opening animation.
-        prefetchScope.launch {
+        albumPrefetch?.cancel()
+        albumPrefetch = prefetchScope.launch {
             // Let the tapped cover submit its first frame before queuing warm-up work.
             withFrameNanos { }
             val firstViewportMedia = withContext(Dispatchers.Default) {
@@ -1669,6 +1684,8 @@ fun GalleryApp(
     }
 
     fun finishCloseAlbumDetail() {
+        albumPrefetch?.cancel()
+        albumPrefetch = null
         val currentTransition = albumTransition
         if (currentTransition != null && currentTransition.mode == AlbumTransitionMode.Closing) {
             return
@@ -1807,6 +1824,7 @@ fun GalleryApp(
         selectedMediaIds = emptySet()
         bottomNavigationVisible = true
         val targetPage = tab.pageIndex()
+        if (mainPagerState.isScrollInProgress && mainPagerState.targetPage == targetPage) return
         if (mainPagerState.currentPage != targetPage || mainPagerState.targetPage != targetPage) {
             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             prefetchScope.launch {
@@ -1884,6 +1902,16 @@ fun GalleryApp(
         viewerSourceGridColumns = sourceGridColumns.coerceAtLeast(1)
 
         val hasTileTransition = bounds.isUsableTransitionBounds()
+        if (hasTileTransition && mediaItem.isVideo && actionMode == ViewerActionMode.Normal) {
+            // A cropped preview can require a separate orientation read. Let playback
+            // preparation overlap it, without taking the player away from a live viewer.
+            prefetchScope.launch {
+                withFrameNanos { }
+                if (pendingMediaOpenKey == openKey || mediaOpenTransition?.key == openKey) {
+                    videoPlayers.prime(context, mediaItem)
+                }
+            }
+        }
         fun commitOpening(resolvedItem: MediaItem) {
             val presentationItem = mediaPresentationGeometry(resolvedItem, previewBitmap?.width, previewBitmap?.height)
             if (hasTileTransition) {
@@ -2866,10 +2894,14 @@ fun GalleryApp(
         !mediaAccess.hasAccess -> {
             {
                 MediaAccessNotice(
-                    message = "Allow photo access to show your device gallery.",
-                    actionLabel = "Allow",
+                    message = if (showPermissionSettings) "Allow photos and videos in app permissions."
+                        else "Allow access to show your photos and videos.",
+                    actionLabel = if (showPermissionSettings) "Open settings" else "Allow",
                     onRequestAccess = {
-                        permissionLauncher.launch(MediaPermissions.requestPermissions())
+                        if (showPermissionSettings) {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)))
+                        } else permissionLauncher.launch(MediaPermissions.requestPermissions())
                     }
                 )
             }
@@ -3324,6 +3356,7 @@ fun GalleryApp(
                                                 onOpenUsefulScreenshots = { navigateToOverlay(GalleryDestination.UsefulScreenshots) },
                                                 onOpenPhotoReview = { navigateToOverlay(GalleryDestination.PhotoReview) },
                                                 onOpenSettings = { showSettingsDialog = true },
+                                                onOpenAppearance = { settingsStart = SettingsPage.Appearance; showSettingsDialog = true },
                                                 onOpenCleanup = ::openCleanup
                                             )
                                         }
@@ -3787,24 +3820,8 @@ fun GalleryApp(
                                 albumTransitionAwaitingDestinationKey = finishedTransition.key
                                 navigationViewModel.selectAlbumForOpening(finishedTransition.album.id)
                                 navigationViewModel.showAlbumDetail()
-                                val warmColumns = (
-                                    (albumDetailGridModes[finishedTransition.album.id] ?: defaultAlbumGridMode).columns + adaptivePolicy.albumDetailColumnBoost
-                                ).coerceIn(1, 10)
-                                val warmMedia = sortAlbumMedia(
-                                    mediaForAlbumFast(finishedTransition.album, visibleMedia, visibleMediaByAlbum, favoriteMedia),
-                                    albumDetailSortModes[finishedTransition.album.id] ?: AlbumDetailSortMode.Newest
-                                )
-                                    .take(albumOpeningWarmItemCount(warmColumns, rootWidthPx, rootHeightPx))
-                                    .filterNot(MediaItem::usesDeferredVideoThumbnail)
-                                prefetchScope.launch {
-                                    prefetchMediaThumbnails(
-                                        context = context.applicationContext,
-                                        mediaItems = warmMedia,
-                                        thumbnailSizes = listOf(384),
-                                        maxItems = warmMedia.size,
-                                        pinInMemory = true
-                                    )
-                                }
+                                // The opening pass already pinned the viewport. PrefetchMediaGrid
+                                // follows it as the user scrolls, including MKVs of either kind.
                             } else {
                                 albumTransition = null
                                 albumTransitionCommittedKey = -1
@@ -4160,7 +4177,8 @@ fun GalleryApp(
                             )
                         }
                     },
-                    onDismiss = { showSettingsDialog = false },
+                    initialPage = settingsStart,
+                    onDismiss = { showSettingsDialog = false; settingsStart = SettingsPage.Home },
                     peopleEnabled = peopleState.enabled,
                     onPeopleEnabledChange = { enabled ->
                         peopleState.changeEnabled(enabled)
@@ -4260,13 +4278,6 @@ fun GalleryApp(
         }
     }
 }
-}
-
-private fun MediaItem.usesDeferredVideoThumbnail(): Boolean {
-    return isVideo && (
-        mimeType?.contains("matroska", ignoreCase = true) == true ||
-            title.endsWith(".mkv", ignoreCase = true)
-        )
 }
 
 @Composable
@@ -4392,6 +4403,34 @@ private fun MoveToAlbumDialog(
     )
 }
 
+internal enum class SettingsPage(val title: String) {
+    Home("Settings"), Appearance("Appearance & grid"), Motion("Motion"), Video("Video & viewer"),
+    Privacy("Privacy & access"), Library("People & indexing"), Storage("Storage & about")
+}
+
+@Composable
+private fun SettingsOverview(settings: GallerySettings, peopleEnabled: Boolean, open: (SettingsPage) -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            fun state(enabled: Boolean) = if (enabled) "on" else "off"
+            @Composable fun entry(page: SettingsPage, icon: ImageVector, summary: String) {
+                GalleryMenuRow(icon, page.title, summary, { open(page) }, page != SettingsPage.Storage)
+            }
+            entry(SettingsPage.Appearance, Icons.Filled.Palette,
+                "${settings.themeMode.label()} · ${settings.palette.label} · ${settings.gridDensity.photoColumns} columns")
+            entry(SettingsPage.Motion, Icons.Filled.MotionPhotosOn,
+                "Albums ${settings.folderTransitionStyle.label.lowercase()} · Viewer ${settings.viewerTransitionStyle.label.lowercase()}")
+            entry(SettingsPage.Video, Icons.Filled.Movie,
+                "Autoplay ${state(settings.autoplayVideos)} · ${if (settings.startVideosMuted) "Muted" else "Sound on"}")
+            entry(SettingsPage.Privacy, Icons.Filled.Security,
+                "Trash confirmation ${state(settings.confirmBeforeTrash)} · Recents ${if (settings.hideAppPreviewInRecents) "hidden" else "visible"}")
+            entry(SettingsPage.Library, Icons.Filled.People,
+                "People ${state(peopleEnabled)} · Background scan ${state(settings.backgroundUnifiedScan)}")
+            entry(SettingsPage.Storage, Icons.Filled.Storage, "Thumbnail cache and app version")
+        }
+    }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun GallerySettingsSheet(
@@ -4404,8 +4443,11 @@ internal fun GallerySettingsSheet(
     onPeopleEnabledChange: (Boolean) -> Unit = {},
     unifiedScanProgress: UnifiedScanProgress? = null,
     onStartUnifiedScan: () -> Unit = {},
-    onPauseUnifiedScan: () -> Unit = {}
+    onPauseUnifiedScan: () -> Unit = {},
+    initialPage: SettingsPage = SettingsPage.Home
 ) {
+    var page by rememberSaveable { mutableStateOf(initialPage) }
+    val overviewScroll = rememberScrollState()
     val resolvedProgress = unifiedScanProgress
         ?: UnifiedMediaIndexCoordinator.progress.collectAsStateWithLifecycle().value
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -4419,236 +4461,275 @@ internal fun GallerySettingsSheet(
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("gallery-settings-sheet"),
+        // Material's own predictive Back callback otherwise dismisses the whole
+        // dialog before a nested settings page can handle Back on Android 13+.
+        properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.86f).dp)) {
+        BackHandler {
+            if (page == SettingsPage.Home) closeSettings() else page = SettingsPage.Home
+        }
+        Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.86f).dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, bottom = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                    Icon(Icons.Filled.Settings, contentDescription = null,
-                        modifier = Modifier.padding(13.dp).size(25.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                if (page == SettingsPage.Home) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Icon(Icons.Filled.Settings, contentDescription = null,
+                            modifier = Modifier.padding(13.dp).size(25.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                } else {
+                    androidx.compose.material3.IconButton(onClick = { page = SettingsPage.Home }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to settings")
+                    }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("Appearance, playback and controls", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = ::closeSettings, enabled = !closing) { Text("Done", fontWeight = FontWeight.SemiBold) }
             }
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                GallerySettingsGroup("Appearance") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GalleryThemeMode.entries.forEach { mode ->
-                            SettingsChoiceChip(mode.label(), settings.themeMode == mode,
-                                { onSettingsChange(settings.copy(themeMode = mode)) }, Modifier.weight(1f))
-                        }
-                    }
-                    Text("Color palette", style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(top = 6.dp))
-                    GalleryPalette.entries.forEach { palette ->
-                        GalleryPaletteChoice(palette, settings.palette == palette,
-                            onClick = { onSettingsChange(settings.copy(palette = palette)) })
-                    }
-                }
-                GallerySettingsGroup("Grid layout") {
-                    Text("Columns in Photos and albums", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    GalleryGridDensity.entries.chunked(2).forEach { choices ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            choices.forEach { density ->
-                                SettingsChoiceChip("${density.photoColumns} · ${density.label()}", settings.gridDensity == density,
-                                    { onSettingsChange(settings.copy(gridDensity = density)) }, Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-                GallerySettingsGroup("Motion") {
-                    com.example.nativegallery.ui.components.RefreshStyleSetting(settings.refreshStyle) {
-                        onSettingsChange(settings.copy(refreshStyle = it))
-                    }
-                    SettingsSwitchRow("Launch aperture animation", "Show the viewfinder shutter intro when opening Photo Lane",
-                        settings.showLaunchIntro,
-                        { onSettingsChange(settings.copy(showLaunchIntro = it)) })
-                    SettingsSectionTitle("Folders")
-                    SettingsSwitchRow("Spring animation", "Use spring motion when opening and closing albums",
-                        settings.useClassicAlbumAnimation,
-                        { onSettingsChange(settings.copy(useClassicAlbumAnimation = it)) })
-                    FolderTransitionStyle.entries.forEach { style ->
-                        SettingsChoiceRow(style.label(), style.description(), settings.folderTransitionStyle == style,
-                            { onSettingsChange(settings.copy(folderTransitionStyle = style)) })
-                    }
-                    SettingsSectionTitle("Photos")
-                    ViewerTransitionStyle.entries.forEach { style ->
-                        SettingsChoiceRow(style.label, style.description, settings.viewerTransitionStyle == style,
-                            { onSettingsChange(settings.copy(viewerTransitionStyle = style)) })
-                    }
-                }
-                GallerySettingsGroup("Video & viewer") {
-                    SettingsSwitchRow("Autoplay videos", "Start the active video when it opens", settings.autoplayVideos,
-                        { onSettingsChange(settings.copy(autoplayVideos = it)) })
-                    SettingsSwitchRow("Start muted", "Open videos with volume at zero", settings.startVideosMuted,
-                        { onSettingsChange(settings.copy(startVideosMuted = it)) })
-                    SettingsSwitchRow("Loop videos", "Automatically replay videos when they finish", settings.loopVideos,
-                        { onSettingsChange(settings.copy(loopVideos = it)) })
-                    SettingsSwitchRow("Keep screen awake", "Prevent screen timeout while viewing photos and videos",
-                        settings.keepScreenOnInViewer,
-                        { onSettingsChange(settings.copy(keepScreenOnInViewer = it)) })
-                    SettingsSwitchRow("Maximum viewer brightness", "Boost screen brightness while viewing full-screen media",
-                        settings.viewerMaxBrightness,
-                        { onSettingsChange(settings.copy(viewerMaxBrightness = it)) })
-                }
-                GallerySettingsGroup("Privacy & safety") {
-                    SettingsSwitchRow("Confirm before trashing",
-                        "Always ask for app confirmation before sending visible photos or videos to Trash",
-                        settings.confirmBeforeTrash,
-                        { onSettingsChange(settings.copy(confirmBeforeTrash = it)) })
-                    SettingsSwitchRow("Hide preview in Recents",
-                        "Mask app snapshots inside Android's recent apps switcher",
-                        settings.hideAppPreviewInRecents,
-                        { onSettingsChange(settings.copy(hideAppPreviewInRecents = it)) })
-                }
-                GallerySettingsGroup("People") {
-                    SettingsSwitchRow("Group photos by face",
-                        "Show People above Recently deleted in Albums. Faces are processed on this device. Turning this off clears face data.",
-                        peopleEnabled, onPeopleEnabledChange)
-                }
-                GallerySettingsGroup("Smart library indexing") {
-                    SettingsSwitchRow(
-                        "Unified background scan",
-                        "Scan each photo once for Moments, Documents, Screenshots, Places, People, and Private copies, continuing silently when the app closes.",
-                        settings.backgroundUnifiedScan,
-                        { onSettingsChange(settings.copy(backgroundUnifiedScan = it)) }
-                    )
-                    if (resolvedProgress.totalCount > 0 || resolvedProgress.scanning || resolvedProgress.paused) {
-                        val unifiedComplete = !resolvedProgress.scanning &&
-                            !resolvedProgress.paused &&
-                            resolvedProgress.totalCount > 0 &&
-                            resolvedProgress.indexedCount + resolvedProgress.failedCount >= resolvedProgress.totalCount
-                        ScanProgressCard(
-                            title = when {
-                                resolvedProgress.scanning -> "Indexing library"
-                                resolvedProgress.paused -> "Unified scan paused"
-                                unifiedComplete -> "Library fully indexed"
-                                else -> "Unified scan"
-                            },
-                            active = resolvedProgress.scanning,
-                            count = resolvedProgress.indexedCount,
-                            total = resolvedProgress.totalCount,
-                            baseline = resolvedProgress.baselineCount,
-                            actionLabel = when {
-                                resolvedProgress.scanning -> "Pause"
-                                resolvedProgress.paused -> "Resume"
-                                else -> "Scan now"
-                            },
-                            onAction = if (resolvedProgress.scanning) onPauseUnifiedScan else onStartUnifiedScan,
-                            paused = resolvedProgress.paused,
-                            subtitle = when {
-                                resolvedProgress.scanning && resolvedProgress.totalCount <= 0 -> "Loading media library…"
-                                resolvedProgress.scanning -> "Moments · Docs · Screenshots · Places · Private"
-                                resolvedProgress.paused -> "Paused · Resume when ready"
-                                unifiedComplete && resolvedProgress.failedCount > 0 ->
-                                    "All available items indexed · ${resolvedProgress.failedCount} skipped"
-                                unifiedComplete -> "All features indexed on device"
-                                else -> "Ready to index remaining items"
-                            },
-                            failedCount = resolvedProgress.failedCount
-                        )
-                    } else {
-                        androidx.compose.material3.FilledTonalButton(
-                            onClick = onStartUnifiedScan,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Scan library once now")
-                        }
-                    }
-                    BackgroundScanReadinessNotice(
-                        backgroundEnabled = settings.backgroundUnifiedScan,
-                        complete = resolvedProgress.totalCount > 0 &&
-                            resolvedProgress.indexedCount + resolvedProgress.failedCount >= resolvedProgress.totalCount &&
-                            !resolvedProgress.scanning
-                    )
-                }
-                GallerySettingsGroup("Display") {
-                    SettingsSwitchRow("Smooth mode", "Use the highest available refresh rate", settings.performanceMode,
-                        { onSettingsChange(settings.copy(performanceMode = it)) })
-                }
-                GallerySettingsGroup("Storage & cache") {
-                    val settingsContext = LocalContext.current.applicationContext
-                    val cacheScope = rememberCoroutineScope()
-                    var diskCacheBytes by remember { mutableStateOf<Long?>(null) }
-                    LaunchedEffect(settingsContext) {
-                        diskCacheBytes = withContext(Dispatchers.IO) {
-                            ThumbnailDiskCache.totalCacheBytes(settingsContext)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            AnimatedContent(
+                targetState = page,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val direction = if (targetState == SettingsPage.Home) -1 else 1
+                    (fadeIn(tween(160, 35)) + slideInHorizontally(tween(210)) { direction * it / 10 }) togetherWith
+                        (fadeOut(tween(110)) + slideOutHorizontally(tween(170)) { -direction * it / 16 })
+                },
+                label = "Settings page"
+            ) { active ->
+                val scroll = if (active == SettingsPage.Home) overviewScroll else rememberScrollState()
+                Column(Modifier.fillMaxSize()) {
+                    if (active == SettingsPage.Motion) SettingsMotionPreview(settings)
+                    Column(
+                        Modifier.weight(1f).verticalScroll(scroll).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Thumbnail cache",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = diskCacheBytes?.let { "${cleanupFileSize(it)} cached on device for instant scrolling" }
-                                    ?: "Measuring cached thumbnails…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        TextButton(
-                            enabled = (diskCacheBytes ?: 0L) > 0L,
-                            onClick = {
-                                cacheScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        ThumbnailDiskCache.clearAll(settingsContext)
+                        when (active) {
+                            SettingsPage.Home -> SettingsOverview(settings, peopleEnabled) { page = it }
+                            SettingsPage.Appearance -> {
+                                GallerySettingsGroup("Appearance") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        GalleryThemeMode.entries.forEach { mode ->
+                                            SettingsChoiceChip(mode.label(), settings.themeMode == mode,
+                                                { onSettingsChange(settings.copy(themeMode = mode)) }, Modifier.weight(1f))
+                                        }
                                     }
-                                    diskCacheBytes = withContext(Dispatchers.IO) {
-                                        ThumbnailDiskCache.totalCacheBytes(settingsContext)
+                                    Text("Color palette", style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(top = 6.dp))
+                                    GalleryPalette.entries.forEach { palette ->
+                                        GalleryPaletteChoice(palette, settings.palette == palette,
+                                            onClick = { onSettingsChange(settings.copy(palette = palette)) })
+                                    }
+                                }
+                                GallerySettingsGroup("Grid layout") {
+                                    Text("Columns in Photos and albums", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    GalleryGridDensity.entries.chunked(2).forEach { choices ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            choices.forEach { density ->
+                                                SettingsChoiceChip("${density.photoColumns} · ${density.label()}", settings.gridDensity == density,
+                                                    { onSettingsChange(settings.copy(gridDensity = density)) }, Modifier.weight(1f))
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        ) {
-                            Text("Clear", fontWeight = FontWeight.SemiBold)
+                            SettingsPage.Motion -> {
+                                GallerySettingsGroup("Motion controls") {
+                                    com.example.nativegallery.ui.components.RefreshStyleSetting(settings.refreshStyle) {
+                                        onSettingsChange(settings.copy(refreshStyle = it))
+                                    }
+                                    SettingsSwitchRow("Launch aperture animation", "Show the viewfinder shutter intro when opening Photo Lane",
+                                        settings.showLaunchIntro,
+                                        { onSettingsChange(settings.copy(showLaunchIntro = it)) })
+                                    SettingsSectionTitle("Folders")
+                                    SettingsSwitchRow("Spring animation", "Use spring motion when opening and closing albums",
+                                        settings.useClassicAlbumAnimation,
+                                        { onSettingsChange(settings.copy(useClassicAlbumAnimation = it)) })
+                                    FolderTransitionStyle.entries.forEach { style ->
+                                        SettingsChoiceRow(style.label(), style.description(), settings.folderTransitionStyle == style,
+                                            { onSettingsChange(settings.copy(folderTransitionStyle = style)) })
+                                    }
+                                    SettingsSectionTitle("Photos and videos")
+                                    ViewerTransitionStyle.entries.forEach { style ->
+                                        SettingsChoiceRow(style.label, style.description, settings.viewerTransitionStyle == style,
+                                            { onSettingsChange(settings.copy(viewerTransitionStyle = style)) })
+                                    }
+                                }
+                            }
+                            SettingsPage.Video -> {
+                                GallerySettingsGroup("Video & viewer") {
+                                    SettingsSwitchRow("Autoplay videos", "Start the active video when it opens", settings.autoplayVideos,
+                                        { onSettingsChange(settings.copy(autoplayVideos = it)) })
+                                    SettingsSwitchRow("Start muted", "Open videos with volume at zero", settings.startVideosMuted,
+                                        { onSettingsChange(settings.copy(startVideosMuted = it)) })
+                                    SettingsSwitchRow("Loop videos", "Automatically replay videos when they finish", settings.loopVideos,
+                                        { onSettingsChange(settings.copy(loopVideos = it)) })
+                                    SettingsSwitchRow("Keep screen awake", "Prevent screen timeout while viewing photos and videos",
+                                        settings.keepScreenOnInViewer,
+                                        { onSettingsChange(settings.copy(keepScreenOnInViewer = it)) })
+                                    SettingsSwitchRow("Maximum viewer brightness", "Boost screen brightness while viewing full-screen media",
+                                        settings.viewerMaxBrightness,
+                                        { onSettingsChange(settings.copy(viewerMaxBrightness = it)) })
+                                }
+                                GallerySettingsGroup("Display") {
+                                    SettingsSwitchRow("Smooth mode", "Use the highest available refresh rate", settings.performanceMode,
+                                        { onSettingsChange(settings.copy(performanceMode = it)) })
+                                }
+                            }
+                            SettingsPage.Privacy -> {
+                                GallerySettingsGroup("Privacy & safety") {
+                                    SettingsSwitchRow("Confirm before trashing",
+                                        "Always ask for app confirmation before sending visible photos or videos to Trash",
+                                        settings.confirmBeforeTrash,
+                                        { onSettingsChange(settings.copy(confirmBeforeTrash = it)) })
+                                    SettingsSwitchRow("Hide preview in Recents",
+                                        "Mask app snapshots inside Android's recent apps switcher",
+                                        settings.hideAppPreviewInRecents,
+                                        { onSettingsChange(settings.copy(hideAppPreviewInRecents = it)) })
+                                }
+                                if (mediaManagementAccessStatus.state == MediaManagementAccessState.Granted ||
+                                    mediaManagementAccessStatus.state == MediaManagementAccessState.Requestable) {
+                                    GallerySettingsGroup("Library access") {
+                                        MediaManagementSettingsRow(mediaManagementAccessStatus, onRequestMediaManagementAccess)
+                                    }
+                                }
+                            }
+                            SettingsPage.Library -> {
+                                GallerySettingsGroup("People") {
+                                    SettingsSwitchRow("Group photos by face",
+                                        "Show People above Recently deleted in Albums. Faces are processed on this device. Turning this off clears face data.",
+                                        peopleEnabled, onPeopleEnabledChange)
+                                }
+                                GallerySettingsGroup("Smart library indexing") {
+                                    SettingsSwitchRow(
+                                        "Unified background scan",
+                                        "Scan each photo once for Moments, Documents, Screenshots, Places, People, and Private copies, continuing silently when the app closes.",
+                                        settings.backgroundUnifiedScan,
+                                        { onSettingsChange(settings.copy(backgroundUnifiedScan = it)) }
+                                    )
+                                    if (resolvedProgress.totalCount > 0 || resolvedProgress.scanning || resolvedProgress.paused) {
+                                        val unifiedComplete = !resolvedProgress.scanning &&
+                                            !resolvedProgress.paused &&
+                                            resolvedProgress.totalCount > 0 &&
+                                            resolvedProgress.indexedCount + resolvedProgress.failedCount >= resolvedProgress.totalCount
+                                        ScanProgressCard(
+                                            title = when {
+                                                resolvedProgress.scanning -> "Indexing library"
+                                                resolvedProgress.paused -> "Unified scan paused"
+                                                unifiedComplete -> "Library fully indexed"
+                                                else -> "Unified scan"
+                                            },
+                                            active = resolvedProgress.scanning,
+                                            count = resolvedProgress.indexedCount,
+                                            total = resolvedProgress.totalCount,
+                                            baseline = resolvedProgress.baselineCount,
+                                            actionLabel = when {
+                                                resolvedProgress.scanning -> "Pause"
+                                                resolvedProgress.paused -> "Resume"
+                                                else -> "Scan now"
+                                            },
+                                            onAction = if (resolvedProgress.scanning) onPauseUnifiedScan else onStartUnifiedScan,
+                                            paused = resolvedProgress.paused,
+                                            subtitle = when {
+                                                resolvedProgress.scanning && resolvedProgress.totalCount <= 0 -> "Loading media library…"
+                                                resolvedProgress.scanning -> "Moments · Docs · Screenshots · Places · Private"
+                                                resolvedProgress.paused -> "Paused · Resume when ready"
+                                                unifiedComplete && resolvedProgress.failedCount > 0 ->
+                                                    "All available items indexed · ${resolvedProgress.failedCount} skipped"
+                                                unifiedComplete -> "All features indexed on device"
+                                                else -> "Ready to index remaining items"
+                                            },
+                                            failedCount = resolvedProgress.failedCount
+                                        )
+                                    } else {
+                                        androidx.compose.material3.FilledTonalButton(
+                                            onClick = onStartUnifiedScan,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Scan library once now")
+                                        }
+                                    }
+                                    BackgroundScanReadinessNotice(
+                                        backgroundEnabled = settings.backgroundUnifiedScan,
+                                        complete = resolvedProgress.totalCount > 0 &&
+                                            resolvedProgress.indexedCount + resolvedProgress.failedCount >= resolvedProgress.totalCount &&
+                                            !resolvedProgress.scanning
+                                    )
+                                }
+                            }
+                            SettingsPage.Storage -> {
+                                GallerySettingsGroup("Storage & cache") {
+                                    val settingsContext = LocalContext.current.applicationContext
+                                    val cacheScope = rememberCoroutineScope()
+                                    var diskCacheBytes by remember { mutableStateOf<Long?>(null) }
+                                    LaunchedEffect(settingsContext) {
+                                        diskCacheBytes = withContext(Dispatchers.IO) {
+                                            ThumbnailDiskCache.totalCacheBytes(settingsContext)
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Thumbnail cache",
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = diskCacheBytes?.let { "${cleanupFileSize(it)} cached on device for instant scrolling" }
+                                                    ?: "Measuring cached thumbnails…",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        TextButton(
+                                            enabled = (diskCacheBytes ?: 0L) > 0L,
+                                            onClick = {
+                                                cacheScope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        ThumbnailDiskCache.clearAll(settingsContext)
+                                                    }
+                                                    diskCacheBytes = withContext(Dispatchers.IO) {
+                                                        ThumbnailDiskCache.totalCacheBytes(settingsContext)
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text("Clear", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                GallerySettingsGroup("About") {
+                                    val aboutContext = LocalContext.current
+                                    val versionName = remember(aboutContext) {
+                                        runCatching {
+                                            @Suppress("DEPRECATION")
+                                            aboutContext.packageManager.getPackageInfo(aboutContext.packageName, 0).versionName
+                                        }.getOrNull() ?: "1.0"
+                                    }
+                                    Text(
+                                        text = "${stringResource(R.string.app_name)} · Version $versionName",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Private on-device gallery with adaptive dark/light icons, optical transitions, encrypted vault & smart discovery.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-                if (mediaManagementAccessStatus.state == MediaManagementAccessState.Granted ||
-                    mediaManagementAccessStatus.state == MediaManagementAccessState.Requestable) {
-                    GallerySettingsGroup("Library access") {
-                        MediaManagementSettingsRow(mediaManagementAccessStatus, onRequestMediaManagementAccess)
-                    }
-                }
-                GallerySettingsGroup("About") {
-                    val aboutContext = LocalContext.current
-                    val versionName = remember(aboutContext) {
-                        runCatching {
-                            @Suppress("DEPRECATION")
-                            aboutContext.packageManager.getPackageInfo(aboutContext.packageName, 0).versionName
-                        }.getOrNull() ?: "1.0"
-                    }
-                    Text(
-                        text = "${stringResource(R.string.app_name)} · Version $versionName",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Private on-device gallery with adaptive dark/light icons, optical transitions, encrypted vault & smart discovery.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -4933,6 +5014,7 @@ private fun GalleryMenuScreen(
     onOpenUsefulScreenshots: () -> Unit,
     onOpenPhotoReview: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onOpenCleanup: () -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -5022,9 +5104,9 @@ private fun GalleryMenuScreen(
                     showDivider = true
                 )
                 GalleryMenuRow(
-                    icon = Icons.Filled.Image,
+                    icon = Icons.Filled.Swipe,
                     label = "Swipe review",
-                    description = "Swipe left to trash, right to keep",
+                    description = "Mark photos to keep or trash, then confirm",
                     onClick = onOpenPhotoReview,
                     showDivider = true
                 )
@@ -5068,14 +5150,14 @@ private fun GalleryMenuScreen(
                 GalleryMenuRow(
                     icon = Icons.Filled.Security,
                     label = "Hidden albums",
-                    description = "Choose albums hidden from the gallery",
+                    description = "Hidden albums still appear in other apps",
                     onClick = onOpenHiddenItems,
                     showDivider = true
                 )
                 GalleryMenuRow(
                     icon = Icons.Filled.Delete,
                     label = "Recently deleted",
-                    description = "Photos removed in the last 30 days",
+                    description = "Photos and videos removed in the last 30 days",
                     onClick = onOpenRecentlyDeleted,
                     showDivider = true
                 )
@@ -5106,7 +5188,7 @@ private fun GalleryMenuScreen(
                     icon = Icons.Filled.Palette,
                     label = "Appearance",
                     description = "Color palettes and light or dark mode",
-                    onClick = onOpenSettings,
+                    onClick = onOpenAppearance,
                     showDivider = true
                 )
                 GalleryMenuRow(
@@ -5451,7 +5533,7 @@ private fun GalleryMenuRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
+                .heightIn(min = 82.dp)
                 .padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

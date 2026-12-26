@@ -46,6 +46,26 @@ class GallerySettingsSheetTest {
     @org.junit.Before fun keepTestWindowAwake() = TestScreenAwake.enable()
     @get:Rule val composeRule = createComposeRule()
 
+    @Test fun systemBackReturnsToOverviewBeforeClosingTheSheet() {
+        var visible by mutableStateOf(true)
+        composeRule.setContent {
+            GalleryTheme(darkTheme = true) {
+                if (visible) GallerySettingsSheet(GallerySettings(),
+                    MediaManagementAccessStatus(MediaManagementAccessState.UnsupportedAndroidVersion),
+                    {}, {}, { visible = false })
+            }
+        }
+        composeRule.onNodeWithText("Motion").performScrollTo().performClick()
+        composeRule.onNodeWithText("Viewer").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Appearance & grid").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { assertFalse(visible) }
+    }
+
+
     @Test fun classicAlbumAnimationTogglePersistsBothWaysAndKeepsOtherPreferences() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferencesName = "classic-motion-${System.nanoTime()}"
@@ -66,6 +86,9 @@ class GallerySettingsSheetTest {
                         { settings = repository.save(it) }, {})
                 }
             }
+            composeRule.onNodeWithText("Motion").performScrollTo().performClick()
+            composeRule.onNodeWithText("Album").performClick()
+            composeRule.onNodeWithText("Viewer").performClick()
             composeRule.onNodeWithText("Spring animation").performScrollTo().performClick()
             composeRule.runOnIdle {
                 assertTrue(settings.useClassicAlbumAnimation)
@@ -91,6 +114,7 @@ class GallerySettingsSheetTest {
                     {}, {}, {}, peopleEnabled = enabled, onPeopleEnabledChange = { enabled = it })
             }
         }
+        composeRule.onNodeWithText("People & indexing").performScrollTo().performClick()
         composeRule.onNodeWithText("Group photos by face").performScrollTo().performClick()
         composeRule.runOnIdle { assertTrue(enabled) }
         composeRule.onNodeWithText("Group photos by face").performClick()
@@ -111,10 +135,13 @@ class GallerySettingsSheetTest {
         }
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         saveSheet("settings-dark.png")
+        composeRule.onNodeWithText("Appearance & grid").performClick()
         composeRule.onNodeWithText("Dark").performClick()
         composeRule.runOnIdle { assertEquals(GalleryThemeMode.Dark, settings.themeMode) }
         composeRule.onNodeWithText("Sunset").performScrollTo().performClick()
         composeRule.runOnIdle { assertEquals(GalleryPalette.Sunset, settings.palette) }
+        composeRule.onNodeWithContentDescription("Back to settings").performClick()
+        composeRule.onNodeWithText("Video & viewer").performScrollTo().performClick()
         composeRule.onNodeWithText("Autoplay videos").performScrollTo().performClick()
         composeRule.runOnIdle { assertFalse(settings.autoplayVideos) }
         composeRule.onNodeWithText("Done").performClick()

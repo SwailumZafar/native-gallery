@@ -29,6 +29,22 @@ import java.util.concurrent.TimeUnit
 /** Provider fixtures only: these tests never change the phone's real media. */
 @RunWith(AndroidJUnit4::class)
 class GalleryMutationRefreshTest {
+    @Test fun pullReconcilesOlderDeletionsAndReportsFailures(): Unit = runBlocking {
+        val ids = (1..90).map { "video-$it" }
+        val source = Source(snapshot(*ids.toTypedArray()))
+        val model = withContext(Dispatchers.Main) { GalleryMediaViewModel(source, access) }
+        try {
+            eventually { model.uiState.value.initialSyncComplete }
+            source.next = snapshot(*ids.dropLast(1).toTypedArray())
+            assertTrue(withContext(Dispatchers.Main) { model.refreshFromPull() })
+            assertSame(source.next, model.uiState.value.snapshot)
+            assertEquals(0, source.pageQueries.get())
+            source.failuresRemaining.set(1)
+            assertFalse(withContext(Dispatchers.Main) { model.refreshFromPull() })
+            assertSame(source.next, model.uiState.value.snapshot)
+        } finally { withContext(Dispatchers.Main) { model.viewModelScope.cancel() } }
+    }
+
     @Test fun newArrivalsPublishBeforeASlowFullReconciliation():Unit = runBlocking {
         val original=snapshot("old-photo")
         val source=Source(original)

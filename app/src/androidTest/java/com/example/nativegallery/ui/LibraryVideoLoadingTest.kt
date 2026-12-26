@@ -24,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.player.GalleryVideoPlayerStore
 import com.example.nativegallery.ui.components.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -36,7 +37,8 @@ import java.io.File
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LibraryVideoLoadingTest {
     @get:Rule val rule = createComposeRule()
-    private data class Sample(val uri: Uri, val bucket: String, val mime: String, val missingMetadata: Boolean)
+    private data class Sample(val uri: Uri, val bucket: String, val mime: String, val missingMetadata: Boolean,
+        val revision: String)
 
     @Test fun freshPostersAndPlaybackWorkAcrossAlbumsAndContainers() { runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("realLibraryVideoChecks") == "true")
@@ -45,11 +47,12 @@ class LibraryVideoLoadingTest {
         val base = instrumentation.targetContext
         val all = mutableListOf<Sample>()
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        base.contentResolver.query(collection, arrayOf("_id", "bucket_display_name", "mime_type", "duration", "width", "height"),
+        base.contentResolver.query(collection, arrayOf("_id", "bucket_display_name", "mime_type", "duration", "width", "height", "_size", "date_modified"),
             "_size > 0", null, "date_modified DESC, _id DESC")?.use { cursor ->
             while (cursor.moveToNext()) all += Sample(ContentUris.withAppendedId(collection, cursor.getLong(0)),
                 cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(),
-                cursor.getLong(3) <= 0 && (cursor.getInt(4) <= 0 || cursor.getInt(5) <= 0))
+                cursor.getLong(3) <= 0 && (cursor.getInt(4) <= 0 || cursor.getInt(5) <= 0),
+                "${cursor.getLong(6)}:${cursor.getLong(7).coerceAtLeast(0L) * 1000L}")
         }
         val distinct = all.distinctBy { it.bucket to it.mime }
         val preferred = distinct.filter { it.bucket.equals("Songs 1", true) || it.bucket.equals("NightCore", true) }
@@ -60,6 +63,37 @@ class LibraryVideoLoadingTest {
             (0..2).flatMap { index -> groups.values.mapNotNull { it.getOrNull(index) } }
         } else (preferred + distinct.filterNot { it in preferred }).take(8)
         assumeTrue(samples.isNotEmpty())
+        // Count matching real cache entries without reading their contents. The
+        // timed cold and disk checks below continue to use an isolated cache.
+        val album = InstrumentationRegistry.getArguments().getString("sampleAlbum")
+        val incomplete = all.filter { it.missingMetadata && (album == null || it.bucket.equals(album, true)) }
+        val saved = incomplete.count {
+            val id = thumbnailCacheIdentityUri(it.uri, true, it.revision)
+            ThumbnailDiskCache.contains(base, ThumbnailMemoryCache.key(id, 384))
+        }
+        instrumentation.sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "\nmissingMetadata=${incomplete.size} saved384=$saved\n")
+        })
+        if (InstrumentationRegistry.getArguments().getString("inspectSavedPostersOnly") == "true") {
+            // Exercise the real lookup, including other-size recovery posters. Never
+            // decode a video on a miss. Report only group counts and read timings.
+            val groups = all.filter { if (album == null) it.missingMetadata else it.bucket.equals(album, true) }
+                .groupBy { it.missingMetadata }
+            for ((missing, rows) in groups) {
+                val times = rows.mapNotNull { row ->
+                    val started = SystemClock.elapsedRealtimeNanos()
+                    val poster = loadPersistedThumbnail(base, row.uri, 384, ImageLoadQuality.Thumbnail,
+                        true, row.revision) ?: return@mapNotNull null
+                    assertTrue(poster.width > 0 && poster.height > 0)
+                    (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
+                }.sorted()
+                fun percentile(fraction: Double) = times.getOrNull(((times.size - 1) * fraction).toInt())
+                val summary = "missing=$missing hits=${times.size}/${rows.size} " +
+                    "p50Ms=${percentile(.50)} p95Ms=${percentile(.95)} maxMs=${times.lastOrNull()}"
+                instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", "\n$summary\n") })
+            }
+            return@runBlocking
+        }
         val root = File(base.cacheDir, "video-library-check-${System.nanoTime()}").apply { mkdirs() }
         val context = object : ContextWrapper(base) {
             override fun getApplicationContext(): Context = this
@@ -100,11 +134,19 @@ class LibraryVideoLoadingTest {
                 val diskHit = loadPersistedThumbnail(context, sample.uri, 384, ImageLoadQuality.Thumbnail, true, revision)
                 val diskMs = SystemClock.elapsedRealtime() - readStart
                 assertNotNull("Poster must survive memory eviction with decoding paused", diskHit)
+                val recovered = RecoveredVideoPosters.load(context, identity)
+                val backend = recovered?.backend?.name ?: "unrecorded"
+                recovered?.bitmap?.recycle()
                 val rendered = CompletableDeferred<Long>()
+                val moving = CompletableDeferred<Long>()
+                val checkMotion = InstrumentationRegistry.getArguments().getString("checkPlaybackMotion") == "true"
                 val playStart = SystemClock.elapsedRealtime()
                 var lease: GalleryVideoPlayerStore.Lease? = null
                 val listener = object : Player.Listener {
                     override fun onRenderedFirstFrame() { rendered.complete(SystemClock.elapsedRealtime() - playStart) }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isPlaying) moving.complete(SystemClock.elapsedRealtime() - playStart)
+                    }
                     override fun onPlayerError(error: PlaybackException) { rendered.completeExceptionally(error) }
                 }
                 try {
@@ -119,8 +161,33 @@ class LibraryVideoLoadingTest {
                         } }
                     }
                     val playMs = withTimeout(8_000) { rendered.await() }
+                    val progress = if (checkMotion) {
+                        val playingMs = withTimeout(3_000) { moving.await() }
+                        val started = SystemClock.elapsedRealtime()
+                        var position = 0L
+                        var frames = 0
+                        var dropped = 0
+                        // Playing may be reported before the audio clock begins to advance.
+                        // Measure that gap too, and keep the individual counters on failure.
+                        do {
+                            delay(100)
+                            instrumentation.runOnMainSync {
+                                val player = requireNotNull(lease).player
+                                position = player.currentPosition
+                                player.videoDecoderCounters?.let { counters ->
+                                    counters.ensureUpdated()
+                                    frames = counters.renderedOutputBufferCount
+                                    dropped = counters.droppedBufferCount
+                                }
+                            }
+                        } while ((position < 250 || frames < 2) && SystemClock.elapsedRealtime() - started < 2_000)
+                        val counters = " playingMs=$playingMs positionMs=$position rendered=$frames dropped=$dropped" +
+                            " observedAtMs=${SystemClock.elapsedRealtime() - playStart}"
+                        assertTrue("Playback stalled (sample $index)$counters", position > 0L && frames > 1)
+                        counters
+                    } else ""
                     val result = "sample=$index mime=${sample.mime} missing=${sample.missingMetadata} " +
-                        "freshPosterMs=$posterMs firstFrameMs=$playMs diskMs=$diskMs"
+                        "freshPosterMs=$posterMs firstFrameMs=$playMs diskMs=$diskMs$progress posterBackend=$backend"
                     Log.i("LibraryVideoCheck", result)
                     instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", "\n$result\n") })
                     assertTrue("Local first frame should arrive within two seconds (sample $index)", playMs < 2_000)

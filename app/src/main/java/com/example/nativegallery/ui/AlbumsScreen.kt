@@ -73,7 +73,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -689,8 +688,9 @@ fun AlbumsScreen(
                 label = "album layout change"
             ) { displayedLayout ->
             // An exiting layout must not replace the target layout's capture or scroll state.
-            val displayedListState = if (displayedLayout == layoutMode) listState else rememberLazyListState(
-                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            val displayedListState = if (displayedLayout == layoutMode) listState else remember(displayedLayout, listState) {
+                LazyListState(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            }
             CompositionLocalProvider(
                 LocalAlbumTransitionSources provides transitionSources.takeIf { displayedLayout == layoutMode },
                 LocalAlbumLayoutSharedMotion provides layoutTransitionScope?.let { AlbumLayoutSharedMotion(it, this) }

@@ -12,6 +12,11 @@ internal fun reviewSwipeDecision(distance: Float, width: Float, velocity: Float,
     else -> null
 }
 
+internal fun hasReviewablePhoto(items: List<MediaItem>, available: Set<String>): Boolean {
+    fun eligible(item: MediaItem) = item.type == MediaType.Photo && !item.isVideo && item.id in available
+    return items.any { if (it.burstItems.isEmpty()) eligible(it) else it.burstItems.any(::eligible) }
+}
+
 internal fun reviewablePhotos(items: List<MediaItem>): List<MediaItem> = items.flatMap {
     it.burstItems.ifEmpty { listOf(it) }
 }.filter { it.type == MediaType.Photo && !it.isVideo }.map {

@@ -1,15 +1,20 @@
 # Google Play Data Safety Draft
 
-This document is a release-owner checklist for Luma Nook 0.9.0. Confirm
+This document is a release-owner checklist for Photo Lane 0.9.76. Confirm
 every answer against the final Play bundle, Google's current definitions, and
 all included SDK versions before submission.
 
 ## Proposed Play Console disclosure
 
-Luma Nook does not upload photos, videos, media metadata, recognized text,
+Photo Lane does not upload photos, videos, media metadata, recognized text,
 or vault contents to the developer or Google. OCR inputs and results stay on the
 device. User-directed Android sharing sends selected media only to the user's
 chosen destination.
+
+Magic Eraser offers an optional 28 MB MI-GAN model download from Hugging
+Face. Check the download host and redirect services when reviewing network
+traffic. The model runs on the device. The download request contains no
+photo or brush data.
 
 The bundled Google ML Kit SDK does collect limited technical data for
 diagnostics and usage analytics. Disclose at least the categories that Google's

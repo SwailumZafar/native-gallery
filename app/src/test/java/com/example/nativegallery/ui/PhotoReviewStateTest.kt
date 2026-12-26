@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoReviewStateTest {
+    @Test fun albumPickerRequiresAVisiblePhotoOrBurstFrame() {
+        val video = photo("video").copy(type = MediaType.Video, isVideo = true)
+        val burst = photo("parent").copy(burstItems = listOf(photo("a"), photo("b")))
+        assertFalse(hasReviewablePhoto(listOf(video), setOf("video")))
+        assertFalse(hasReviewablePhoto(listOf(burst), setOf("parent")))
+        assertTrue(hasReviewablePhoto(listOf(video, burst), setOf("b")))
+        assertTrue(hasReviewablePhoto(listOf(photo("a")), setOf("a")))
+        assertFalse(hasReviewablePhoto(listOf(photo("a")), emptySet()))
+    }
+
     @Test fun switchingAlbumsPreservesOnlyTheirOwnDecisionsAndPrunesMissingPhotos() {
         val state = PhotoReviewState()
         state.selectAlbum("one")

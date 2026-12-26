@@ -27,7 +27,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import com.example.nativegallery.data.VideoFrameDecoder
 import com.example.nativegallery.data.videoThumbnailCandidateTimesUs
 import com.example.nativegallery.player.galleryVideoMediaSourceFactory
@@ -117,10 +119,18 @@ internal object VideoThumbnailDecoder {
         val player = try { ExoPlayer.Builder(context, galleryVideoRenderersFactory(context))
             .setLooper(applicationLooper)
             .setMediaSourceFactory(galleryVideoMediaSourceFactory(context, buildSeekIndex = false))
+            // Only a still frame is consumed. Avoid reading seconds of unused data
+            // from every file while the next visible tile waits for the surface.
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(250, 1_000, 0, 250)
+                .build())
             .build()
         } catch (error: Throwable) { surface.release(); throw error }
         return try {
             player.volume = 0f
+            // When a clip starts black, the closest keyframe is sufficient for
+            // the grid. Exact seeking can decode a long run of invisible frames.
+            player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()

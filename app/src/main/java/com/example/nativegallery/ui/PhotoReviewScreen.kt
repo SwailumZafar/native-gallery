@@ -188,7 +188,11 @@ internal fun PhotoReviewScreen(
             Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding().padding(20.dp)) {
                 Text("Choose an album", style = MaterialTheme.typography.titleLarge)
                 SearchPill(Modifier.padding(vertical = 12.dp), "Search albums", query, onQueryChange = { query = it })
-                val matches = remember(albums, query) { albums.filter { !it.isAllPhotos && !it.isHidden && it.name.contains(query.trim(), true) } }
+                val photoAlbums = remember(albums, albumMedia, available) {
+                    albums.filter { !it.isAllPhotos && !it.isHidden &&
+                        hasReviewablePhoto(albumMedia[it.id].orEmpty(), available.keys) }
+                }
+                val matches = remember(photoAlbums, query) { photoAlbums.filter { it.name.contains(query.trim(), true) } }
                 fun choose(id: String?) {
                     scope.launch {
                         sheet.hide()
@@ -208,7 +212,7 @@ internal fun PhotoReviewScreen(
                         if (entries.isNotEmpty()) AlbumOption(album.name, album.id, entries, state, ::choose)
                     }
                     if (matches.isEmpty() && !"All photos".contains(query.trim(), true)) item {
-                        Text("No matching albums", Modifier.padding(16.dp))
+                        Text("No matching photo albums", Modifier.padding(16.dp))
                     }
                 }
             }
