@@ -18,10 +18,15 @@ import java.io.InterruptedIOException
 
 /** Adds local-file seek fallbacks without replacing a healthy extractor-provided index. */
 @UnstableApi
-internal fun localVideoExtractorsFactory(): ExtractorsFactory {
+internal fun localVideoExtractorsFactory(posterOnly: Boolean = false): ExtractorsFactory {
     val defaults = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     return ExtractorsFactory {
-        arrayOf(
+        // On short MKVs a missing seek map otherwise costs a second prepare
+        // after a black first frame. FLV posters can use the stock extractor.
+        if (posterOnly) arrayOf(
+            IndexedMatroskaExtractor(maxScanBytes = 32L * 1024L * 1024L),
+            *defaults.createExtractors()
+        ) else arrayOf(
             IndexedFlvExtractor(),
             IndexedMatroskaExtractor(),
             *defaults.createExtractors()
@@ -151,7 +156,8 @@ internal class IndexedFlvExtractor(private val delegate: Extractor = FlvExtracto
 /** Builds a cluster map only after Media3 reports that a Matroska file is unseekable. */
 @UnstableApi
 internal class IndexedMatroskaExtractor(
-    private val delegate: Extractor = MatroskaExtractor(DefaultSubtitleParserFactory())
+    private val delegate: Extractor = MatroskaExtractor(DefaultSubtitleParserFactory()),
+    private val maxScanBytes: Long = Long.MAX_VALUE
 ) : Extractor {
     private var extractorOutput: ExtractorOutput? = null
     private var fallbackRequested = false
@@ -181,7 +187,7 @@ internal class IndexedMatroskaExtractor(
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
         if (fallbackRequested && !fallbackAttempted) {
-            if (input.length == C.LENGTH_UNSET.toLong()) {
+            if (input.length == C.LENGTH_UNSET.toLong() || input.length > maxScanBytes) {
                 fallbackAttempted = true
                 fallbackRequested = false
             } else if (input.position != 0L) {

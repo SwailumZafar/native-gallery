@@ -1135,9 +1135,6 @@ fun GalleryApp(
     var gallerySearchIndex by remember(searchableMedia, visibleAlbums, peopleAlbums, manualSearchRevision, searchScanRunning) {
         mutableStateOf<GallerySearchIndex?>(null)
     }
-    var gallerySearchResult by remember {
-        mutableStateOf<Pair<GallerySearchIndex, GallerySearchResult>?>(null)
-    }
     val normalizedSearchQuery = remember(gallerySearchQuery) {
         normalizeGallerySearchQuery(gallerySearchQuery)
     }
@@ -1167,37 +1164,15 @@ fun GalleryApp(
             "Some saved search results could not be loaded. Other results are still shown.", android.widget.Toast.LENGTH_LONG).show()
     }
 
-    LaunchedEffect(gallerySearchIndex, normalizedSearchQuery) {
-        if (normalizedSearchQuery.isBlank()) {
-            gallerySearchResult = null
-            return@LaunchedEffect
-        }
-        val index = gallerySearchIndex ?: run { gallerySearchResult = null; return@LaunchedEffect }
-        val result = withContext(Dispatchers.Default) {
-            index.search(normalizedSearchQuery)
-        }
-        gallerySearchResult = index to result
-    }
-
-    val currentSearchResult = gallerySearchResult
-        ?.takeIf { (index, result) -> index === gallerySearchIndex && result.normalizedQuery == normalizedSearchQuery }
-        ?.second
-    val searchedVisibleMedia = when {
-        normalizedSearchQuery.isBlank() -> visibleMedia
-        currentSearchResult != null -> currentSearchResult.mediaItems
-        else -> emptyList()
-    }
-    val searchedVisibleAlbums = when {
-        normalizedSearchQuery.isBlank() -> visibleAlbums
-        currentSearchResult != null -> currentSearchResult.albums
-        else -> emptyList()
-    }
-    val searchLoading = normalizedSearchQuery.isNotBlank() && currentSearchResult == null
-    val searchedPeopleGroups = remember(peopleGroups, peopleAlbums, normalizedSearchQuery, currentSearchResult) {
-        if (normalizedSearchQuery.isBlank()) peopleGroups else {
-            val matchedIds = currentSearchResult?.mediaItems?.mapTo(hashSetOf()) { it.id }.orEmpty()
+    val currentSearchResult = rememberGallerySearchResult(gallerySearchIndex, normalizedSearchQuery)
+    val searchedVisibleMedia = currentSearchResult?.mediaItems ?: visibleMedia
+    val searchedVisibleAlbums = currentSearchResult?.albums ?: visibleAlbums
+    val searchLoading = normalizedSearchQuery.isNotBlank() && currentSearchResult?.normalizedQuery != normalizedSearchQuery
+    val searchedPeopleGroups = remember(peopleGroups, peopleAlbums, currentSearchResult) {
+        if (currentSearchResult == null) peopleGroups else {
+            val matchedIds = currentSearchResult.mediaItems.mapTo(hashSetOf()) { it.id }
             val names = peopleAlbums.associate { it.id to normalizeGallerySearchQuery(it.name) }
-            val words = normalizedSearchQuery.split(Regex("\\s+"))
+            val words = currentSearchResult.normalizedQuery.split(Regex("\\s+"))
             peopleGroups.filter { group -> group.photos.any { it.id in matchedIds } || words.all { names[group.id].orEmpty().contains(it) } }
         }
     }
@@ -3631,6 +3606,7 @@ fun GalleryApp(
                                 onRestoreDeleted = ::restoreDeletedMediaItems,
                                 onDeleteForever = ::deleteDeletedMediaItems,
                                 backEnabled = photoReviewHandlesBack,
+                                videoOptions = ReviewVideoOptions(settings.autoplayVideos, settings.startVideosMuted, settings.loopVideos),
                                 viewerStyle = settings.viewerTransitionStyle
                             )
                             GalleryDestination.UsefulScreenshots -> UsefulScreenshotsScreen(
@@ -5106,7 +5082,7 @@ private fun GalleryMenuScreen(
                 GalleryMenuRow(
                     icon = Icons.Filled.Swipe,
                     label = "Swipe review",
-                    description = "Mark photos to keep or trash, then confirm",
+                    description = "Mark photos and videos to keep or trash, then confirm",
                     onClick = onOpenPhotoReview,
                     showDivider = true
                 )
@@ -5988,10 +5964,11 @@ private fun ReferenceMediaOpenOverlay(
         } else {
             GalleryMotion.MediaOpenDamping
         }
-        val stiffness = if (viewerTransitionStyle == ViewerTransitionStyle.Fast) {
-            GalleryMotion.MediaOpenStiffnessFast
-        } else {
-            GalleryMotion.MediaOpenStiffness
+        val stiffness = when {
+            viewerTransitionStyle == ViewerTransitionStyle.Fast -> GalleryMotion.MediaOpenStiffnessFast
+            // Video playback takes over the surface as soon as this spring ends.
+            transition.mediaItem.isVideo -> 720f
+            else -> GalleryMotion.MediaOpenStiffness
         }
         progress.animateTo(
             targetValue = 1f,

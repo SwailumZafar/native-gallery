@@ -482,7 +482,7 @@ fun AlbumsScreen(
 
     val cardInteraction = AlbumCardInteraction(
         enabled = reorderEnabled,
-        suppressPlacementAnimation = suppressPlacementAnimation,
+        suppressPlacementAnimation = suppressPlacementAnimation || searchQuery.isNotBlank(),
         pinnedAlbumId = arrangementState.pinnedAlbumId,
         draggedAlbumId = draggedAlbumId,
         dropTargetAlbumId = dropTargetAlbumId,

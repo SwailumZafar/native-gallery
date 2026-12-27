@@ -3,7 +3,6 @@ package com.example.nativegallery.ui
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import com.example.nativegallery.model.MediaItem
-import com.example.nativegallery.model.MediaType
 import kotlin.math.abs
 
 internal fun reviewSwipeDecision(distance: Float, width: Float, velocity: Float, minimumTravel: Float): Boolean? = when {
@@ -12,17 +11,26 @@ internal fun reviewSwipeDecision(distance: Float, width: Float, velocity: Float,
     else -> null
 }
 
-internal fun hasReviewablePhoto(items: List<MediaItem>, available: Set<String>): Boolean {
-    fun eligible(item: MediaItem) = item.type == MediaType.Photo && !item.isVideo && item.id in available
+internal fun hasReviewableMedia(items: List<MediaItem>, available: Set<String>): Boolean {
+    fun eligible(item: MediaItem) = item.id in available
     return items.any { if (it.burstItems.isEmpty()) eligible(it) else it.burstItems.any(::eligible) }
 }
 
-internal fun reviewablePhotos(items: List<MediaItem>): List<MediaItem> = items.flatMap {
+internal fun reviewableMedia(items: List<MediaItem>): List<MediaItem> = items.flatMap {
     it.burstItems.ifEmpty { listOf(it) }
-}.filter { it.type == MediaType.Photo && !it.isVideo }.map {
+}.map {
     // Review every burst frame independently; a swipe must never discard unseen frames.
     if (it.isBurst || it.burstItems.isNotEmpty()) it.copy(isBurst = false, burstItems = emptyList(), burstCount = 1) else it
 }.distinctBy { it.id }
+
+internal fun reviewCountLabel(items: List<MediaItem>): String {
+    val noun = when {
+        items.none { it.isVideo } -> "photo"
+        items.all { it.isVideo } -> "video"
+        else -> "item"
+    }
+    return "${items.size} $noun" + if (items.size == 1) "" else "s"
+}
 
 internal data class PhotoReviewChoice(val id: String, val keep: Boolean)
 

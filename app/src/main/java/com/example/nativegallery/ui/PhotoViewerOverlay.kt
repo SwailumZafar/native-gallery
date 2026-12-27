@@ -907,7 +907,7 @@ fun PhotoViewerOverlay(
                     },
                     mediaItem = pageItem,
                     isActive = page == currentPageForState,
-                    isViewerDragging = isViewerDragging || closeRequested,
+                    isViewerDragging = isViewerDragging || pagerState.isScrollInProgress || closeRequested,
                     dismissCornerRadius = { if (page == currentPageForState) 28.dp * currentDismissFraction.value else 0.dp },
                     dismissElevation = { if (page == currentPageForState) 22.dp * currentDismissFraction.value else 0.dp },
                     controlsVisible = controlsVisible,
@@ -2835,7 +2835,7 @@ private fun ViewerVideoPlayer(
         isActive,
         isViewerDragging,
         isPrepared,
-        presentationReady,
+        hasRenderedFirstFrame,
         foregroundPlaybackAllowed,
         lifecycleOwner.lifecycle.currentState
     ) {
@@ -2843,12 +2843,13 @@ private fun ViewerVideoPlayer(
 
         val shouldPlay = shouldVideoPlaybackRun(
             isActive = isActive && !isViewerDragging,
-            isPrepared = isPrepared && presentationReady,
+            isPrepared = isPrepared && hasRenderedFirstFrame,
             foregroundPlaybackAllowed = foregroundPlaybackAllowed,
             lifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         )
         if (shouldPlay && !player.isPlaying) {
-            com.example.nativegallery.ui.components.GalleryImageWorkScheduler.awaitIdle()
+            // The active surface already has a frame. Let playback begin during
+            // the geometry handoff instead of waiting for unrelated grid work.
             player.play()
         } else if (!shouldPlay && player.isPlaying) {
             player.pause()
@@ -3347,7 +3348,7 @@ internal fun shouldPreferHardwareAvcDecoder(hardware: String, mimeType: String):
 }
 
 @Composable
-private fun ViewerVideoSeekSlider(
+internal fun ViewerVideoSeekSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
@@ -3849,7 +3850,7 @@ private fun positionDistance(position: Offset, centroid: Offset): Float {
     return sqrt(x * x + y * y)
 }
 
-private fun formatPlaybackTime(timeMs: Int): String {
+internal fun formatPlaybackTime(timeMs: Int): String {
     val totalSeconds = (timeMs.coerceAtLeast(0) / 1000)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

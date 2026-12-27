@@ -51,6 +51,7 @@ internal fun ReviewChoices(
     state: PhotoReviewState,
     available: Map<String, MediaItem>,
     viewerStyle: ViewerTransitionStyle,
+    videoOptions: ReviewVideoOptions,
     onBack: () -> Unit,
     onOpenTrash: () -> Unit,
     onTrash: (List<MediaItem>) -> Unit,
@@ -74,7 +75,7 @@ internal fun ReviewChoices(
         .onGloballyPositioned { origin = it.boundsInWindow().topLeft }) {
         Column(Modifier.fillMaxSize().then(if (preview != null) Modifier.clearAndSetSemantics { } else Modifier)) {
             GalleryScreenHeader("Review choices", onBack,
-                subtitle = if (state.choices.isEmpty()) "No photos to review" else "Tap to preview or reassign",
+                subtitle = if (state.choices.isEmpty()) "No items to review" else "Tap to preview or reassign",
                 trailingContent = {
                     ChoiceLayoutMenu(mode) { mode = it }
                     IconButton(onOpenTrash) { Icon(Icons.Default.DeleteOutline, "Open Gallery trash") }
@@ -112,7 +113,7 @@ internal fun ReviewChoices(
                         Icon(if (keep) Icons.Default.CheckCircleOutline else Icons.Default.DeleteOutline,
                             null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
-                        Text(if (keep) "No kept photos" else "Nothing marked for trash",
+                        Text(if (keep) "No kept items" else "Nothing marked for trash",
                             style = MaterialTheme.typography.titleMedium)
                     }
                 } else BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
@@ -144,7 +145,7 @@ internal fun ReviewChoices(
             }
             AnimatedVisibility(!showKept && marked.isNotEmpty()) {
                 Column(Modifier.padding(vertical = 8.dp)) {
-                    Text("Marked photos stay in your library until you confirm.",
+                    Text("Marked items stay in your library until you confirm.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Button({ onTrash(marked) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -157,12 +158,12 @@ internal fun ReviewChoices(
                 }
             }
             TextButton(onBack, Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                Text(if (!state.reviewing || state.current == null) "Back to photos" else "Continue reviewing")
+                Text(if (!state.reviewing || state.current == null) "Back to selection" else "Continue reviewing")
             }
         }
         if (preview != null && items.isNotEmpty()) {
             val grid = if (showKept) keptScroll else markedScroll
-            ChoiceViewer(items, preview, showKept, active, viewerStyle, mode.columns, grid,
+            ChoiceViewer(items, preview, showKept, active, viewerStyle, videoOptions, mode.columns, grid,
                 tile = { id -> tileBounds[id]?.translate(-origin) },
                 onReady = { heroReady = true },
                 onPage = { previewId = it },
@@ -194,7 +195,7 @@ private fun ChoiceLayoutMenu(mode: AlbumDetailGridMode, select: (AlbumDetailGrid
 @Composable
 private fun ChoiceViewer(
     group: List<MediaItem>, selected: String, kept: Boolean, active: Boolean,
-    style: ViewerTransitionStyle, columns: Int, grid: LazyGridState,
+    style: ViewerTransitionStyle, videoOptions: ReviewVideoOptions, columns: Int, grid: LazyGridState,
     tile: (String) -> Rect?, onReady: () -> Unit, onPage: (String) -> Unit, onClosed: (String?) -> Unit
 ) {
     val pager = rememberPagerState(initialPage = group.indexOfFirst { it.id == selected }.coerceAtLeast(0)) { group.size }
@@ -240,12 +241,13 @@ private fun ChoiceViewer(
     }
     val animating by remember { derivedStateOf { progress.isRunning || progress.value < 1f } }
     val moving = closing || animating
+    val video = rememberReviewVideo(current, videoOptions, active && !moving && !pager.isScrollInProgress)
     val backdrop = { GalleryMotion.smoothstep(.05f, .72f, progress.value) * (1f - pull() * 1.8f) }
     val chromeAlpha = { GalleryMotion.smoothstep(.65f, 1f, progress.value) * (1f - pull() * 2f) }
     Box(Modifier.fillMaxSize().testTag("choice-preview")
         .onGloballyPositioned { root = it.boundsInWindow().topLeft }
         .draggable(rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
-            Orientation.Vertical, enabled = !zoomed && !moving && !returning,
+            Orientation.Vertical, enabled = !current.isVideo && !zoomed && !moving && !returning,
             onDragStopped = { velocity ->
                 if (pull() > .15f || (velocity > 1200f && pull() > .025f)) close()
                 else scope.launch {
@@ -271,7 +273,14 @@ private fun ChoiceViewer(
                 },
                 pageSpacing = 12.dp, userScrollEnabled = !moving && !zoomed,
                 key = { group[it].id }) { index ->
-                ChoicePhoto(group[index]) { if (pager.currentPage == index) zoomed = it }
+                when {
+                    video != null && group[index].id == video.item.id -> ReviewVideoSurface(video)
+                    group[index].isVideo -> ReviewImage(group[index], Modifier.fillMaxSize())
+                    else -> ChoicePhoto(group[index]) { if (pager.currentPage == index) zoomed = it }
+                }
+            }
+            if (video != null) Box(Modifier.graphicsLayer { alpha = chromeAlpha() }) {
+                ReviewVideoControls(video)
             }
             FilledTonalButton({ close(true) },
                 Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp)
@@ -279,7 +288,7 @@ private fun ChoiceViewer(
                 enabled = active && !closing && !pager.isScrollInProgress) {
                 Icon(if (kept) Icons.Default.DeleteOutline else Icons.Default.Check, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (kept) "Mark for trash" else "Keep photo")
+                Text(if (kept) "Mark for trash" else if (current.isVideo) "Keep video" else "Keep photo")
             }
         }
         if (moving && viewport != Rect.Zero) {
@@ -288,7 +297,8 @@ private fun ChoiceViewer(
             val bitmap = remember(current.id, closing) { DisplayedBitmapCache.get(current.contentUri) ?: DisplayedBitmapCache.get(current.previewUri) }
             ReferenceMediaHeroFrame(current, target, end, progress = { progress.value }, backdropAlpha = { 0f },
                 cornerRadius = { ((if (columns <= 2) 16f else 8f) * (1f - progress.value)).dp },
-                initialBitmap = bitmap, thumbnailSize = 1600, loadQuality = ImageLoadQuality.HighQuality,
+                initialBitmap = bitmap, thumbnailSize = if (current.isVideo) 384 else 1600,
+                loadQuality = if (current.isVideo) ImageLoadQuality.Thumbnail else ImageLoadQuality.HighQuality,
                 cachedOnly = false, modifier = Modifier.testTag("choice-transition").graphicsLayer {
                     alpha = 1f - GalleryMotion.smoothstep(.96f, 1f, progress.value)
                 })

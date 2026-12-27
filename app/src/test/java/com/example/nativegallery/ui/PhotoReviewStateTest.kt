@@ -5,14 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoReviewStateTest {
-    @Test fun albumPickerRequiresAVisiblePhotoOrBurstFrame() {
+    @Test fun albumPickerRequiresAVisibleVideoPhotoOrBurstFrame() {
         val video = photo("video").copy(type = MediaType.Video, isVideo = true)
         val burst = photo("parent").copy(burstItems = listOf(photo("a"), photo("b")))
-        assertFalse(hasReviewablePhoto(listOf(video), setOf("video")))
-        assertFalse(hasReviewablePhoto(listOf(burst), setOf("parent")))
-        assertTrue(hasReviewablePhoto(listOf(video, burst), setOf("b")))
-        assertTrue(hasReviewablePhoto(listOf(photo("a")), setOf("a")))
-        assertFalse(hasReviewablePhoto(listOf(photo("a")), emptySet()))
+        assertTrue(hasReviewableMedia(listOf(video), setOf("video")))
+        assertFalse(hasReviewableMedia(listOf(burst), setOf("parent")))
+        assertTrue(hasReviewableMedia(listOf(video, burst), setOf("b")))
+        assertTrue(hasReviewableMedia(listOf(photo("a")), setOf("a")))
+        assertFalse(hasReviewableMedia(listOf(photo("a")), emptySet()))
     }
 
     @Test fun switchingAlbumsPreservesOnlyTheirOwnDecisionsAndPrunesMissingPhotos() {
@@ -84,10 +84,12 @@ class PhotoReviewStateTest {
         assertEquals(1,state.queue.size)
         assertEquals(1,state.kept)
     }
-    @Test fun burstFramesAreReviewedSeparatelyAndVideosAreExcluded() {
+    @Test fun burstFramesAreReviewedSeparatelyAndVideosAreIncluded() {
         val burst=photo("a").copy(isBurst=true,burstItems=listOf(photo("a"),photo("b")))
-        val items=reviewablePhotos(listOf(burst,photo("a"),photo("video").copy(type=MediaType.Video,isVideo=true)))
-        assertEquals(listOf("a","b"),items.map { it.id })
+        val items=reviewableMedia(listOf(burst,photo("a"),photo("video").copy(type=MediaType.Video,isVideo=true)))
+        assertEquals(listOf("a","b","video"),items.map { it.id })
+        assertEquals("3 items", reviewCountLabel(items))
+        assertEquals("1 video", reviewCountLabel(items.takeLast(1)))
         assertTrue(items.all { !it.isBurst && it.burstItems.isEmpty() })
     }
 }

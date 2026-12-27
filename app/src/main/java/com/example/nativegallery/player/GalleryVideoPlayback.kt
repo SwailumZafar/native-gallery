@@ -10,19 +10,16 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
 import com.example.nativegallery.data.AviHeaderFixingDataSource
 import java.util.Locale
 
-/** Keep AVI repair for both paths. A poster does not need the full-file FLV/MKV
- * seek-index rebuild used by the interactive viewer. */
+/** Keep the AVI header fix for both uses. Only playback needs unrestricted index scans. */
 @OptIn(UnstableApi::class)
 internal fun galleryVideoMediaSourceFactory(
     context: Context, buildSeekIndex: Boolean = true
 ): DefaultMediaSourceFactory {
     val upstream = DefaultDataSource.Factory(context)
-    val extractors = if (buildSeekIndex) localVideoExtractorsFactory()
-        else DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+    val extractors = localVideoExtractorsFactory(posterOnly = !buildSeekIndex)
     return DefaultMediaSourceFactory(context, extractors)
         .setDataSourceFactory(DataSource.Factory {
             AviHeaderFixingDataSource(upstream.createDataSource())

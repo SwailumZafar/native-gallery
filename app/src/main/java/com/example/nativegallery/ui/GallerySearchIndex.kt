@@ -1,14 +1,36 @@
 package com.example.nativegallery.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal data class GallerySearchResult(
     val normalizedQuery: String,
     val mediaItems: List<MediaItem>,
     val albums: List<Album>
 )
+
+/** Keep the last complete rows between keystrokes. Clear synchronously on an
+ * empty query or a changed library, including permission and visibility changes. */
+@Composable
+internal fun rememberGallerySearchResult(index: GallerySearchIndex?, query: String): GallerySearchResult? {
+    if (index == null || query.isBlank()) return null
+    var result by remember(index) { mutableStateOf<GallerySearchResult?>(null) }
+    LaunchedEffect(index, query) {
+        delay(115L)
+        result = withContext(Dispatchers.Default) { index.search(query) }
+    }
+    return result
+}
 
 internal class GallerySearchIndex private constructor(
     private val mediaDocuments: List<MediaSearchDocument>,

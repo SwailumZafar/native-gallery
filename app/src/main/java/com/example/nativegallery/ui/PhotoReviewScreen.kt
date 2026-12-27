@@ -55,13 +55,21 @@ internal fun PhotoReviewScreen(
     onRestoreDeleted: (List<RecentlyDeletedMedia>) -> Unit = {},
     onDeleteForever: (List<RecentlyDeletedMedia>) -> Unit = {},
     backEnabled: Boolean = true,
-    viewerStyle: ViewerTransitionStyle = ViewerTransitionStyle.Normal
+    viewerStyle: ViewerTransitionStyle = ViewerTransitionStyle.Normal,
+    videoOptions: ReviewVideoOptions = ReviewVideoOptions()
 ) {
-    val photos = remember(media) { reviewablePhotos(media) }
-    val available = remember(photos) { photos.associateBy { it.id } }
+    val itemsToReview = remember(media) { reviewableMedia(media) }
+    val allTitle = remember(itemsToReview) {
+        when {
+            itemsToReview.none { it.isVideo } -> "All photos"
+            itemsToReview.all { it.isVideo } -> "All videos"
+            else -> "All photos and videos"
+        }
+    }
+    val available = remember(itemsToReview) { itemsToReview.associateBy { it.id } }
     LaunchedEffect(available, libraryReady) { if (libraryReady) state.prune(available.keys) }
-    val scoped = remember(photos, albumMedia, state.albumId) {
-        if (state.albumId == null) photos else reviewablePhotos(albumMedia[state.albumId].orEmpty()).filter { it.id in available }
+    val scoped = remember(itemsToReview, albumMedia, state.albumId) {
+        if (state.albumId == null) itemsToReview else reviewableMedia(albumMedia[state.albumId].orEmpty()).filter { it.id in available }
     }
     var albumPicker by remember { mutableStateOf(false) }
     var showChoices by rememberSaveable { mutableStateOf(false) }
@@ -105,13 +113,13 @@ internal fun PhotoReviewScreen(
             title = "Gallery trash"
         )
         ReviewPage.Choices -> choicePages.SaveableStateProvider(resultKey) {
-            ReviewChoices(state, available, viewerStyle, onBack = ::back, onOpenTrash = { trashOpen = true },
+            ReviewChoices(state, available, viewerStyle, videoOptions, onBack = ::back, onOpenTrash = { trashOpen = true },
                 onTrash = onTrash, active = page == ReviewPage.Choices && backEnabled)
         }
         ReviewPage.Session -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().padding(horizontal = 16.dp)) {
         GalleryScreenHeader("Swipe review", ::back, subtitle = if (state.reviewing)
-            "${state.choices.size} of ${state.queue.size} reviewed" else "Choose an album or select photos",
+            "${state.choices.size} of ${state.queue.size} reviewed" else "Choose an album or select items",
             trailingContent = {
                 if (state.reviewing) IconButton({ state.undo() }, enabled = state.choices.isNotEmpty() && !state.busy) {
                     Icon(Icons.AutoMirrored.Filled.Undo, "Undo last choice")
@@ -131,32 +139,28 @@ internal fun PhotoReviewScreen(
             (fadeIn(tween(180)) + slideInHorizontally(spring(.86f,400f)) { it / 12 }) togetherWith fadeOut(tween(140, delayMillis = 80))
         }, label = "review stage") { reviewing ->
             if (!reviewing) Column(Modifier.fillMaxSize()) {
-                val title = albums.firstOrNull { it.id == state.albumId }?.name ?: "All photos"
+                val title = albums.firstOrNull { it.id == state.albumId }?.name ?: allTitle
                 Surface(Modifier.fillMaxWidth().padding(vertical = 12.dp).bouncyClickable { albumPicker = true },
                     color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp)) {
                     ReviewAlbumRow(title, scoped, state.progressIn(state.albumId), picker = false)
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (state.selectedIds.isEmpty()) "Select photos or review the whole album" else "${selected.size} selected",
+                    Text(if (state.selectedIds.isEmpty()) "Select items or review the whole album" else "${selected.size} selected",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f))
                     if (state.selectedIds.isNotEmpty()) TextButton({ state.selectedIds = emptySet() }) { Text("Clear") }
                 }
-                if (scoped.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Text("No photos in this album") }
+                if (scoped.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Text("This album is empty") }
                 else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f).testTag("review-selection"),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(scoped, key = { it.id }) { item ->
-                        Box {
-                            MediaThumbnail(item, Modifier.aspectRatio(1f).testTag("review-select-${item.id}"),
-                                cornerRadius = 12.dp, selected = item.id in state.selectedIds, onClick = { state.toggle(item.id) })
-                            if (item.id in state.selectedIds) Icon(Icons.Default.CheckCircle, "Selected",
-                                Modifier.align(Alignment.TopEnd).padding(6.dp), tint = MaterialTheme.colorScheme.primary)
-                        }
+                        MediaThumbnail(item, Modifier.aspectRatio(1f).testTag("review-select-${item.id}"),
+                            cornerRadius = 12.dp, selected = item.id in state.selectedIds, onClick = { state.toggle(item.id) })
                     }
                 }
                 Button({ if (state.choices.isEmpty()) { choicePages.removeState(resultKey); state.begin(selected) } else replaceSession = true }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp)) {
-                    AnimatedContent(selected.size, label = "review count") { count ->
-                        Text("Review $count ${if (count == 1) "photo" else "photos"}")
+                    AnimatedContent(remember(selected) { reviewCountLabel(selected) }, label = "review count") {
+                        Text("Review $it")
                     }
                 }
             } else Column(Modifier.fillMaxSize()) {
@@ -165,7 +169,8 @@ internal fun PhotoReviewScreen(
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     gapSize = 0.dp, drawStopIndicator = {})
                 if (state.current != null || state.exitingCount > 0) {
-                    PhotoReviewDeck(state, Modifier.weight(1f))
+                    PhotoReviewDeck(state, Modifier.weight(1f), videoOptions,
+                        active = backEnabled && page == ReviewPage.Session && state.reviewing)
                 } else Spacer(Modifier.weight(1f))
             }
         }
@@ -176,7 +181,7 @@ internal fun PhotoReviewScreen(
     if (replaceSession) AlertDialog(
         onDismissRequest = { replaceSession = false },
         title = { Text("Start a new review?") },
-        text = { Text("Your previous choices will be cleared. No photos will be moved to trash.") },
+        text = { Text("Your previous choices will be cleared. Nothing will be moved to trash.") },
         confirmButton = { TextButton({ replaceSession = false; choicePages.removeState(resultKey); state.begin(selected) }) { Text("Start new review") } },
         dismissButton = { TextButton({ replaceSession = false }) { Text("Cancel") } }
     )
@@ -188,11 +193,11 @@ internal fun PhotoReviewScreen(
             Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding().padding(20.dp)) {
                 Text("Choose an album", style = MaterialTheme.typography.titleLarge)
                 SearchPill(Modifier.padding(vertical = 12.dp), "Search albums", query, onQueryChange = { query = it })
-                val photoAlbums = remember(albums, albumMedia, available) {
+                val reviewAlbums = remember(albums, albumMedia, available) {
                     albums.filter { !it.isAllPhotos && !it.isHidden &&
-                        hasReviewablePhoto(albumMedia[it.id].orEmpty(), available.keys) }
+                        hasReviewableMedia(albumMedia[it.id].orEmpty(), available.keys) }
                 }
-                val matches = remember(photoAlbums, query) { photoAlbums.filter { it.name.contains(query.trim(), true) } }
+                val matches = remember(reviewAlbums, query) { reviewAlbums.filter { it.name.contains(query.trim(), true) } }
                 fun choose(id: String?) {
                     scope.launch {
                         sheet.hide()
@@ -201,18 +206,18 @@ internal fun PhotoReviewScreen(
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if ("All photos".contains(query.trim(), true)) item {
-                        AlbumOption("All photos", null, photos, state, ::choose)
+                    if (allTitle.contains(query.trim(), true)) item {
+                        AlbumOption(allTitle, null, itemsToReview, state, ::choose)
                     }
                     items(matches, key = { it.id }) { album ->
                         val candidates = albumMedia[album.id].orEmpty()
                         val entries = remember(candidates, available) {
-                            reviewablePhotos(candidates).filter { it.id in available }
+                            reviewableMedia(candidates).filter { it.id in available }
                         }
                         if (entries.isNotEmpty()) AlbumOption(album.name, album.id, entries, state, ::choose)
                     }
-                    if (matches.isEmpty() && !"All photos".contains(query.trim(), true)) item {
-                        Text("No matching photo albums", Modifier.padding(16.dp))
+                    if (matches.isEmpty() && !allTitle.contains(query.trim(), true)) item {
+                        Text("No matching albums", Modifier.padding(16.dp))
                     }
                 }
             }
@@ -221,27 +226,28 @@ internal fun PhotoReviewScreen(
 }
 
 @Composable
-private fun AlbumOption(title: String, id: String?, photos: List<MediaItem>, state: PhotoReviewState, choose: (String?) -> Unit) {
+private fun AlbumOption(title: String, id: String?, itemsToReview: List<MediaItem>, state: PhotoReviewState, choose: (String?) -> Unit) {
     val selected = state.albumId == id
     Surface(Modifier.fillMaxWidth().bouncyClickable { choose(id) }, shape = RoundedCornerShape(18.dp),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
-        ReviewAlbumRow(title, photos, state.progressIn(id), picker = true, selected = selected)
+        ReviewAlbumRow(title, itemsToReview, state.progressIn(id), picker = true, selected = selected)
     }
 }
 
 @Composable
-private fun ReviewAlbumRow(title: String, photos: List<MediaItem>, progress: Pair<Int, Int>?,
+private fun ReviewAlbumRow(title: String, itemsToReview: List<MediaItem>, progress: Pair<Int, Int>?,
     picker: Boolean, selected: Boolean = false) {
     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        val cover = photos.firstOrNull()
+        val cover = itemsToReview.firstOrNull()
         if (cover != null) GalleryImage(cover.imageRes, cover.contentUri ?: cover.previewUri, "Cover for $title",
-            Modifier.size(if (picker) 60.dp else 48.dp), cornerRadius = 12.dp, thumbnailSize = 256,
+            Modifier.size(if (picker) 60.dp else 48.dp), cornerRadius = 12.dp, thumbnailSize = if (cover.isVideo) 384 else 256,
+            isVideo = mediaThumbnailIsVideo(cover), preferMedia3 = preferMedia3Poster(cover),
             cacheRevision = mediaThumbnailCacheRevision(cover), animateImageChanges = true)
         else Icon(Icons.Default.PhotoAlbum, null, Modifier.size(48.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (progress != null) "${progress.first} of ${progress.second} reviewed"
-                else "${photos.size} ${if (photos.size == 1) "photo" else "photos"}",
+                else remember(itemsToReview) { reviewCountLabel(itemsToReview) },
                 style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f))
             if (progress != null) LinearProgressIndicator(progress = { progress.first.toFloat() / progress.second },
                 modifier = Modifier.fillMaxWidth().height(3.dp), gapSize = 0.dp, drawStopIndicator = {})
@@ -258,7 +264,7 @@ private class ReviewActions {
 }
 
 @Composable
-private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
+private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier, videoOptions: ReviewVideoOptions, active: Boolean) {
     val scope = rememberCoroutineScope()
     val flights = remember { mutableStateListOf<ReviewFlight>() }
     val actions = remember { ReviewActions() }
@@ -270,6 +276,7 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
         val width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         Column(Modifier.fillMaxSize()) {
             val current = state.current
+            val video = rememberReviewVideo(current, videoOptions, active)
             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)), Alignment.Center) {
                 if (current != null) key(current.id) {
                     val motion = remember { Animatable(0f) }
@@ -326,7 +333,7 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
                         }, onDragStopped = { velocity ->
                             finish(reviewSwipeDecision(raw, width, velocity, minimumTravel))
                         }).testTag("review-current")) {
-                        ReviewImage(current, Modifier.fillMaxSize())
+                        if (video != null) ReviewVideoSurface(video) else ReviewImage(current, Modifier.fillMaxSize())
                         val x = if (dragging) raw else motion.value
                         val reveal = (abs(x) / (width * .22f)).coerceIn(0f, 1f)
                         Surface(Modifier.align(if (x > 0f) Alignment.TopStart else Alignment.TopEnd).padding(16.dp).graphicsLayer { alpha = reveal },
@@ -346,6 +353,7 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
                     }.testTag("review-outgoing-${flight.item.id}"))
                 } }
             }
+            if (video != null) ReviewVideoControls(video)
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp).testTag("review-actions"), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 OutlinedButton({ actions.trash?.invoke() }, Modifier.weight(1f).height(52.dp), enabled = !state.busy && state.current != null) { Icon(Icons.Default.DeleteOutline,null); Spacer(Modifier.width(8.dp)); Text("Trash") }
                 FilledTonalButton({ actions.keep?.invoke() }, Modifier.weight(1f).height(52.dp), enabled = !state.busy && state.current != null) { Icon(Icons.Default.Check,null); Spacer(Modifier.width(8.dp)); Text("Keep") }
@@ -356,9 +364,11 @@ private fun PhotoReviewDeck(state: PhotoReviewState, modifier: Modifier) {
 
 @Composable
 internal fun ReviewImage(item: MediaItem, modifier: Modifier) {
-    GalleryImage(item.imageRes, item.contentUri ?: item.previewUri, "Photo to review", modifier,
-        cornerRadius = 18.dp, contentScale = ContentScale.Fit, thumbnailSize = 1600,
-        loadQuality = ImageLoadQuality.HighQuality, backgroundColor = Color.Black,
+    GalleryImage(item.imageRes, item.contentUri ?: item.previewUri, if (item.isVideo) "Video to review" else "Photo to review", modifier,
+        cornerRadius = 18.dp, contentScale = ContentScale.Fit, thumbnailSize = if (item.isVideo) 384 else 1600,
+        isVideo = mediaThumbnailIsVideo(item), preferMedia3 = preferMedia3Poster(item),
+        loadQuality = if (item.isVideo) ImageLoadQuality.Thumbnail else ImageLoadQuality.HighQuality,
+        backgroundColor = Color.Black,
         cacheRevision = com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(item),
         initialBitmap = remember(item.id) {
             com.example.nativegallery.ui.components.DisplayedBitmapCache.get(item.contentUri ?: item.previewUri)

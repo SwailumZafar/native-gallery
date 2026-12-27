@@ -52,6 +52,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
+/** AVI often starts on a black keyframe. Aim just past the intro on the first
+ * prepare, while the extractor still has its native index. */
+internal fun firstPosterPositionMs(mime: String?): Long = when (mime?.lowercase()) {
+    "video/avi", "video/x-msvideo", "video/msvideo", "video/vnd.avi" -> 2_000L
+    else -> 0L
+}
+
 /** A last resort for containers supported by Media3 but not Android's metadata retriever. */
 @OptIn(UnstableApi::class)
 internal object VideoThumbnailDecoder {
@@ -65,6 +72,14 @@ internal object VideoThumbnailDecoder {
     private val foreground = MutableStateFlow(false)
     private val interactionBlocked = MutableStateFlow(true)
     private val decoderMutex = Mutex()
+    // Confined to workerHandler. A row of uncached videos shares the player
+    // infrastructure, never a surface, source or thumbnail from another clip.
+    private var idlePlayer: ExoPlayer? = null
+    private val releaseIdlePlayer = Runnable {
+        val player = idlePlayer
+        idlePlayer = null
+        player?.release()
+    }
     private val readiness = combine(texture, foreground, interactionBlocked) { view, resumed, blocked ->
         view?.takeIf { resumed && !blocked }
     }
@@ -116,7 +131,14 @@ internal object VideoThumbnailDecoder {
         val surface = withContext(Dispatchers.Main.immediate) {
             view.surfaceTexture?.takeIf { view.isAvailable }?.let(::Surface)
         } ?: return null
-        val player = try { ExoPlayer.Builder(context, galleryVideoRenderersFactory(context))
+        return renderPoster(context, uri, surface, maxSide)
+    }
+
+    /** Called sequentially on the decoder looper. Consumes and releases the surface. */
+    internal suspend fun renderPoster(context: Context, uri: Uri, surface: Surface, maxSide: Int): Bitmap? {
+        check(android.os.Looper.myLooper() === applicationLooper)
+        workerHandler.removeCallbacks(releaseIdlePlayer)
+        val player = try { idlePlayer?.also { idlePlayer = null } ?: ExoPlayer.Builder(context, galleryVideoRenderersFactory(context))
             .setLooper(applicationLooper)
             .setMediaSourceFactory(galleryVideoMediaSourceFactory(context, buildSeekIndex = false))
             // Only a still frame is consumed. Avoid reading seconds of unused data
@@ -126,6 +148,7 @@ internal object VideoThumbnailDecoder {
                 .build())
             .build()
         } catch (error: Throwable) { surface.release(); throw error }
+        var reusable = false
         return try {
             player.volume = 0f
             // When a clip starts black, the closest keyframe is sufficient for
@@ -135,29 +158,49 @@ internal object VideoThumbnailDecoder {
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()
             player.setVideoSurface(surface)
+            val sourceItem = MediaItem.fromUri(uri)
+            var startMs = firstPosterPositionMs(runCatching { context.contentResolver.getType(uri) }.getOrNull())
+            // Media3 renders one frame while paused. There is no need to
+            // wait for a playback buffer or decode subsequent frames.
+            player.playWhenReady = false
             if (!awaitFrame(player, timeoutMs = 1_200L) {
-                    player.setMediaItem(MediaItem.fromUri(uri))
-                    player.playWhenReady = true
+                    player.setMediaItem(sourceItem, startMs)
                     player.prepare()
                 }
-            ) return null
+            ) {
+                // A short clip or an inaccurate index can end before the requested frame.
+                if (startMs == 0L) return null
+                startMs = 0L
+                if (!awaitFrame(player, 850L) {
+                        player.setMediaItem(sourceItem)
+                        player.prepare()
+                    }) return null
+            }
 
+            reusable = true
             val durationMs = player.duration.takeIf { it > 0L } ?: 0L
             val candidates = videoThumbnailCandidateTimesUs(durationMs)
                 .filter { it >= 0L }.distinct().take(4)
             var bestFrame: Bitmap? = null
             var bestLuminance = -1.0
-            for ((index, positionUs) in (listOf(0L) + candidates).distinct().withIndex()) {
-                if (index > 0 && !awaitFrame(player) {
+            for ((index, positionUs) in (listOf(startMs * 1_000L) + candidates).distinct().withIndex()) {
+                // Two sync-point requests can resolve to the same keyframe.
+                // A no-op seek produces no new first-frame callback. Bound that
+                // wait separately from an actual source/index rebuild.
+                val rebuild = index == 1 && !player.isCurrentMediaItemSeekable
+                if (index > 0 && !awaitFrame(player, if (rebuild) 900L else 240L) {
                         // Only a dark intro on an unindexed video needs expensive index repair.
-                        if (index == 1 && !player.isCurrentMediaItemSeekable) {
+                        if (rebuild) {
                             val source = galleryVideoMediaSourceFactory(context)
-                                .createMediaSource(MediaItem.fromUri(uri))
+                                .createMediaSource(sourceItem)
                             player.setMediaSource(source, positionUs / 1_000L)
                             player.prepare()
                         } else player.seekTo(positionUs / 1_000L)
-                    }) continue
-                withContext(Dispatchers.Main.immediate) { repeat(2) { awaitDisplayFrame() } }
+                    }) {
+                    if (player.playerError != null) break
+                    continue
+                }
+                withContext(Dispatchers.Main.immediate) { awaitDisplayFrame() }
                 if (!surface.isValid) break
                 val videoSize = player.videoSize
                 val width = videoSize.width.coerceAtLeast(1)
@@ -188,7 +231,12 @@ internal object VideoThumbnailDecoder {
         } finally {
             try {
                 player.clearVideoSurface(surface)
-                player.release()
+                if (reusable && player.playerError == null) {
+                    player.stop()
+                    player.clearMediaItems()
+                    idlePlayer = player
+                    workerHandler.postDelayed(releaseIdlePlayer, 1_500L)
+                } else player.release()
             } finally { surface.release() }
         }
     }
@@ -210,7 +258,7 @@ internal object VideoThumbnailDecoder {
             }
         }
 
-    private suspend fun awaitFrame(player: ExoPlayer, timeoutMs: Long = 1_000L, action: () -> Unit): Boolean {
+    private suspend fun awaitFrame(player: ExoPlayer, timeoutMs: Long, action: () -> Unit): Boolean {
         var listener: Player.Listener? = null
         return try {
             withTimeoutOrNull(timeoutMs) {
@@ -218,6 +266,9 @@ internal object VideoThumbnailDecoder {
                     listener = object : Player.Listener {
                         override fun onRenderedFirstFrame() {
                             if (continuation.isActive) continuation.resume(true)
+                        }
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED && continuation.isActive) continuation.resume(false)
                         }
                         override fun onPlayerError(error: PlaybackException) {
                             if (continuation.isActive) continuation.resume(false)
