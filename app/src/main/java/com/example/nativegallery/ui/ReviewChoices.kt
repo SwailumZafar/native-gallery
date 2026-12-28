@@ -154,21 +154,16 @@ internal fun ReviewChoices(
             }
             AnimatedVisibility(!showKept && marked.isNotEmpty()) {
                 Column(Modifier.padding(vertical = 8.dp)) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    val details = remember(marked, context) {
+                    val size = reviewStorageLabel(marked)
+                    val duration = remember(marked) {
                         val clips = marked.filter { it.isVideo }
                         val durations = clips.mapNotNull { com.example.nativegallery.ui.components.knownVideoDurationMillis(it) }
-                        listOfNotNull(
-                            if (marked.isNotEmpty() && marked.all { (it.fileSizeBytes ?: 0) > 0 })
-                                android.text.format.Formatter.formatShortFileSize(context, marked.sumOf { it.fileSizeBytes ?: 0L })
-                            else null,
-                            if (clips.isNotEmpty() && clips.size == durations.size && durations.all { it > 0 })
-                                android.text.format.DateUtils.formatElapsedTime(durations.sum() / 1000) + " of video"
-                            else null
-                        ).joinToString(" · ")
+                        if (clips.isNotEmpty() && clips.size == durations.size && durations.all { it > 0 })
+                            android.text.format.DateUtils.formatElapsedTime(durations.sum() / 1000) + " of video"
+                        else null
                     }
-                    if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.labelMedium)
-                    Text("Marked items stay in your library until you confirm.",
+                    if (duration != null) Text(duration, style = MaterialTheme.typography.labelMedium)
+                    Text("Items stay in Recently deleted until restored or permanently deleted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Button({ onTrash(marked) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -177,7 +172,11 @@ internal fun ReviewChoices(
                             contentColor = MaterialTheme.colorScheme.onError)) {
                         Icon(Icons.Default.DeleteOutline, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Move ${marked.size} to trash")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Move ${marked.size} to trash")
+                            Text(size, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.testTag("marked-trash-size"))
+                        }
                     }
                 }
             }

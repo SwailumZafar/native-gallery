@@ -30,9 +30,9 @@ class SwipeReviewVideoTest {
     @Before fun open() {
         TestScreenAwake.enable()
         val video = MediaItem("clip", "clips", MediaType.Video, "Clip", "Today",
-            contentUri = fixture("reopen-video.mp4"), isVideo = true, mimeType = "video/mp4")
+            contentUri = fixture("reopen-video.mp4"), isVideo = true, mimeType = "video/mp4", fileSizeBytes = 7_000_000)
         val photo = MediaItem("still", "camera", MediaType.Photo, "Photo", "Today",
-            contentUri = fixture("portrait-reference.jpg"))
+            contentUri = fixture("portrait-reference.jpg"), fileSizeBytes = 5_000_000)
         val media = listOf(video, photo)
         val albums = listOf(Album("clips", "Clips", 1, listOf(video.id)))
         rule.setContent {
@@ -79,6 +79,31 @@ class SwipeReviewVideoTest {
         rule.runOnIdle { assertTrue(submitted.isEmpty()) }
         rule.onNodeWithText("Move 1 to trash").performClick()
         rule.runOnIdle { assertEquals(listOf("clip"), submitted.single().map { it.id }) }
+    }
+
+    @Test fun storageChangesWithoutMovingTheActionTitles() {
+        fun center(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.center
+        fun checkSize(bytes: Long) {
+            rule.onNodeWithTag("review-trash-size", useUnmergedTree = true)
+                .assertTextEquals(android.text.format.Formatter.formatShortFileSize(instrumentation.targetContext, bytes))
+        }
+        rule.onNodeWithTag("review-select-clip").performClick()
+        checkSize(7_000_000L)
+        val review = center("review-action-title")
+        val trash = center("trash-action-title")
+        val first = center("review-select-still")
+        rule.mainClock.autoAdvance = false
+        try {
+            repeat(6) {
+                rule.onNodeWithTag("review-select-still").performClick()
+                rule.mainClock.advanceTimeBy(48)
+                assertEquals(review, center("review-action-title"))
+                assertEquals(trash, center("trash-action-title"))
+                assertEquals(first, center("review-select-still"))
+                checkSize(if (it % 2 == 0) 12_000_000L else 7_000_000L)
+            }
+        } finally { rule.mainClock.autoAdvance = true }
     }
 
     @Test fun directTrashSpringsInOnlyForExplicitSelectionsAndWaitsForConfirmation() {

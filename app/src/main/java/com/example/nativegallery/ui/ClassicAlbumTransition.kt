@@ -109,6 +109,7 @@ internal fun ClassicAlbumTransitionCover(
             // The cover is fully transparent after the handoff. Its old independent
             // shadow was still rasterized over the page for the remainder of the move.
             val coverAlpha = 1f - GalleryMotion.smoothstep(0.12f, 0.60f, fraction)
+            alpha = if (source?.atTile?.value == true) 0f else 1f
             shadowElevation = 18.dp.toPx() * lift * coverAlpha
             cameraDistance = 16f * density.density
             shape = RoundedCornerShape((sourceRadius * (1f - fraction)).dp)

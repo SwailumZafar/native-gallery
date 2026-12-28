@@ -401,25 +401,7 @@ fun AlbumsScreen(
         AlbumArrangementPolicy.arrangedIds(sourceAlbumIds, effectiveArrangement)
             .mapNotNull(albumById::get)
     }
-    val preloadEnabled = LocalGridPrefetchEnabled.current
-    val latestOnPreloadAlbums by rememberUpdatedState(onPreloadAlbums)
-    LaunchedEffect(sortedAlbums, listState, layoutMode, preloadEnabled) {
-        if (!preloadEnabled) return@LaunchedEffect
-        snapshotFlow {
-            // Entry preparation is speculative. Never decode entire folders while the
-            // user is flinging past their covers; visible cover requests still run.
-            if (listState.isScrollInProgress) emptyList()
-            else listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }
-        }
-            .distinctUntilChanged()
-            .collectLatest { keys ->
-                val candidates = albumEntryPreloadCandidates(albumById, keys)
-                if (candidates.isNotEmpty()) {
-                    delay(160L)
-                    latestOnPreloadAlbums(candidates)
-                }
-            }
-    }
+    PreloadAlbumEntries(sortedAlbums, albumById, listState, layoutMode, onPreloadAlbums)
     val reorderEnabled = !automaticSort && searchQuery.isBlank() && sortedAlbums.size > 1
     val deferAlbumCoverLoads = remember { mutableStateOf(false) }
     // Coordinates change on every fling frame. Keeping them out of snapshot state prevents
@@ -789,6 +771,7 @@ fun AlbumsScreen(
                 placeholder = "Search albums",
                 query = searchQuery,
                 loading = searchLoading,
+                releaseFocusOnDismiss = true,
                 onQueryChange = onSearchQueryChange
             )
             if (mediaAccessNotice != null) {

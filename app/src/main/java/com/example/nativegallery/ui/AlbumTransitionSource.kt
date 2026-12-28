@@ -22,6 +22,9 @@ import kotlin.math.roundToInt
 /** Holds the drawn card, including its gradient/labels, without copying a full-size bitmap. */
 internal class AlbumTransitionSource<Layer : Any>(val layer: Layer) {
     var available by mutableStateOf(false)
+    // Keep drawing the existing tile until the moving cover actually leaves it.
+    // Read in the draw pass so only the endpoints invalidate the source.
+    var atTile by mutableStateOf<State<Boolean>?>(null)
     var size = IntSize.Zero
     var coordinates: LayoutCoordinates? = null
     val boundsInWindow: Rect
@@ -65,6 +68,6 @@ internal fun Modifier.albumTransitionSource(
             source.available = true
             sources.record(albumId, source)
         }
-        if (!hidden) drawLayer(layer)
+        if (!hidden || source.atTile?.value == true) drawLayer(layer)
     }
 }

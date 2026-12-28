@@ -89,7 +89,7 @@ class PhotoReviewAndPortraitDeviceTest {
         screen("review-album-covers")
         rule.onNodeWithText("Downloads").performClick()
         rule.onNodeWithTag("review-select-review-0").performClick()
-        rule.onNodeWithText("Review 1 photo").performClick()
+        rule.onNodeWithTag("review-start").performClick()
         rule.runOnIdle {assertEquals(listOf("review-0"),state.queue.map {it.id})}
         screen("full-image-review")
     }

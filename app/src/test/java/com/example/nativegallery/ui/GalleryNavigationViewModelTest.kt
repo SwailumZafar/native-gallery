@@ -6,6 +6,14 @@ import org.junit.Test
 import androidx.lifecycle.SavedStateHandle
 
 class GalleryNavigationViewModelTest {
+    @Test fun albumHandoffPersistsOnlyTheFinalLocation() {
+        val writes = mutableListOf<GalleryLocation>()
+        val navigation = GalleryNavigationViewModel(persistLocation = { writes += it })
+        navigation.openAlbumDetail("camera")
+        val expected = GalleryLocation(GalleryDestination.AlbumDetail, GalleryTab.Albums, "camera")
+        assertEquals(listOf(expected), writes)
+        assertEquals(expected, navigation.uiState.value.location())
+    }
     @Test fun oldTaskBundleCannotOverwriteTheLatestBrowsingPage() {
         val oldState = SavedStateHandle()
         GalleryNavigationViewModel(oldState).openTab(GalleryTab.Photos)

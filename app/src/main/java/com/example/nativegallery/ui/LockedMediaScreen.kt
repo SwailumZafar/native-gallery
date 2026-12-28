@@ -89,6 +89,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.RecentlyDeletedMedia
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.MediaSelectionTopBar
@@ -139,11 +141,16 @@ fun LockedMediaScreen(
     biometricEntryReady: Boolean = true,
     lockableAlbums: List<com.example.nativegallery.model.Album> = emptyList(),
     onLockAlbums: (List<com.example.nativegallery.model.Album>) -> Unit = {},
-    onVaultCreated: ((String, String, String, String) -> Unit)? = null
+    onVaultCreated: ((String, String, String, String) -> Unit)? = null,
+    deletedItems: List<RecentlyDeletedMedia> = emptyList(),
+    onOpenTrashItem: (RecentlyDeletedMedia, Rect) -> Unit = { _, _ -> },
+    onRestoreTrash: (List<RecentlyDeletedMedia>) -> Unit = {},
+    onDeleteTrash: (List<RecentlyDeletedMedia>) -> Unit = {},
+    privateViewerOpen: Boolean = false
 ) {
     val hapticFeedback = LocalHapticFeedback.current
-    var selectedMediaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val tileBounds = remember { mutableMapOf<String, Rect>() }
+    var selectedMediaIds by remember(isUnlocked, isDecoy) { mutableStateOf<Set<String>>(emptySet()) }
+    val tileBounds = remember(isUnlocked, isDecoy) { mutableMapOf<String, Rect>() }
     val rootBounds = remember { LockedMediaBoundsRef() }
     val latestSelectedMediaIds by rememberUpdatedState(selectedMediaIds)
     val isSelectionMode = selectedMediaIds.isNotEmpty()
@@ -152,12 +159,16 @@ fun LockedMediaScreen(
     }
     val coroutineScope = rememberCoroutineScope()
     val pinchScaleAnim = remember { Animatable(1f) }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val mediaIds = remember(lockedMediaItems) { lockedMediaItems.map { it.id }.toSet() }
-    var showAlbumPicker by remember { mutableStateOf(false) }
-    LaunchedEffect(isUnlocked) { if (!isUnlocked) showAlbumPicker = false }
-    val gridRows = remember(lockedMediaItems, activeGridColumns) {
-        lockedMediaItems.chunked(activeGridColumns)
+    // Do not carry a scrolled, selected grid into the PIN page or another session.
+    val listState = remember(isUnlocked, isDecoy) { androidx.compose.foundation.lazy.LazyListState() }
+    val mediaById = remember(lockedMediaItems, isUnlocked) {
+        if (isUnlocked) lockedMediaItems.associateBy { it.id } else emptyMap()
+    }
+    val mediaIds = mediaById.keys
+    var showAlbumPicker by remember(isUnlocked, isDecoy) { mutableStateOf(false) }
+    var showTrash by remember(isUnlocked, isDecoy) { mutableStateOf(false) }
+    val gridRows = remember(lockedMediaItems, activeGridColumns, isUnlocked) {
+        if (isUnlocked) lockedMediaItems.chunked(activeGridColumns) else emptyList()
     }
 
     BackHandler(enabled = isSelectionMode) {
@@ -198,9 +209,8 @@ fun LockedMediaScreen(
             rootBounds.value.left + localPoint.x,
             rootBounds.value.top + localPoint.y
         )
-        return lockedMediaItems.firstOrNull { mediaItem ->
-            tileBounds[mediaItem.id]?.contains(point) == true
-        }
+        val hit = tileBounds.entries.firstOrNull { it.value.contains(point) } ?: return null
+        return mediaById[hit.key]
     }
 
     Box(
@@ -217,12 +227,14 @@ fun LockedMediaScreen(
                     awaitFirstDown(requireUnconsumed = false)
                     var cumulativeZoom = 1f
                     var densityChanged = false
+                    var pinching = false
                     try {
                         var gestureActive = true
                         while (gestureActive) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.size >= 2) {
+                                pinching = true
                                 val zoomChange = event.calculateZoom()
                                 cumulativeZoom *= zoomChange
                                 val targetScale = (1f + (cumulativeZoom - 1f) * 0.12f)
@@ -246,7 +258,7 @@ fun LockedMediaScreen(
                             gestureActive = event.changes.any { it.pressed }
                         }
                     } finally {
-                        coroutineScope.launch {
+                        if (pinching) coroutineScope.launch {
                             pinchScaleAnim.animateTo(
                                 targetValue = 1f,
                                 animationSpec = MotionSpecs.AppleSpringPinch
@@ -259,6 +271,7 @@ fun LockedMediaScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (showTrash) Modifier.clearAndSetSemantics { } else Modifier)
                 .graphicsLayer {
                     val scale = pinchScaleAnim.value
                     scaleX = scale
@@ -354,6 +367,16 @@ fun LockedMediaScreen(
                                 showLockAlbums = !isDecoy,
                                 onLockAlbums = { showAlbumPicker = true }
                             )
+                            if (!isDecoy && deletedItems.isNotEmpty()) {
+                                FilledTonalButton(
+                                    onClick = { selectedMediaIds = emptySet(); showTrash = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.Delete, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Recently deleted (${deletedItems.size})")
+                                }
+                            }
                             Text(
                                 text = "Private photos and videos",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -374,6 +397,9 @@ fun LockedMediaScreen(
                         key = { rowItems -> "locked-grid-row-${rowItems.first().id}" },
                         contentType = { "locked-grid-row" }
                     ) { rowItems ->
+                        androidx.compose.runtime.DisposableEffect(rowItems, tileBounds) {
+                            onDispose { rowItems.forEach { tileBounds.remove(it.id) } }
+                        }
                         LockedMediaGridRow(
                             mediaItems = rowItems,
                             activeMediaId = activeMediaId,
@@ -397,53 +423,76 @@ fun LockedMediaScreen(
             }
         }
 
-        if (isSelectionMode && !isDecoy && hasDecoyPin) {
-            TextButton(onClick = { onAddDecoySelected(lockedMediaItems.filter { it.id in selectedMediaIds }); selectedMediaIds = emptySet() },
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp)) { Text("Add selected to decoy") }
-        }
-        AnimatedVisibility(
-            visible = isSelectionMode && !isDecoy,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .zIndex(4f),
-            enter = SelectionTopBarSpringEnter,
-            exit = SelectionTopBarSpringExit
-        ) {
-            MediaSelectionTopBar(
-                selectedCount = selectedMediaIds.size,
-                canSelectAll = selectedMediaIds.size < lockedMediaItems.size,
-                onClear = { selectedMediaIds = emptySet() },
-                onSelectAll = { selectedMediaIds = mediaIds },
+        if (isUnlocked && !isDecoy) {
+            if (isSelectionMode && hasDecoyPin) {
+                TextButton(onClick = { onAddDecoySelected(lockedMediaItems.filter { it.id in selectedMediaIds }); selectedMediaIds = emptySet() },
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp)) { Text("Add selected to decoy") }
+            }
+            AnimatedVisibility(
+                visible = isSelectionMode,
                 modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(start = 12.dp, top = 8.dp, end = 12.dp)
-            )
-        }
-        AnimatedVisibility(
-            visible = isSelectionMode && !isDecoy,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .zIndex(4f),
-            enter = SelectionBarSpringEnter,
-            exit = SelectionBarSpringExit
-        ) {
-            LockedMediaSelectionToolbar(
-                onUnhide = {
-                    val selectedItems = lockedMediaItems.filter { it.id in selectedMediaIds }
-                    onUnhideSelected(selectedItems)
-                },
-                onDelete = {
-                    val selectedItems = lockedMediaItems.filter { it.id in selectedMediaIds }
-                    selectedMediaIds = emptySet()
-                    onDeleteSelected(selectedItems)
-                },
-            )
-        }
-        if (isUnlocked && !isDecoy && showAlbumPicker) {
-            LockedAlbumPicker(lockableAlbums, onDismiss = { showAlbumPicker = false }, onLock = { albums ->
-                showAlbumPicker = false
-                onLockAlbums(albums)
-            })
+                    .align(Alignment.TopCenter)
+                    .zIndex(4f),
+                enter = SelectionTopBarSpringEnter,
+                exit = SelectionTopBarSpringExit
+            ) {
+                MediaSelectionTopBar(
+                    selectedCount = selectedMediaIds.size,
+                    canSelectAll = selectedMediaIds.size < lockedMediaItems.size,
+                    onClear = { selectedMediaIds = emptySet() },
+                    onSelectAll = { selectedMediaIds = mediaIds },
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(start = 12.dp, top = 8.dp, end = 12.dp)
+                )
+            }
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(4f),
+                enter = SelectionBarSpringEnter,
+                exit = SelectionBarSpringExit
+            ) {
+                LockedMediaSelectionToolbar(
+                    onUnhide = {
+                        val selectedItems = lockedMediaItems.filter { it.id in selectedMediaIds }
+                        onUnhideSelected(selectedItems)
+                    },
+                    onDelete = {
+                        val selectedItems = lockedMediaItems.filter { it.id in selectedMediaIds }
+                        selectedMediaIds = emptySet()
+                        onDeleteSelected(selectedItems)
+                    },
+                )
+            }
+            if (showAlbumPicker) {
+                LockedAlbumPicker(lockableAlbums, onDismiss = { showAlbumPicker = false }, onLock = { albums ->
+                    showAlbumPicker = false
+                    onLockAlbums(albums)
+                })
+            }
+            // The outer authorization check removes the whole layer immediately on relock.
+            BackHandler(enabled = showTrash && !privateViewerOpen) { showTrash = false }
+            AnimatedVisibility(
+                visible = showTrash,
+                modifier = Modifier.fillMaxSize().zIndex(5f),
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { it / 12 },
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutHorizontally { it / 12 }
+            ) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    RecentlyDeletedScreen(
+                        deletedItems = deletedItems,
+                        onBack = { showTrash = false },
+                        onOpenMedia = onOpenTrashItem,
+                        onRestoreSelected = onRestoreTrash,
+                        onDeleteForeverSelected = onDeleteTrash,
+                        contentPadding = contentPadding,
+                        gridColumns = gridColumns,
+                        privateTrash = true
+                    )
+                }
+            }
         }
     }
 }

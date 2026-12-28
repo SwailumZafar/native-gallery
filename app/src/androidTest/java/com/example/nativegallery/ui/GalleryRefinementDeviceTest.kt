@@ -113,6 +113,9 @@ class GalleryRefinementDeviceTest {
             }
             rule.mainClock.advanceTimeByFrame()
             assertSameCover()
+            // The stationary tile owns the exact endpoint, even if the separate
+            // overlay has not yet submitted a usable buffer.
+            rule.runOnIdle { assertTrue(transition.value!!.source!!.atTile?.value == true) }
             if (bottom) {
                 assertTrue(transition.value!!.tileBounds.bottom > root.bottom)
                 rule.mainClock.advanceTimeBy(64)

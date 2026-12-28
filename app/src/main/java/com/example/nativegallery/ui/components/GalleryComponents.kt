@@ -31,6 +31,14 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
@@ -177,6 +185,8 @@ internal object ThumbnailLoadCoordinator {
                         val decoded = try { loader() }
                         catch (_: java.io.IOException) { null }
                         catch (_: SecurityException) { null }
+                        // A vault session or tile can disappear while a blocking decode runs.
+                        currentCoroutineContext().ensureActive()
                         decoded?.takeIf(validator)?.also { bitmap ->
                             bitmap.prepareToDraw()
                             ThumbnailMemoryCache.put(cacheKey, bitmap)
@@ -368,14 +378,34 @@ fun SearchPill(
     query: String = "",
     focusRequester: FocusRequester? = null,
     loading: Boolean = false,
+    releaseFocusOnDismiss: Boolean = false,
     onQueryChange: ((String) -> Unit)? = null
 ) {
     val editable = onQueryChange != null
     val searchFocus = androidx.compose.ui.platform.LocalFocusManager.current
     val searchKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    // In keyboard mode clearFocus can focus the first item in the retained
+    // Photos page. The pager then scrolls that page into view.
+    fun releaseSearchFocus() {
+        if (!releaseFocusOnDismiss || inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch) {
+            searchFocus.clearFocus()
+        }
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
+    // Wait for an actual IME session so a hardware keyboard or an opening
+    // animation cannot clear the field before the first character arrives.
+    if (releaseFocusOnDismiss && isFocused) {
+        val ime = WindowInsets.ime
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        LaunchedEffect(ime, density) {
+            snapshotFlow { ime.getBottom(density) }.first { it > 0 }
+            snapshotFlow { ime.getBottom(density) }.first { it == 0 }
+            releaseSearchFocus()
+        }
+    }
     val iconScale by animateFloatAsState(if (isFocused) 1.06f else 1f,
         spring(.86f, 360f), label = "search icon focus")
     val clearReveal by animateFloatAsState(if (query.isNotEmpty()) 1f else 0f,
@@ -438,7 +468,7 @@ fun SearchPill(
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
-                        searchFocus.clearFocus()
+                        releaseSearchFocus()
                         searchKeyboard?.hide()
                     }),
                     interactionSource = interactionSource,
@@ -450,6 +480,13 @@ fun SearchPill(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .then(if (releaseFocusOnDismiss) Modifier.onPreviewKeyEvent { event ->
+                            if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                            // Keep key-up in the field. Otherwise it can activate
+                            // the first navigation tab after focus has moved.
+                            if (event.type == KeyEventType.KeyUp) searchKeyboard?.hide()
+                            true
+                        } else Modifier)
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                     decorationBox = { innerTextField ->
                         Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {

@@ -2,9 +2,45 @@ package com.example.nativegallery.ui
 
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.AlbumLayoutMode
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private const val AlbumKeyPrefix = "album-card-"
 internal fun albumGridKey(id: String) = AlbumKeyPrefix + id
+
+/** Only this small effect observes prefetch enablement, not the retained album screen. */
+@Composable
+internal fun PreloadAlbumEntries(
+    albums: List<Album>,
+    byId: Map<String, Album>,
+    state: LazyGridState,
+    mode: AlbumLayoutMode,
+    onPreload: suspend (List<Album>) -> Unit
+) {
+    val enabled = LocalGridPrefetchEnabled.current
+    val preload by rememberUpdatedState(onPreload)
+    LaunchedEffect(albums, state, mode, enabled) {
+        if (!enabled) return@LaunchedEffect
+        snapshotFlow {
+            if (state.isScrollInProgress) emptyList()
+            else state.layoutInfo.visibleItemsInfo.map { it.key.toString() }
+        }.collectLatest { keys ->
+            val visible = albumEntryPreloadCandidates(byId, keys)
+            if (visible.isNotEmpty()) {
+                delay(160L)
+                com.example.nativegallery.ui.components.GalleryImageWorkScheduler.awaitIdle()
+                preload(visible)
+            }
+        }
+    }
+}
 
 /** Start every visible album before spending the remaining budget on deeper rows. */
 internal fun albumEntryPreviews(viewports: List<List<MediaItem>>, limit: Int = 96): List<MediaItem> {

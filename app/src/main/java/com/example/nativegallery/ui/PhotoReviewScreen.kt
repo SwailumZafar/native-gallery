@@ -45,53 +45,74 @@ private enum class ReviewPage { Session, Choices, GalleryTrash }
 private enum class ReviewFilter { All, Photos, Videos }
 
 @Composable
+internal fun reviewStorageLabel(items: List<MediaItem>): String {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    return remember(items, context, configuration) {
+        val storage = reviewStorage(items)
+        if (storage.knownBytes == 0L) "Size unknown"
+        else {
+            val size = android.text.format.Formatter.formatShortFileSize(context, storage.knownBytes)
+            if (storage.hasUnknownSize) "≥ $size" else size
+        }
+    }
+}
+
+@Composable
 private fun ReviewSelectionActions(
     reviewItems: List<MediaItem>,
-    pickedCount: Int,
+    picked: List<MediaItem>,
     enabled: Boolean,
     onReview: () -> Unit,
     onTrash: () -> Unit
 ) {
-    // Keep the grid at a constant height as the review action makes room on its right.
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        val narrow = maxWidth < 320.dp * LocalDensity.current.fontScale
-        val trashWidth = if (narrow) 88.dp else (maxWidth - 10.dp) / 2
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Button(onReview, Modifier.weight(1f).heightIn(min = 52.dp).testTag("review-start"),
-                enabled = enabled && reviewItems.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                AnimatedContent(remember(reviewItems) { reviewCountLabel(reviewItems) },
-                    transitionSpec = { fadeIn(tween(145, 40)) togetherWith fadeOut(tween(90)) },
-                    label = "review count") {
-                    Text("Review $it", maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Only the first pick and the last deselection change geometry. Subsequent
+    // picks replace a single text run without overlapping springs or crossfades.
+    val selecting = picked.isNotEmpty()
+    val countLabel = remember(reviewItems) { reviewCountLabel(reviewItems) }
+    val detail = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val height = maxOf(56.dp, 44.dp * LocalDensity.current.fontScale)
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onReview, Modifier.weight(1f).height(height).testTag("review-start"),
+            enabled = enabled && reviewItems.isNotEmpty(), contentPadding = PaddingValues(horizontal = 6.dp)) {
+            if (selecting) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Review", maxLines = 1, modifier = Modifier.testTag("review-action-title"))
+                    Text(countLabel, style = detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            } else {
+                Text("Review $countLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            AnimatedVisibility(
-                visible = pickedCount > 0,
-                enter = expandHorizontally(spring(.81f, 400f), expandFrom = Alignment.Start) +
-                    fadeIn(tween(155, 30)),
-                exit = shrinkHorizontally(spring(.92f, 495f), shrinkTowards = Alignment.Start) +
-                    fadeOut(tween(105))
+        }
+        AnimatedVisibility(
+            visible = selecting,
+            enter = expandHorizontally(spring(.81f, 400f), expandFrom = Alignment.Start) +
+                fadeIn(tween(155, 30)),
+            exit = shrinkHorizontally(spring(.92f, 495f), shrinkTowards = Alignment.Start) +
+                fadeOut(tween(105))
+        ) {
+            // The outgoing button retains its label, never its ability to submit.
+            var previous by remember { mutableStateOf(picked) }
+            SideEffect { if (selecting) previous = picked }
+            val shown = if (selecting) picked else previous
+            val size = reviewStorageLabel(shown)
+            FilledTonalButton(
+                onClick = onTrash,
+                modifier = Modifier.fillMaxWidth(.515f).padding(start = 10.dp).height(height)
+                    .testTag("review-trash-selected")
+                    .semantics { contentDescription = "Move ${shown.size} selected to trash" },
+                enabled = enabled && selecting,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                contentPadding = PaddingValues(horizontal = 4.dp)
             ) {
-                // Keep the last visible label through the exit, with input already disabled.
-                var lastCount by remember { mutableIntStateOf(pickedCount) }
-                SideEffect { if (pickedCount > 0) lastCount = pickedCount }
-                val count = if (pickedCount > 0) pickedCount else lastCount
-                FilledTonalButton(onClick = onTrash,
-                    modifier = Modifier.padding(start = 10.dp).width(trashWidth).heightIn(min = 52.dp)
-                        .testTag("review-trash-selected")
-                        .semantics { contentDescription = "Move $count selected to trash" },
-                    enabled = enabled && pickedCount > 0,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                    contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Icon(Icons.Default.DeleteOutline, null, Modifier.size(19.dp))
-                    Spacer(Modifier.width(5.dp))
-                    AnimatedContent(count, transitionSpec = {
-                        fadeIn(tween(120)) togetherWith fadeOut(tween(80))
-                    }, label = "trash count") {
-                        Text(if (narrow) "$it" else "Move $it to trash", maxLines = 1)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
+                        Text("Trash", maxLines = 1, modifier = Modifier.testTag("trash-action-title"))
                     }
+                    Text(size, style = detail, maxLines = 1, modifier = Modifier.testTag("review-trash-size"))
                 }
             }
         }
@@ -149,8 +170,15 @@ internal fun PhotoReviewScreen(
         showChoices || completed -> ReviewPage.Choices
         else -> ReviewPage.Session
     }
-    val picked = remember(scoped, state.selectedIds) {
-        if (state.selectedIds.isEmpty()) emptyList() else scoped.filter { it.id in state.selectedIds }
+    val positions = remember(scoped) { scoped.indices.associateBy { scoped[it].id } }
+    val selection = state.selectedIds
+    val picked = remember(scoped, selection) {
+        // Small selections should not scan thousands of unrelated items per tap.
+        when {
+            selection.isEmpty() -> emptyList()
+            selection.size > scoped.size / 4 -> scoped.filter { it.id in selection }
+            else -> selection.mapNotNull(positions::get).sorted().map(scoped::get)
+        }
     }
     // Only Review can default to the whole album. An exiting trash button must
     // never inherit that fallback, even for a tap during the Clear animation.
@@ -264,11 +292,12 @@ internal fun PhotoReviewScreen(
                 else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f).testTag("review-selection"),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(scoped, key = { it.id }) { item ->
+                        val checked by remember(state, item.id) { derivedStateOf { item.id in state.selectedIds } }
                         MediaThumbnail(item, Modifier.aspectRatio(1f).testTag("review-select-${item.id}"),
-                            cornerRadius = 12.dp, selected = item.id in state.selectedIds, onClick = { state.toggle(item.id) })
+                            cornerRadius = 12.dp, selected = checked, onClick = { state.toggle(item.id) })
                     }
                 }
-                ReviewSelectionActions(selected, picked.size, !trashInFlight,
+                ReviewSelectionActions(selected, picked, !trashInFlight,
                     onReview = {
                         if (state.choices.isEmpty()) {
                             choicePages.removeState(resultKey)

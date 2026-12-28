@@ -111,6 +111,14 @@ internal class GalleryNavigationViewModel(
         updateState { it.copy(destination = GalleryDestination.AlbumDetail) }
     }
 
+    /** Commit one navigation state and one saved location at the cover handoff. */
+    fun openAlbumDetail(albumId: String) {
+        updateState {
+            it.copy(destination = GalleryDestination.AlbumDetail,
+                selectedTab = GalleryTab.Albums, selectedAlbumId = albumId)
+        }
+    }
+
     fun closeAlbumDetail() {
         updateState {
             it.copy(destination = GalleryDestination.Main, selectedTab = GalleryTab.Albums)

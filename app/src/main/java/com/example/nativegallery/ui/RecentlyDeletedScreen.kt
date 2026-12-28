@@ -121,6 +121,7 @@ fun RecentlyDeletedScreen(
     contentPadding: PaddingValues,
     gridColumns: Int = 4,
     title: String = "Recently deleted",
+    privateTrash: Boolean = false,
     loading: Boolean = false,
     loadFailed: Boolean = false,
     onRetry: () -> Unit = {},
@@ -276,7 +277,8 @@ fun RecentlyDeletedScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Filled.Restore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = "Restore items to your library, or delete them permanently. Items expire after 30 days.",
+                            text = if (privateTrash) "Restore items to Locked media or delete them permanently. Items expire after 30 days."
+                                else "Restore items to your library, or delete them permanently. Items expire after 30 days.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -414,7 +416,8 @@ fun RecentlyDeletedScreen(
             text = {
                 Text(
                     when (pending.mode) {
-                        RecentlyDeletedConfirmationMode.Restore -> "The selected media will return to your gallery."
+                        RecentlyDeletedConfirmationMode.Restore -> if (privateTrash) "The selected media will return to Locked media."
+                            else "The selected media will return to your gallery."
                         RecentlyDeletedConfirmationMode.DeleteForever -> "This cannot be undone."
                     }
                 )

@@ -4,7 +4,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.prefetchMediaThumbnails
@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 
-internal val LocalGridPrefetchEnabled = staticCompositionLocalOf { true }
+// Toggling speculative work on navigation must not invalidate the entire retained grid.
+internal val LocalGridPrefetchEnabled = compositionLocalOf { true }
 
 /** Include date headings and spacers so a deep timeline jump warms the actual nearby media. */
 internal fun photoGridRowStarts(sectionSizes: List<Int>, columns: Int): List<Int> = buildList {

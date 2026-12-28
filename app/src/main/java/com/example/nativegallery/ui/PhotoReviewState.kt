@@ -34,6 +34,19 @@ internal fun reviewCountLabel(items: List<MediaItem>): String {
 
 internal data class PhotoReviewChoice(val id: String, val keep: Boolean)
 
+internal data class ReviewStorage(val knownBytes: Long, val hasUnknownSize: Boolean)
+
+/** The picker and the marked list both contain unique, unbundled media. */
+internal fun reviewStorage(items: List<MediaItem>): ReviewStorage {
+    var total = 0L
+    var missing = false
+    for (item in items) {
+        val bytes = item.fileSizeBytes
+        if (bytes == null || bytes <= 0L) missing = true else total += bytes
+    }
+    return ReviewStorage(total, missing)
+}
+
 internal class PhotoReviewState : ViewModel() {
     private data class Session(val queue: List<MediaItem>, val choices: List<PhotoReviewChoice>, val selected: Set<String>)
     private val sessions = mutableMapOf<String?, Session>()

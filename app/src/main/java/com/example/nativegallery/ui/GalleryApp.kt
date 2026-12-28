@@ -257,8 +257,6 @@ import com.example.nativegallery.ui.components.MotionSpecs
 import com.example.nativegallery.ui.components.solarTactile
 import com.example.nativegallery.ui.components.bouncyClickable
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
@@ -449,9 +447,12 @@ fun GalleryApp(
     val retainedViewerSession = remember(viewerSessionViewModel) { viewerSessionViewModel.session }
     val selectedTab = navigationUiState.selectedTab
     val destination = navigationUiState.destination
-    var mainNavigationChromeReady by remember { mutableStateOf(destination == GalleryDestination.Main) }
-    LaunchedEffect(destination) {
-        if (destination == GalleryDestination.Main) {
+    // Album visits already drive the bar from the cover. Only secondary pages
+    // need a second delayed show after the slide completes.
+    val inLibrary = destination == GalleryDestination.Main || destination == GalleryDestination.AlbumDetail
+    var mainNavigationChromeReady by remember { mutableStateOf(inLibrary) }
+    LaunchedEffect(inLibrary) {
+        if (inLibrary) {
             delay(GalleryMotion.SecondaryCloseMillis.toLong())
             mainNavigationChromeReady = true
         } else {
@@ -607,14 +608,10 @@ fun GalleryApp(
     var transitionRootBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
     var lockedTransitionHeld by remember { mutableStateOf(destination == GalleryDestination.LockedMedia) }
     var overlayTransitionRunning by remember { mutableStateOf(false) }
-    val anyTransitionActive = albumTransition != null ||
-        albumClosePreparing ||
-        pendingMediaOpenKey != null || mediaOpenTransition != null ||
-        mediaCloseTransition != null
 
     SideEffect {
         viewerSessionViewModel.retain(
-            visible = viewerVisible,
+            visible = viewerVisible && destination != GalleryDestination.LockedMedia && viewerActionMode != ViewerActionMode.Locked,
             mediaItem = viewerMediaItem,
             mediaItems = viewerMediaItems,
             actionMode = viewerActionMode
@@ -642,9 +639,11 @@ fun GalleryApp(
     LaunchedEffect(analysisLifecycleState) {
         if (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED)) biometricAvailable = context.supportsBiometricPrompt()
     }
-    LaunchedEffect(anyTransitionActive, viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState) {
+    LaunchedEffect(viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState) {
         snapshotFlow {
-            val moving = anyTransitionActive || mainPagerState.isScrollInProgress
+            val moving = albumTransition != null || albumClosePreparing ||
+                pendingMediaOpenKey != null || mediaOpenTransition != null ||
+                mediaCloseTransition != null || mainPagerState.isScrollInProgress
             val blockVideoDecoder = viewerVisible || moving
             val listScrolling = photosListState.isScrollInProgress ||
                 albumsListState.isScrollInProgress ||
@@ -778,9 +777,16 @@ fun GalleryApp(
                 if (event == Lifecycle.Event.ON_STOP) {
                     lockedSecurityViewModel.lock()
                     vaultSecurityVisible = false
+                    pendingLockedRestoreConfirmation = null
+                    if (pendingDeleteConfirmation is PendingDeleteConfirmation.Locked ||
+                        pendingDeleteConfirmation is PendingDeleteConfirmation.VaultForever) {
+                        pendingDeleteConfirmation = null
+                    }
                     hiddenBiometricCancellation?.cancel()
                     hiddenBiometricCancellation = null
-                    if (currentPrivateViewerMode.value == ViewerActionMode.Locked) {
+                    if (currentPrivateViewerMode.value == ViewerActionMode.Locked ||
+                        latestDestination == GalleryDestination.LockedMedia) {
+                        pendingTrashViewerRestore = null
                         viewerVisible = false
                         viewerMediaItem = null
                         viewerMediaItems = emptyList()
@@ -792,7 +798,7 @@ fun GalleryApp(
                         viewerSharedElementKey = null
                         viewerCloseInProgress = false
                     }
-                    ThumbnailMemoryCache.removeMatching { it.contains("com.swailumzafar.nativegallery.vault") }
+                    ThumbnailMemoryCache.removeMatching { it.startsWith("content://${context.packageName}.vault/") }
                     prefetchScope.launch(Dispatchers.IO) { LockedMediaVaultProvider.clearSessionCache(context.applicationContext) }
                 }
                 if (event == Lifecycle.Event.ON_RESUME) {
@@ -825,29 +831,33 @@ fun GalleryApp(
         }
     }
 
-    LaunchedEffect(destination, lockedTransitionHeld) {
+    LaunchedEffect(destination) {
         mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted || destination == GalleryDestination.PhotoReview)
         if (destination != GalleryDestination.PhotoReview) reviewTrashReceipt = emptySet()
-        // Wait until the LockedMedia exit animation completes before flipping back to the PIN lock UI.
-        if (destination != GalleryDestination.LockedMedia && !lockedTransitionHeld) {
+    }
+    // Keep protection through the last exit frame. Scanning both bitmap caches
+    // and clearing vault files belongs to a relock, never to an ordinary album visit.
+    val vaultOnScreen = destination == GalleryDestination.LockedMedia || lockedTransitionHeld
+    LaunchedEffect(vaultOnScreen) {
+        if (!vaultOnScreen) {
             lockedSecurityViewModel.lock()
             pendingLockedRestoreConfirmation = null
-            ThumbnailMemoryCache.removeMatching { it.contains("com.swailumzafar.nativegallery.vault") }
-            withContext(Dispatchers.IO) {
-                LockedMediaVaultProvider.clearSessionCache(context.applicationContext)
-            }
             val cancellation = hiddenBiometricCancellation
             hiddenBiometricCancellation = null
             cancellation?.cancel()
             if (!hasHiddenPin) {
                 pendingLockedMediaIds = emptySet()
             }
+            ThumbnailMemoryCache.removeMatching { it.startsWith("content://${context.packageName}.vault/") }
+            withContext(Dispatchers.IO) {
+                LockedMediaVaultProvider.clearSessionCache(context.applicationContext)
+            }
         }
     }
 
-    LaunchedEffect(lockedTransitionHeld, settings.hideAppPreviewInRecents, context) {
+    LaunchedEffect(vaultOnScreen, settings.hideAppPreviewInRecents, context) {
         val activity = context.findActivity()
-        val secureWindow = lockedTransitionHeld || settings.hideAppPreviewInRecents
+        val secureWindow = vaultOnScreen || settings.hideAppPreviewInRecents
         if (secureWindow) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
@@ -904,36 +914,32 @@ fun GalleryApp(
     }
     val mediaById = remember(activeSnapshot.mediaItems) { activeSnapshot.mediaItems.associateBy { it.id } }
     var lockedVaultSnapshot by remember { mutableStateOf(LockedMediaVaultSnapshot()) }
+    var vaultSnapshotReady by remember { mutableStateOf(false) }
     LaunchedEffect(vaultRefreshKey) {
         lockedVaultSnapshot = withContext(Dispatchers.IO) {
             lockedVaultRepository.loadSnapshot()
         }
+        vaultSnapshotReady = true
     }
-    val storedLockedMedia = lockedVaultSnapshot.mediaItems
     val storedLockedMediaById = lockedVaultSnapshot.mediaById
-    val recentlyDeletedItems = remember(
-        recentlyDeletedMedia,
-        mediaStoreDeletedItems,
-        mediaById,
-        storedLockedMediaById
+    val deletedLists = remember(
+        recentlyDeletedMedia, mediaStoreDeletedItems, mediaById,
+        storedLockedMediaById, hiddenMediaIds, vaultSnapshotReady
     ) {
-        val localDeletedItems = recentlyDeletedMedia.mapNotNull { (mediaId, deletedAtMillis) ->
-            (mediaById[mediaId] ?: storedLockedMediaById[mediaId])?.let { mediaItem ->
-                RecentlyDeletedMedia(mediaItem = mediaItem, deletedAtMillis = deletedAtMillis)
-            }
-        }
-        (mediaStoreDeletedItems + localDeletedItems)
-            .distinctBy { it.mediaItem.id }
-            .sortedByDescending { it.deletedAtMillis }
+        deletedMediaLists(recentlyDeletedMedia, mediaStoreDeletedItems, mediaById,
+            storedLockedMediaById, hiddenMediaIds, vaultSnapshotReady)
     }
+    val recentlyDeletedItems = deletedLists.publicItems
+    val privateTrashAvailable = hiddenVaultUnlocked && !lockedSecurityUiState.isDecoy &&
+        destination == GalleryDestination.LockedMedia
     val hiddenAlbumMedia = remember(availableMedia, hiddenAlbumIds) {
         availableMedia.filter { hiddenAlbumIds.contains(it.albumId) }
     }
-    val privateHiddenMedia = remember(availableMedia, hiddenMediaIds, storedLockedMediaById) {
+    val privateHiddenMedia = remember(availableMedia, hiddenMediaIds, storedLockedMediaById, recentlyDeletedMedia) {
         val liveHiddenMedia = availableMedia
             .filter { hiddenMediaIds.contains(it.id) }
             .map { mediaItem -> storedLockedMediaById[mediaItem.id] ?: mediaItem }
-        (liveHiddenMedia + storedLockedMediaById.values.filter { hiddenMediaIds.contains(it.id) })
+        (liveHiddenMedia + storedLockedMediaById.values.filter { it.id in hiddenMediaIds && it.id !in recentlyDeletedMedia })
             .distinctBy { it.id }
     }
     val rawVisibleMedia = remember(availableMedia, hiddenAlbumIds, hiddenMediaIds) {
@@ -1182,7 +1188,7 @@ fun GalleryApp(
         }
     }
     val selectedAlbum = remember(visibleAlbums, peopleAlbums, selectedAlbumId) {
-        (visibleAlbums + peopleAlbums).firstOrNull { it.id == selectedAlbumId }
+        selectedAlbumId?.let { id -> visibleAlbums.firstOrNull { it.id == id } ?: peopleAlbums.firstOrNull { it.id == id } }
     }
     val rawSelectedAlbumMedia = remember(selectedAlbum?.id, visibleMedia, visibleMediaByAlbum, favoriteMedia) {
         selectedAlbum?.let { album ->
@@ -1329,36 +1335,12 @@ fun GalleryApp(
             } ?: mediaItem
         }
     }
-    LaunchedEffect(destination, hiddenVaultUnlocked, lockedDisplayMedia) {
+    LaunchedEffect(destination, hiddenVaultUnlocked, lockedGridMedia) {
         if (destination != GalleryDestination.LockedMedia || !hiddenVaultUnlocked) return@LaunchedEffect
-        // Decrypt the first viewport previews directly into memory in parallel so previews paint on frame 1
-        // without waiting on temporary file copies or ContentResolver binder hops.
-        val warmupItems = lockedDisplayMedia.take(24)
-        withContext(Dispatchers.IO) {
-            coroutineScope {
-                warmupItems.map { item ->
-                    async {
-                        val previewUri = item.previewUri ?: return@async
-                        val thumbKey = ThumbnailMemoryCache.key(previewUri, 384, ImageLoadQuality.Thumbnail)
-                        if (ThumbnailMemoryCache.get(thumbKey) != null) return@async
-                        val bmp = lockedVaultRepository.decryptPreviewBitmap(item) ?: return@async
-                        bmp.prepareToDraw()
-                        ThumbnailMemoryCache.pin(thumbKey, bmp)
-                        ThumbnailMemoryCache.pin(
-                            ThumbnailMemoryCache.key(previewUri, 384, ImageLoadQuality.HighQuality),
-                            bmp
-                        )
-                    }
-                }.awaitAll()
-            }
-        }
-        prefetchMediaThumbnails(
-            context = context.applicationContext,
-            mediaItems = lockedGridMedia.filter { it.previewUri != null },
-            thumbnailSizes = listOf(384),
-            maxItems = 24,
-            pinInMemory = true
-        )
+        // Warm the same versioned thumbnail identity that the visible grid requests.
+        // The shared coordinator bounds concurrent decryptions and coalesces a tile
+        // request with a warm-up already in progress. No second prefetch pass.
+        warmLockedPreviews(lockedGridMedia, lockedVaultRepository::decryptPreviewBitmap)
     }
     val missingLockedPreviewIds = remember(lockedVaultSnapshot, lockedDisplayMedia) {
         val displayedIds = lockedDisplayMedia.mapTo(mutableSetOf()) { it.id }
@@ -1584,6 +1566,8 @@ fun GalleryApp(
     }
 
     fun startAlbumOpen(album: Album, bounds: Rect) {
+        // Retain the query, not the cursor blinking behind the album and on return.
+        if (gallerySearchQuery.isNotEmpty()) focusManager.clearFocus()
         val currentTransition = albumTransition
         if (currentTransition != null) {
             if (currentTransition.mode == AlbumTransitionMode.Closing) {
@@ -1659,8 +1643,7 @@ fun GalleryApp(
             )
             return
         }
-        navigationViewModel.selectAlbumForOpening(album.id)
-        navigationViewModel.showAlbumDetail()
+        navigationViewModel.openAlbumDetail(album.id)
     }
 
     fun finishCloseAlbumDetail() {
@@ -1854,7 +1837,7 @@ fun GalleryApp(
         sourceGridColumns: Int = 4
     ) {
         // The first request owns metadata loading, the opening spring and the viewer handoff.
-        if (overlayTransitionRunning || pendingMediaOpenKey != null || mediaOpenTransition != null ||
+        if (albumClosePreparing || overlayTransitionRunning || pendingMediaOpenKey != null || mediaOpenTransition != null ||
             viewerVisible || viewerCloseInProgress || mediaCloseTransition != null
         ) return
         mediaOpenTransitionKey += 1
@@ -2522,7 +2505,7 @@ fun GalleryApp(
     }
 
     fun isVaultMedia(mediaItem: MediaItem): Boolean {
-        return storedLockedMediaById.containsKey(mediaItem.id) ||
+        return mediaItem.id in hiddenMediaIds || storedLockedMediaById.containsKey(mediaItem.id) ||
             mediaItem.contentUri?.authority == LockedMediaVaultRepository.vaultAuthority(context)
     }
 
@@ -2533,7 +2516,8 @@ fun GalleryApp(
         if (mediaItems.isEmpty()) return
         val mediaIds = mediaItems.map { it.id }
         recentlyDeletedMedia = recentlyDeletedRepository.markDeleted(mediaIds)
-        hiddenMediaIds = hiddenMediaRepository.setMediaHidden(mediaIds.toSet(), false)
+        // Older hidden rows without an encrypted record still need their private marker.
+        hiddenMediaIds = hiddenMediaRepository.setMediaHidden(mediaIds.filterTo(mutableSetOf()) { it in storedLockedMediaById }, false)
         selectedMediaIds = selectedMediaIds - mediaIds.toSet()
         viewerDirection?.let { direction ->
             mediaItems.firstOrNull()?.let { advanceViewerAfterRemoval(it, direction) }
@@ -2544,7 +2528,7 @@ fun GalleryApp(
         mediaItems: List<MediaItem>,
         viewerDirection: Int? = null
     ) {
-        if (mediaItems.isEmpty()) return
+        if (mediaItems.isEmpty() || !privateTrashAvailable) return
         val mediaIds = mediaItems.map { it.id }.toSet()
         recentlyDeletedMedia = recentlyDeletedRepository.restore(mediaIds)
         hiddenMediaIds = hiddenMediaRepository.setMediaHidden(mediaIds, true)
@@ -2558,7 +2542,7 @@ fun GalleryApp(
         mediaItems: List<MediaItem>,
         viewerDirection: Int? = null
     ) {
-        if (mediaItems.isEmpty()) return
+        if (mediaItems.isEmpty() || !privateTrashAvailable) return
         prefetchScope.launch {
             val mediaIds = mediaItems.map { it.id }.toSet()
             withContext(Dispatchers.IO) {
@@ -2803,7 +2787,6 @@ fun GalleryApp(
     }
 
     val navigationTransitionIdle = albumTransition == null &&
-        !albumClosePreparing &&
         pendingMediaOpenKey == null &&
         mediaOpenTransition == null &&
         mediaCloseTransition == null
@@ -2812,7 +2795,7 @@ fun GalleryApp(
         selectedTab = selectedTab,
         viewerVisible = viewerVisible && viewerMediaItem != null,
         viewerClosing = viewerCloseInProgress,
-        albumTransitionActive = albumTransition != null || albumClosePreparing,
+        albumTransitionActive = albumTransition != null,
         albumTransitionCanCancel = albumTransition?.mode == AlbumTransitionMode.Opening,
         mediaTransitionActive = pendingMediaOpenKey != null || mediaOpenTransition != null || mediaCloseTransition != null,
         mediaTransitionCanCancel = pendingMediaOpenKey != null || mediaOpenTransition != null,
@@ -3454,7 +3437,9 @@ fun GalleryApp(
                                         }
                                     }
                                 },
-                                contentKey = { it }
+                                // Both routes display the same empty overlay. Preserve its
+                                // composition while the separate album layer moves.
+                                contentKey = { if (it == GalleryDestination.AlbumDetail) GalleryDestination.Main else it }
                             ) { animatedDestination ->
                                 val openingEditorPhoto = editorEntryBitmap?.takeUnless { it.isRecycled }
                                 if (destinationTransition.targetState == GalleryDestination.PhotoEditor &&
@@ -3516,6 +3501,18 @@ fun GalleryApp(
                             )
                             GalleryDestination.LockedMedia -> LockedMediaScreen(
                                 lockedMediaItems = lockedGridMedia,
+                                deletedItems = if (privateTrashAvailable) deletedLists.lockedItems else emptyList(),
+                                privateViewerOpen = viewerVisible || mediaOpenTransition != null || mediaCloseTransition != null,
+                                onRestoreTrash = { entries -> restoreVaultDeletedMediaItems(entries.map { it.mediaItem }) },
+                                onDeleteTrash = { entries -> permanentlyDeleteVaultMediaItems(entries.map { it.mediaItem }) },
+                                onOpenTrashItem = { entry, bounds ->
+                                    if (privateTrashAvailable) startViewerOpen(
+                                        mediaItem = entry.mediaItem,
+                                        mediaItems = deletedLists.lockedItems.map { it.mediaItem },
+                                        bounds = bounds, actionMode = ViewerActionMode.RecentlyDeleted,
+                                        sourceGridColumns = adaptivePolicy.utilityGridColumns
+                                    )
+                                },
                                 activeMediaId = mediaOpenTransition?.takeIf { it.actionMode == ViewerActionMode.Locked }?.mediaItem?.id
                                     ?: mediaCloseTransition?.mediaItem?.id?.takeIf { viewerActionMode == ViewerActionMode.Locked }
                                     ?: viewerMediaItem?.id?.takeIf { viewerVisible && viewerActionMode == ViewerActionMode.Locked },
@@ -3817,8 +3814,7 @@ fun GalleryApp(
                         if (albumTransition?.key == finishedTransition.key) {
                             if (finishedTransition.mode == AlbumTransitionMode.Opening) {
                                 albumTransitionAwaitingDestinationKey = finishedTransition.key
-                                navigationViewModel.selectAlbumForOpening(finishedTransition.album.id)
-                                navigationViewModel.showAlbumDetail()
+                                navigationViewModel.openAlbumDetail(finishedTransition.album.id)
                                 // The opening pass already pinned the viewport. PrefetchMediaGrid
                                 // follows it as the user scrolls, including MKVs of either kind.
                             } else {
@@ -4057,6 +4053,13 @@ fun GalleryApp(
                             when {
                                 permanent && itemCount == 1 -> "This item will be deleted forever. This cannot be undone."
                                 permanent -> "%1\$,d items will be deleted forever. This cannot be undone.".format(itemCount)
+                                pending is PendingDeleteConfirmation.Locked ->
+                                    "You can restore these items from Recently deleted inside Locked media for 30 days."
+                                pending is PendingDeleteConfirmation.MediaStore && pending.action.fromReview -> {
+                                    val size = reviewStorageLabel(pending.mediaItems)
+                                    val what = if (itemCount == 1) "This item" else "%1\$,d items".format(itemCount)
+                                    "$what ($size) will move to Recently deleted. Space is freed after permanent deletion."
+                                }
                                 itemCount == 1 -> "This item will move to Recently deleted, where it can be restored."
                                 else -> "%1\$,d items will move to Recently deleted, where they can be restored.".format(itemCount)
                             }
@@ -4082,7 +4085,8 @@ fun GalleryApp(
             pendingTrashViewerRestore?.let { (item, direction) ->
                 AlertDialog(onDismissRequest = { pendingTrashViewerRestore = null },
                     title = { Text(if (item.isBurst) "Restore this burst?" else "Restore this item?") },
-                    text = { Text("The selected media will return to its original album.") },
+                    text = { Text(if (isVaultMedia(item)) "This item will return to Locked media."
+                        else "The selected media will return to its original album.") },
                     confirmButton = { TextButton(onClick = {
                         pendingTrashViewerRestore = null
                         performViewerRestore(item, direction)
@@ -5818,6 +5822,15 @@ internal fun PositionAwareAlbumTransitionOverlay(
 
     // Direction changes share the in-flight value instead of jumping to an endpoint.
     val progress = transition?.takeIf { moving }?.motion?.progress
+    val sourceAtRest = remember(transition?.source, progress) {
+        val source = transition?.source
+        derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) { progress != null && progress.value <= 0f && source?.available == true }
+    }
+    DisposableEffect(transition?.source, sourceAtRest) {
+        val source = transition?.source
+        source?.atTile = sourceAtRest
+        onDispose { if (source != null && source.atTile === sourceAtRest) source.atTile = null }
+    }
 
     LaunchedEffect(transition?.key) {
         if (transition == null || !moving) return@LaunchedEffect
@@ -5871,7 +5884,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     height = rootHeightPx,
                     sourceRadius = with(density) { (transition?.sourceCornerRadiusDp ?: 0f).dp.toPx() },
                     progress = { progress?.value ?: 1f },
-                    reveal = { if (pageReady) 1f else 0f },
+                    reveal = { if (pageReady && !sourceAtRest.value) 1f else 0f },
                     smoothPacing = smoothPacing,
                     centerCover = transition?.centerCover == true
                 ))
@@ -5898,7 +5911,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
                     val heroBounds = containerFrame().bounds
                     val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
-                    alpha = lerp(1f, cover, pageReveal.value)
+                    alpha = if (sourceAtRest.value) 0f else lerp(1f, cover, pageReveal.value)
                     clip = true
                     shape = MediaHeroShape(heroBounds, lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
                 }
