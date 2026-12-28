@@ -62,7 +62,7 @@ class GalleryPolishTest {
                         AlbumsScreen(albums, AlbumLayoutMode.Basic, {}, {}, {}, {},
                             onDeleteAlbum = { selected -> albums = albums.filterNot { it.id == selected.id } },
                             onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
-                            contentPadding = PaddingValues(0.dp), listState = rememberLazyListState())
+                            contentPadding = PaddingValues(0.dp), listState = androidx.compose.foundation.lazy.grid.rememberLazyGridState())
                     }
                 }
             }

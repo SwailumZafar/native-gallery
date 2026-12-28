@@ -29,6 +29,38 @@ import java.util.concurrent.TimeUnit
 /** Provider fixtures only: these tests never change the phone's real media. */
 @RunWith(AndroidJUnit4::class)
 class GalleryMutationRefreshTest {
+    @Test fun trashLoadsEvenWhenTheActiveLibraryIsCurrentAndReconcilesAfterWrites(): Unit = runBlocking {
+        val source = Source(snapshot("one", "two")).apply { cacheCurrent = true }
+        val entry = RecentlyDeletedMedia(source.next.mediaItems.first(), System.currentTimeMillis())
+        source.trash = listOf(entry)
+        val model = withContext(Dispatchers.Main) {
+            GalleryMediaViewModel(source, access).apply { setRecentlyDeletedVisible(true) }
+        }
+        try {
+            eventually { model.uiState.value.trashedMedia == listOf(entry) }
+            source.failTrash = true
+            withContext(Dispatchers.Main) { model.requestTrashedRefresh() }
+            eventually { model.uiState.value.trashLoadFailed }
+            assertEquals(listOf(entry), model.uiState.value.trashedMedia)
+            source.failTrash = false
+            val gate = CountDownLatch(1)
+            source.fullGate.set(gate)
+            try {
+                withContext(Dispatchers.Main) {
+                    model.beginAppMediaStoreWrite()
+                    source.trash = emptyList()
+                    model.finishAppMediaStoreWrite()
+                }
+                eventually { model.uiState.value.trashedMedia.isEmpty() && !model.uiState.value.trashLoading }
+                assertFalse(model.uiState.value.trashLoadFailed)
+                eventually { source.fullBlocked.get() == 1 }
+                source.trash = listOf(entry)
+                withContext(Dispatchers.Main) { model.requestTrashedRefresh() }
+                eventually { model.uiState.value.trashedMedia == listOf(entry) }
+            } finally { gate.countDown() }
+        } finally { withContext(Dispatchers.Main) { model.viewModelScope.cancel() } }
+    }
+
     @Test fun pullReconcilesOlderDeletionsAndReportsFailures(): Unit = runBlocking {
         val ids = (1..90).map { "video-$it" }
         val source = Source(snapshot(*ids.toTypedArray()))
@@ -177,7 +209,14 @@ class GalleryMutationRefreshTest {
             return next
         }
         override fun mergeLatestPage(mediaKinds: Set<MediaKind>, baseSnapshot: GallerySnapshot?, latestPage: GallerySnapshot) = latestPage
-        override fun loadTrashedMedia(mediaKinds: Set<MediaKind>) = emptyList<RecentlyDeletedMedia>()
+        @Volatile var cacheCurrent = false
+        @Volatile var trash = emptyList<RecentlyDeletedMedia>()
+        @Volatile var failTrash = false
+        override fun isCachedGalleryCurrent(mediaKinds: Set<MediaKind>) = cacheCurrent
+        override fun loadTrashedMedia(mediaKinds: Set<MediaKind>): List<RecentlyDeletedMedia> {
+            check(!failTrash)
+            return trash
+        }
     }
 
     private fun snapshot(vararg ids: String): GallerySnapshot {

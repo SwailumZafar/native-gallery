@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import com.example.nativegallery.ui.AlbumGridRows
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
@@ -79,20 +81,17 @@ private data class FastScrollPosition(val before: Float, val after: Float) {
     val fraction: Float get() = if (range > 0f) before / range else 0f
 }
 
-private fun LazyListLayoutInfo.fastScrollPosition(): FastScrollPosition {
-    val first = visibleItemsInfo.firstOrNull() ?: return FastScrollPosition(0f, 0f)
-    val last = visibleItemsInfo.last()
-    val leadingPadding = if (first.index == 0) beforeContentPadding else 0
-    val trailingPadding = if (last.index == totalItemsCount - 1) afterContentPadding else 0
-    // Include partial rows at both edges so the range doesn't jump by an entire row
-    // as a different number of items fits on screen.
-    val clippedBefore = (viewportStartOffset - first.offset + leadingPadding).toFloat() /
-        (first.size + leadingPadding).coerceAtLeast(1)
-    val clippedAfter = (last.offset + last.size + trailingPadding - viewportEndOffset).toFloat() /
-        (last.size + trailingPadding).coerceAtLeast(1)
+private fun fastScrollPosition(
+    firstIndex: Int, firstY: Int, firstHeight: Int, lastIndex: Int, lastY: Int, lastHeight: Int,
+    count: Int, start: Int, end: Int, before: Int, after: Int
+): FastScrollPosition {
+    val leading = if (firstIndex == 0) before else 0
+    val trailing = if (lastIndex == count - 1) after else 0
+    val clippedBefore = (start - firstY + leading).toFloat() / (firstHeight + leading).coerceAtLeast(1)
+    val clippedAfter = (lastY + lastHeight + trailing - end).toFloat() / (lastHeight + trailing).coerceAtLeast(1)
     return FastScrollPosition(
-        before = first.index + clippedBefore.coerceIn(0f, 1f),
-        after = totalItemsCount - last.index - 1 + clippedAfter.coerceIn(0f, 1f)
+        before = firstIndex + clippedBefore.coerceIn(0f, 1f),
+        after = count - lastIndex - 1 + clippedAfter.coerceIn(0f, 1f)
     )
 }
 
@@ -106,16 +105,50 @@ fun GalleryFastScroller(
     modifier: Modifier = Modifier,
     topPadding: Dp = 104.dp
 ) {
+    FastScroller(listState, modifier, topPadding,
+        count = { listState.layoutInfo.totalItemsCount },
+        heights = { listState.layoutInfo.visibleItemsInfo.map { it.size } },
+        scroll = { index, offset -> listState.scrollToItem(index, offset) },
+        position = {
+            with(listState.layoutInfo) {
+                val first = visibleItemsInfo.firstOrNull() ?: return@with FastScrollPosition(0f, 0f)
+                val last = visibleItemsInfo.last()
+                fastScrollPosition(first.index, first.offset, first.size, last.index, last.offset, last.size,
+                    totalItemsCount, viewportStartOffset, viewportEndOffset, beforeContentPadding, afterContentPadding)
+            }
+        })
+}
+
+@Composable
+internal fun GalleryFastScroller(gridState: LazyGridState, rows: AlbumGridRows, modifier: Modifier = Modifier) {
+    androidx.compose.runtime.key(rows) {
+        FastScroller(gridState, modifier, 104.dp,
+            count = { rows.row(gridState.layoutInfo.totalItemsCount) },
+            heights = { gridState.layoutInfo.visibleItemsInfo.map { it.size.height } },
+            scroll = { row, offset -> gridState.scrollToItem(rows.firstIndex(row), offset) },
+            position = {
+                with(gridState.layoutInfo) {
+                    val first = visibleItemsInfo.firstOrNull() ?: return@with FastScrollPosition(0f, 0f)
+                    val last = visibleItemsInfo.last()
+                    fastScrollPosition(rows.row(first.index), first.offset.y, first.size.height,
+                        rows.row(last.index), last.offset.y, last.size.height, rows.row(totalItemsCount),
+                        viewportStartOffset, viewportEndOffset, beforeContentPadding, afterContentPadding)
+                }
+            })
+    }
+}
+
+@Composable
+private fun FastScroller(
+    listState: ScrollableState, modifier: Modifier, topPadding: Dp,
+    count: () -> Int, heights: () -> List<Int>, scroll: suspend (Int, Int) -> Unit,
+    position: () -> FastScrollPosition
+) {
     val canShow by remember(listState) {
-        derivedStateOf {
-            listState.layoutInfo.totalItemsCount > 4 && (listState.canScrollForward || listState.canScrollBackward)
-        }
+        derivedStateOf { count() > 4 && (listState.canScrollForward || listState.canScrollBackward) }
     }
     if (!canShow) return
-
-    val scrollPosition = remember(listState) {
-        derivedStateOf { listState.layoutInfo.fastScrollPosition() }
-    }
+    val scrollPosition = remember(listState) { derivedStateOf(position) }
     var trackHeightPx by remember { mutableIntStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -138,9 +171,9 @@ fun GalleryFastScroller(
             // Jump directly to the most recent destination once per display frame.
             withFrameNanos { }
             val target = pendingTarget ?: return@collect
-            val total = listState.layoutInfo.totalItemsCount
+            val total = count()
             if (total > 0) {
-                listState.scrollToItem(target.index.coerceIn(0, total - 1), target.offset)
+                scroll(target.index.coerceIn(0, total - 1), target.offset)
             }
             if (pendingTarget == target) pendingTarget = null
         }
@@ -176,7 +209,7 @@ fun GalleryFastScroller(
                 val startFraction = displayedFraction()
                 val startTop = (travelPx * startFraction).roundToInt()
                 val scrollableItems = scrollPosition.value.range
-                val sizes = listState.layoutInfo.visibleItemsInfo.map { it.size }.filter { it > 0 }.sorted()
+                val sizes = heights().filter { it > 0 }.sorted()
                 val representativeItemSize = sizes.getOrNull(sizes.size / 2) ?: 1
 
                 dragging = true
@@ -199,7 +232,7 @@ fun GalleryFastScroller(
                             if (fraction != dragFraction) {
                                 dragFraction = fraction
                                 pendingTarget = fastScrollTarget(
-                                    fraction, listState.layoutInfo.totalItemsCount, scrollableItems, representativeItemSize
+                                    fraction, count(), scrollableItems, representativeItemSize
                                 )
                             }
                         }

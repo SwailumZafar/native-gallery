@@ -24,7 +24,8 @@ data class PrivateSharingUiState(val photo: MediaItem? = null, val preview: Bitm
     val regions: List<PrivacyRegion> = emptyList(), val selected: Set<String> = emptySet(), val solid: Boolean = false,
     val loading: Boolean = false, val rendering: Boolean = false, val exporting: Boolean = false,
     val error: String? = null, val warning: String? = null, val shareUris: List<Uri> = emptyList(),
-    val index: Int = 0, val total: Int = 0, val exportedCount: Int = 0)
+    val index: Int = 0, val total: Int = 0, val exportedCount: Int = 0,
+    val failedCopies: Int = 0)
 
 private data class PrivatePhotoDraft(val regions: List<PrivacyRegion>, val selected: Set<String>, val solid: Boolean)
 
@@ -36,6 +37,21 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
     private var load: Job? = null
     private var render: Job? = null
     private var export: Job? = null
+    // Only failed batches retain prepared copies. They are never sent to the chooser.
+    private var partialCopies: MutableList<Uri?>? = null
+
+    private fun discardPartialCopies() {
+        val pending = partialCopies ?: return
+        partialCopies = null
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { repository.discard(pending.filterNotNull()) }
+        }
+    }
+
+    override fun onCleared() {
+        discardPartialCopies()
+        super.onCleared()
+    }
     private var session: String? = null
     private var photos: List<MediaItem> = emptyList()
     private val drafts = mutableMapOf<String, PrivatePhotoDraft>()
@@ -60,6 +76,7 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
             selectionInvalid = true
             load?.cancel(); render?.cancel()
             export?.cancel()
+            discardPartialCopies()
             mutable.update { it.copy(loading = false, rendering = false, exporting = false, shareUris = emptyList(), error = "A selected photo changed or is no longer available. Close this preview and select again.") }
         }
     }
@@ -76,6 +93,7 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
         saveDraft(); select(next)
     }
     private fun select(index: Int) {
+        discardPartialCopies()
         val item = photos[index]
         load?.cancel(); render?.cancel(); export?.cancel(); source = null
         savedState["photo"] = item.id
@@ -99,6 +117,7 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
         }
     }
     fun clear() {
+        discardPartialCopies()
         load?.cancel(); render?.cancel(); export?.cancel(); source = null
         savedState["photo"] = null
         photos = emptyList(); drafts.clear()
@@ -127,9 +146,10 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
     private fun renderPreview() {
         if (selectionInvalid) return
         val bitmap = source ?: return
+        discardPartialCopies()
         render?.cancel()
         val snapshot = mutable.value
-        mutable.update { it.copy(rendering = true, shareUris = emptyList(), error = null) }
+        mutable.update { it.copy(rendering = true, shareUris = emptyList(), error = null, failedCopies = 0) }
         render = viewModelScope.launch {
             try {
                 val next = repository.preview(bitmap, snapshot.regions.filter { it.id in snapshot.selected }, snapshot.solid)
@@ -142,35 +162,46 @@ class PrivateSharingViewModel(application: Application, private val savedState: 
         if (selectionInvalid) return
         if (source == null) return
         val snapshot = mutable.value
-        if (snapshot.loading || snapshot.rendering || snapshot.exporting || snapshot.error != null) return
+        if (snapshot.loading || snapshot.rendering || snapshot.exporting ||
+            (snapshot.error != null && partialCopies == null)) return
         saveDraft()
         val unreviewed = photos.indexOfFirst { it.id !in drafts }
         if (unreviewed >= 0) { select(unreviewed); return }
         val batch = photos.map { it to drafts.getValue(it.id) }
-        mutable.update { it.copy(exporting = true, error = null) }
+        val copies = partialCopies ?: MutableList<Uri?>(batch.size) { null }
+        partialCopies = null
+        mutable.update { it.copy(exporting = true, error = null, failedCopies = 0,
+            exportedCount = copies.count { uri -> uri != null }) }
         export = viewModelScope.launch {
-            val created = mutableListOf<Uri>()
             try {
-                for ((index, entry) in batch.withIndex()) {
-                    val (photo, draft) = entry
+                val failures = prepareMissingCopies(copies, onProgress = { count ->
+                    mutable.update { it.copy(exportedCount = count) }
+                }) { index ->
+                    val (photo, draft) = batch[index]
                     val bitmap = repository.load(photo)
-                    try { created += repository.export(bitmap, draft.regions.filter { it.id in draft.selected }, draft.solid) }
+                    try { repository.export(bitmap, draft.regions.filter { it.id in draft.selected }, draft.solid) }
                     finally { bitmap.recycle() }
-                    mutable.update { it.copy(exportedCount = index + 1) }
                 }
-                mutable.update { it.copy(exporting = false, shareUris = created.toList()) }
+                if (failures.isEmpty()) {
+                    mutable.update { it.copy(exporting = false, shareUris = copies.requireNoNulls().toList()) }
+                } else {
+                    partialCopies = copies
+                    val positions = failures.joinToString(limit = 6) { "#${it + 1}" }
+                    mutable.update { it.copy(exporting = false, failedCopies = failures.size,
+                        error = "Couldn’t prepare $positions. Nothing has been shared.") }
+                }
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) { repository.discard(created) }; throw cancelled
-            } catch (_: Exception) {
-                repository.discard(created)
-                mutable.update { it.copy(exporting = false, error = "Could not prepare all copies. Your originals have not changed. Try again.") }
+                withContext(NonCancellable) { repository.discard(copies.filterNotNull()) }
+                throw cancelled
             }
         }
     }
     fun shared() { mutable.update { it.copy(shareUris = emptyList()) } }
     fun retry() {
         if (selectionInvalid) return
-        if (source != null) renderPreview() else if (photos.isNotEmpty()) select(mutable.value.index)
+        if (partialCopies != null) share()
+        else if (source != null) renderPreview()
+        else if (photos.isNotEmpty()) select(mutable.value.index)
     }
     fun shareFailed() { mutable.update { it.copy(shareUris = emptyList(), error = "No sharing app could be opened.") } }
 }

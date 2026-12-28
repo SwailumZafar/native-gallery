@@ -85,7 +85,7 @@ class GalleryRegressionDeviceTest {
             GalleryTheme { SharedTransitionLayout {
                 AlbumsScreen(listOf(album), mode, { mode = it }, {}, {}, {},
                     onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
-                    contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(), layoutTransitionScope = this)
+                    contentPadding = PaddingValues(0.dp), listState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(), layoutTransitionScope = this)
             } }
         }
         fun pinkWidth(): Int {

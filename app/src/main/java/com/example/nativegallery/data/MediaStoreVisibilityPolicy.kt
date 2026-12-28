@@ -19,7 +19,9 @@ object MediaStoreVisibilityPolicy {
         }
     }
 
-    fun shouldIncludePath(path: String?): Boolean {
+    fun shouldIncludePath(path: String?, onlyTrashed: Boolean = false): Boolean {
+        // Only the dedicated IS_TRASHED = 1 query may include a provider's hidden bin.
+        if (onlyTrashed) return true
         if (path.isNullOrBlank()) return true
         val segments = path
             .replace('\\', '/')

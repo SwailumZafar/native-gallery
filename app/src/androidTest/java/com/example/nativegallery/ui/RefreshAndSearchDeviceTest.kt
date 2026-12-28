@@ -106,7 +106,7 @@ class RefreshAndSearchDeviceTest {
                     if (albums) {
                         AlbumsScreen(listOf(Album("demo", "Fixture", 2, emptyList())), AlbumLayoutMode.Basic,
                             {}, {}, {}, {}, onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
-                            contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(),
+                            contentPadding = PaddingValues(0.dp), listState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
                             refreshStyle = GalleryRefreshStyle.BalloonPop, refreshAction = { completion.await() })
                     } else {
                         PhotosScreen(emptyList(), contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(),

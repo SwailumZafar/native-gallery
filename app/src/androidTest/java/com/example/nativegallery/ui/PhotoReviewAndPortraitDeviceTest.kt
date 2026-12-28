@@ -119,7 +119,7 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.onNodeWithText("Marked (1)").assertIsDisplayed()
         rule.onNodeWithText("Move 1 to trash").performClick()
         rule.waitUntil(5_000) {state.trashIds.isEmpty()}
-        rule.onNodeWithContentDescription("Open Gallery trash").performClick()
+        rule.onNodeWithContentDescription("Open Recently deleted").performClick()
         rule.onNodeWithTag("trash-item-trash-video").performClick()
         rule.runOnIdle {assertEquals("trash-video",opened)}
         rule.onNodeWithTag("trash-item-review-0").assertIsDisplayed()
@@ -275,7 +275,7 @@ class PhotoReviewAndPortraitDeviceTest {
                 deletedItems=listOf(entry),onOpenDeleted={_,_->viewerOpen=true},backEnabled=!viewerOpen)
         }}
         rule.onNodeWithContentDescription("Review choices").performClick()
-        rule.onNodeWithContentDescription("Open Gallery trash").performClick()
+        rule.onNodeWithContentDescription("Open Recently deleted").performClick()
         rule.onNodeWithTag("trash-item-trashed-only").performClick()
         androidx.test.espresso.Espresso.pressBack()
         rule.runOnIdle {assertEquals(1,viewerBacks);assertFalse(viewerOpen);assertEquals(0,featureExits)}

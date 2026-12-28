@@ -341,7 +341,9 @@ class MediaStoreGalleryRepository(
                 } else {
                     null
                 }
-                if (!MediaStoreVisibilityPolicy.shouldIncludePath(path)) {
+                // The trash query already requires IS_TRASHED. Some providers move
+                // those rows into hidden folders that the active gallery must skip.
+                if (!MediaStoreVisibilityPolicy.shouldIncludePath(path, onlyTrashed = onlyTrashed)) {
                     continue
                 }
 
@@ -467,13 +469,12 @@ class MediaStoreGalleryRepository(
                 }
             }
             resolver.query(collection, projection, queryArgs, null)
-        }.getOrElse {
-            if (limit == null) {
-                resolver.query(collection, projection, selection, selectionArgs, sortOrder)
-            } else {
-                val limitedSortOrder = "$sortOrder LIMIT $limit OFFSET ${offset.coerceAtLeast(0)}"
-                resolver.query(collection, projection, selection, selectionArgs, limitedSortOrder)
-            }
+        }.getOrElse { failure ->
+            // The legacy query silently excludes trashed rows. Propagate the failure
+            // so the caller retains the last known list and offers a retry.
+            if (onlyTrashed || limit == null) throw failure
+            val limitedSortOrder = "$sortOrder LIMIT $limit OFFSET ${offset.coerceAtLeast(0)}"
+            resolver.query(collection, projection, selection, selectionArgs, limitedSortOrder)
         }
     }
 

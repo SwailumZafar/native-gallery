@@ -55,7 +55,9 @@ internal fun ReviewChoices(
     onBack: () -> Unit,
     onOpenTrash: () -> Unit,
     onTrash: (List<MediaItem>) -> Unit,
-    active: Boolean
+    active: Boolean,
+    trashInFlight: Boolean = false,
+    receipt: String? = null
 ) {
     val (kept, marked) = remember(state.choices, available) {
         val (yes, no) = state.choices.partition { it.keep }
@@ -78,7 +80,7 @@ internal fun ReviewChoices(
                 subtitle = if (state.choices.isEmpty()) "No items to review" else "Tap to preview or reassign",
                 trailingContent = {
                     ChoiceLayoutMenu(mode) { mode = it }
-                    IconButton(onOpenTrash) { Icon(Icons.Default.DeleteOutline, "Open Gallery trash") }
+                    IconButton(onOpenTrash) { Icon(Icons.Default.DeleteOutline, "Open Recently deleted") }
                 })
             BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)
                 .clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
@@ -143,12 +145,34 @@ internal fun ReviewChoices(
                     }
                 }
             }
+            if (receipt != null) {
+                TextButton(onOpenTrash, Modifier.fillMaxWidth()) {
+                    Text(receipt)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Default.ChevronRight, null)
+                }
+            }
             AnimatedVisibility(!showKept && marked.isNotEmpty()) {
                 Column(Modifier.padding(vertical = 8.dp)) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val details = remember(marked, context) {
+                        val clips = marked.filter { it.isVideo }
+                        val durations = clips.mapNotNull { com.example.nativegallery.ui.components.knownVideoDurationMillis(it) }
+                        listOfNotNull(
+                            if (marked.isNotEmpty() && marked.all { (it.fileSizeBytes ?: 0) > 0 })
+                                android.text.format.Formatter.formatShortFileSize(context, marked.sumOf { it.fileSizeBytes ?: 0L })
+                            else null,
+                            if (clips.isNotEmpty() && clips.size == durations.size && durations.all { it > 0 })
+                                android.text.format.DateUtils.formatElapsedTime(durations.sum() / 1000) + " of video"
+                            else null
+                        ).joinToString(" · ")
+                    }
+                    if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.labelMedium)
                     Text("Marked items stay in your library until you confirm.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Button({ onTrash(marked) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        enabled = !trashInFlight && active && marked.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError)) {
                         Icon(Icons.Default.DeleteOutline, null)

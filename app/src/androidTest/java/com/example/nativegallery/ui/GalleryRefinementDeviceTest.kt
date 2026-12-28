@@ -138,7 +138,7 @@ class GalleryRefinementDeviceTest {
             SideEffect { motion = this }
             AlbumsScreen(albums, mode.value, { mode.value = it }, {}, {}, {},
                 onAlbumClick = { _, _ -> }, onAlbumBoundsChanged = { _, _ -> },
-                contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(), layoutTransitionScope = this)
+                contentPadding = PaddingValues(0.dp), listState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(), layoutTransitionScope = this)
         } } }
         rule.onAllNodesWithContentDescription("Switch layout").assertCountEquals(0)
         rule.mainClock.autoAdvance = false

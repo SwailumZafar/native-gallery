@@ -304,7 +304,13 @@ private fun PrivateControls(
             }
         }
         state.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        if (state.error != null) TextButton(model::retry) { Text("Try again") }
+        if (state.error != null) TextButton(model::retry) {
+            Text(when (state.failedCopies) {
+                0 -> "Try again"
+                1 -> "Retry failed copy"
+                else -> "Retry ${state.failedCopies} failed copies"
+            })
+        }
     }
 }
 

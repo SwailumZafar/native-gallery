@@ -51,8 +51,10 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun rememberAlbumRowInteractive(deferred: Boolean, row: Int, firstVisibleRow: () -> Int): State<Boolean> {
     val interactive = remember { mutableStateOf(!deferred) }
-    LaunchedEffect(deferred) {
-        if (!deferred && !interactive.value) {
+    // Once mounted, a row stays interactive. Closing the album should not start a
+    // no-op coroutine for every visible row at the same time the hero is captured.
+    if (!deferred && !interactive.value) {
+        LaunchedEffect(row) {
             // Sample only when activating. Reading the index during composition subscribes
             // every mounted row to every row crossed during a fast fling.
             repeat((row - firstVisibleRow()).coerceIn(0, 15) + 1) { withFrameNanos { } }

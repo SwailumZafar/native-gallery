@@ -1,27 +1,50 @@
 package com.example.nativegallery.ui
 
 import com.example.nativegallery.model.Album
+import com.example.nativegallery.model.MediaItem
 
-/** Resolve the actual visible rows, including reordered albums and the leading Big tile. */
-internal fun albumEntryPreloadCandidates(
-    albums: List<Album>,
-    visibleKeys: List<String>,
-    hasLeadingHero: Boolean
-): List<Album> = buildList {
-    val byId = albums.associateBy { it.id }
-    visibleKeys.forEach { key ->
-        when {
-            key == "album-hero" -> albums.firstOrNull()?.let(::add)
-            key.startsWith("hero-album-") -> byId[key.removePrefix("hero-album-")]?.let(::add)
-            key.startsWith("list-album-") -> byId[key.removePrefix("list-album-")]?.let(::add)
-            key.startsWith("big-album-row-") || key.startsWith("basic-album-row-") -> {
-                val parts = key.split('-')
-                val columns = parts.getOrNull(3)?.toIntOrNull()?.coerceIn(1, 10) ?: return@forEach
-                val row = parts.getOrNull(4)?.toIntOrNull()?.takeIf { it >= 0 } ?: return@forEach
-                val offset = if (hasLeadingHero && key.startsWith("big-")) 1 else 0
-                val start = row.toLong() * columns + offset
-                if (start < albums.size) addAll(albums.subList(start.toInt(), minOf(start.toInt() + columns, albums.size)))
-            }
+private const val AlbumKeyPrefix = "album-card-"
+internal fun albumGridKey(id: String) = AlbumKeyPrefix + id
+
+/** Start every visible album before spending the remaining budget on deeper rows. */
+internal fun albumEntryPreviews(viewports: List<List<MediaItem>>, limit: Int = 96): List<MediaItem> {
+    if (limit <= 0) return emptyList()
+    val previews = linkedMapOf<String, MediaItem>()
+    for (offset in 0 until (viewports.maxOfOrNull { it.size } ?: 0)) {
+        for (viewport in viewports) {
+            val item = viewport.getOrNull(offset) ?: continue
+            previews.putIfAbsent(item.id, item)
+            if (previews.size >= limit) return previews.values.toList()
         }
     }
-}.distinctBy { it.id }.take(8)
+    return previews.values.toList()
+}
+
+/** The grid reports individual cards even when a search moves them between rows. */
+internal fun albumEntryPreloadCandidates(albums: Map<String, Album>, visibleKeys: List<String>): List<Album> =
+    visibleKeys.asSequence()
+        .filter { it.startsWith(AlbumKeyPrefix) }
+        .mapNotNull { albums[it.removePrefix(AlbumKeyPrefix)] }
+        .distinctBy { it.id }
+        .take(8)
+        .toList()
+
+/** Map grid indices to physical rows for the fast scroller. Header, optional
+ * leading cover, empty state and the actions at the end each span a whole row. */
+internal data class AlbumGridRows(val count: Int, val columns: Int, val hero: Boolean) {
+    private val start = if (hero && count > 0) 2 else 1
+    private val cells = count + 1 - start
+    private val rows = (cells + columns - 1) / columns
+
+    fun row(index: Int): Int = when {
+        index < start -> index
+        index < start + cells -> start + (index - start) / columns
+        else -> index - cells + rows
+    }
+
+    fun firstIndex(row: Int): Int = when {
+        row < start -> row
+        row < start + rows -> start + (row - start) * columns
+        else -> row - rows + cells
+    }
+}

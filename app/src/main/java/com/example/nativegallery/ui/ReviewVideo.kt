@@ -139,35 +139,39 @@ private fun ReviewVideoControlRow(video: ReviewVideo) {
     val value = (scrub ?: position.toFloat()).coerceIn(0f, duration.toFloat())
     Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(26.dp), color = Color.Black,
         contentColor = Color.White) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton({
-                if (player != null) {
-                    if (video.playing) player.pause() else {
-                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-                        player.play()
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compactTime = maxWidth < 100.dp + (if (duration >= 3_600_000) 240.dp else 186.dp) *
+                androidx.compose.ui.platform.LocalDensity.current.fontScale
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({
+                    if (player != null) {
+                        if (video.playing) player.pause() else {
+                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                            player.play()
+                        }
                     }
+                }, enabled = player != null) {
+                    Icon(if (video.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (video.playing) "Pause video" else "Play video")
                 }
-            }, enabled = player != null) {
-                Icon(if (video.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    if (video.playing) "Pause video" else "Play video")
-            }
-            Text(formatPlaybackTime(value.toInt()), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            ViewerVideoSeekSlider(value, { scrub = it }, {
-                scrub?.let {
-                    position = it.toLong()
-                    player?.seekTo(position)
+                Text(formatPlaybackTime(value.toInt()), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                ViewerVideoSeekSlider(value, { scrub = it }, {
+                    scrub?.let {
+                        position = it.toLong()
+                        player?.seekTo(position)
+                    }
+                    scrub = null
+                }, 0f..duration.coerceAtLeast(1).toFloat(), video.seekable && duration > 0,
+                    Modifier.weight(1f).testTag("review-video-seek"))
+                if (!compactTime) Text(formatPlaybackTime(duration), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                IconButton({
+                    video.muted = !video.muted
+                    player?.setAudioAttributes(AudioAttributes.DEFAULT, !video.muted)
+                    player?.volume = if (video.muted) 0f else 1f
+                }, enabled = player != null) {
+                    Icon(if (video.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        if (video.muted) "Unmute video" else "Mute video")
                 }
-                scrub = null
-            }, 0f..duration.coerceAtLeast(1).toFloat(), video.seekable && duration > 0,
-                Modifier.weight(1f).testTag("review-video-seek"))
-            Text(formatPlaybackTime(duration), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            IconButton({
-                video.muted = !video.muted
-                player?.setAudioAttributes(AudioAttributes.DEFAULT, !video.muted)
-                player?.volume = if (video.muted) 0f else 1f
-            }, enabled = player != null) {
-                Icon(if (video.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    if (video.muted) "Unmute video" else "Mute video")
             }
         }
     }

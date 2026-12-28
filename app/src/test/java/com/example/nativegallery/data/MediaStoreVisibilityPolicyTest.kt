@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaStoreVisibilityPolicyTest {
+    @Test fun hiddenTrashLocationsRemainRestorableWithoutAppearingInTheActiveLibrary() {
+        for (path in listOf("DCIM/.hidden/", "Pictures/trash/", "Movies/clip.trashed/")) {
+            assertFalse(MediaStoreVisibilityPolicy.shouldIncludePath(path))
+            assertTrue(MediaStoreVisibilityPolicy.shouldIncludePath(path, onlyTrashed = true))
+        }
+    }
+
     @Test
     fun clauses_followSdkPendingAndTrashCapabilities() {
         val api28 = MediaStoreVisibilityPolicy.selectionClauses(sdkInt = 28)

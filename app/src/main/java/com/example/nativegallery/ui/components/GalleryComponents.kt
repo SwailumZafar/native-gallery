@@ -65,6 +65,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -365,6 +367,7 @@ fun SearchPill(
     placeholder: String = "Search",
     query: String = "",
     focusRequester: FocusRequester? = null,
+    loading: Boolean = false,
     onQueryChange: ((String) -> Unit)? = null
 ) {
     val editable = onQueryChange != null
@@ -405,7 +408,17 @@ fun SearchPill(
             modifier = Modifier.padding(horizontal = 22.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
+            var showProgress by remember { mutableStateOf(false) }
+            LaunchedEffect(loading) {
+                if (loading) kotlinx.coroutines.delay(350)
+                showProgress = loading
+            }
+            if (showProgress && loading) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp).padding(3.dp).semantics { contentDescription = "Searching albums" },
+                    strokeWidth = 2.dp
+                )
+            } else Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = "Search",
                 tint = iconTint,

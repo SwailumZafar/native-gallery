@@ -42,6 +42,61 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private enum class ReviewPage { Session, Choices, GalleryTrash }
+private enum class ReviewFilter { All, Photos, Videos }
+
+@Composable
+private fun ReviewSelectionActions(
+    reviewItems: List<MediaItem>,
+    pickedCount: Int,
+    enabled: Boolean,
+    onReview: () -> Unit,
+    onTrash: () -> Unit
+) {
+    // Keep the grid at a constant height as the review action makes room on its right.
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        val narrow = maxWidth < 320.dp * LocalDensity.current.fontScale
+        val trashWidth = if (narrow) 88.dp else (maxWidth - 10.dp) / 2
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Button(onReview, Modifier.weight(1f).heightIn(min = 52.dp).testTag("review-start"),
+                enabled = enabled && reviewItems.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                AnimatedContent(remember(reviewItems) { reviewCountLabel(reviewItems) },
+                    transitionSpec = { fadeIn(tween(145, 40)) togetherWith fadeOut(tween(90)) },
+                    label = "review count") {
+                    Text("Review $it", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            AnimatedVisibility(
+                visible = pickedCount > 0,
+                enter = expandHorizontally(spring(.81f, 400f), expandFrom = Alignment.Start) +
+                    fadeIn(tween(155, 30)),
+                exit = shrinkHorizontally(spring(.92f, 495f), shrinkTowards = Alignment.Start) +
+                    fadeOut(tween(105))
+            ) {
+                // Keep the last visible label through the exit, with input already disabled.
+                var lastCount by remember { mutableIntStateOf(pickedCount) }
+                SideEffect { if (pickedCount > 0) lastCount = pickedCount }
+                val count = if (pickedCount > 0) pickedCount else lastCount
+                FilledTonalButton(onClick = onTrash,
+                    modifier = Modifier.padding(start = 10.dp).width(trashWidth).heightIn(min = 52.dp)
+                        .testTag("review-trash-selected")
+                        .semantics { contentDescription = "Move $count selected to trash" },
+                    enabled = enabled && pickedCount > 0,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Icon(Icons.Default.DeleteOutline, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(5.dp))
+                    AnimatedContent(count, transitionSpec = {
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(80))
+                    }, label = "trash count") {
+                        Text(if (narrow) "$it" else "Move $it to trash", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** Decisions remain reversible until the gallery's normal trash flow completes. */
 @Composable
@@ -51,6 +106,11 @@ internal fun PhotoReviewScreen(
     libraryReady: Boolean = true,
     state: PhotoReviewState = viewModel(),
     deletedItems: List<RecentlyDeletedMedia> = emptyList(),
+    trashLoading: Boolean = false,
+    trashLoadFailed: Boolean = false,
+    onRefreshTrash: () -> Unit = {},
+    movedIds: Set<String> = emptySet(),
+    trashInFlight: Boolean = false,
     onOpenDeleted: (RecentlyDeletedMedia, Rect) -> Unit = { _, _ -> },
     onRestoreDeleted: (List<RecentlyDeletedMedia>) -> Unit = {},
     onDeleteForever: (List<RecentlyDeletedMedia>) -> Unit = {},
@@ -68,8 +128,14 @@ internal fun PhotoReviewScreen(
     }
     val available = remember(itemsToReview) { itemsToReview.associateBy { it.id } }
     LaunchedEffect(available, libraryReady) { if (libraryReady) state.prune(available.keys) }
-    val scoped = remember(itemsToReview, albumMedia, state.albumId) {
+    val albumItems = remember(itemsToReview, albumMedia, state.albumId) {
         if (state.albumId == null) itemsToReview else reviewableMedia(albumMedia[state.albumId].orEmpty()).filter { it.id in available }
+    }
+    val mixed = remember(albumItems) { albumItems.any { it.isVideo } && albumItems.any { !it.isVideo } }
+    var filter by rememberSaveable(state.albumId) { mutableStateOf(ReviewFilter.All) }
+    val scoped = remember(albumItems, mixed, filter) {
+        if (!mixed || filter == ReviewFilter.All) albumItems
+        else albumItems.filter { it.isVideo == (filter == ReviewFilter.Videos) }
     }
     var albumPicker by remember { mutableStateOf(false) }
     var showChoices by rememberSaveable { mutableStateOf(false) }
@@ -83,8 +149,25 @@ internal fun PhotoReviewScreen(
         showChoices || completed -> ReviewPage.Choices
         else -> ReviewPage.Session
     }
-    val selected = remember(scoped, state.selectedIds) {
-        if (state.selectedIds.isEmpty()) scoped else scoped.filter { it.id in state.selectedIds }
+    val picked = remember(scoped, state.selectedIds) {
+        if (state.selectedIds.isEmpty()) emptyList() else scoped.filter { it.id in state.selectedIds }
+    }
+    // Only Review can default to the whole album. An exiting trash button must
+    // never inherit that fallback, even for a tap during the Clear animation.
+    val selected = if (state.selectedIds.isEmpty()) scoped else picked
+    val confirmed = remember(deletedItems, movedIds) {
+        if (movedIds.isEmpty()) 0 else deletedItems.count { it.mediaItem.id in movedIds }
+    }
+    val receipt = when {
+        movedIds.isEmpty() -> null
+        trashLoading -> "Checking Recently deleted…"
+        trashLoadFailed -> "Couldn’t check Recently deleted"
+        confirmed < movedIds.size -> "Found $confirmed of ${movedIds.size} in Recently deleted"
+        else -> "$confirmed moved to Recently deleted"
+    }
+    fun openTrash() {
+        onRefreshTrash()
+        trashOpen = true
     }
     fun back() {
         when {
@@ -110,15 +193,16 @@ internal fun PhotoReviewScreen(
             deletedItems = deletedItems, onBack = { trashOpen = false },
             onOpenMedia = onOpenDeleted, onRestoreSelected = onRestoreDeleted,
             onDeleteForeverSelected = onDeleteForever, contentPadding = PaddingValues(),
-            title = "Gallery trash"
+            loading = trashLoading, loadFailed = trashLoadFailed, onRetry = onRefreshTrash
         )
         ReviewPage.Choices -> choicePages.SaveableStateProvider(resultKey) {
-            ReviewChoices(state, available, viewerStyle, videoOptions, onBack = ::back, onOpenTrash = { trashOpen = true },
+            ReviewChoices(state, available, viewerStyle, videoOptions, onBack = ::back,
+                onOpenTrash = ::openTrash, receipt = receipt, trashInFlight = trashInFlight,
                 onTrash = onTrash, active = page == ReviewPage.Choices && backEnabled)
         }
         ReviewPage.Session -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().padding(horizontal = 16.dp)) {
-        GalleryScreenHeader("Swipe review", ::back, subtitle = if (state.reviewing)
+        GalleryScreenHeader("Keep or Trash", ::back, subtitle = if (state.reviewing)
             "${state.choices.size} of ${state.queue.size} reviewed" else "Choose an album or select items",
             trailingContent = {
                 if (state.reviewing) IconButton({ state.undo() }, enabled = state.choices.isNotEmpty() && !state.busy) {
@@ -142,13 +226,39 @@ internal fun PhotoReviewScreen(
                 val title = albums.firstOrNull { it.id == state.albumId }?.name ?: allTitle
                 Surface(Modifier.fillMaxWidth().padding(vertical = 12.dp).bouncyClickable { albumPicker = true },
                     color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp)) {
-                    ReviewAlbumRow(title, scoped, state.progressIn(state.albumId), picker = false)
+                    ReviewAlbumRow(title, albumItems, state.progressIn(state.albumId), picker = false)
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (state.selectedIds.isEmpty()) "Select items or review the whole album" else "${selected.size} selected",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f))
-                    if (state.selectedIds.isNotEmpty()) TextButton({ state.selectedIds = emptySet() }) { Text("Clear") }
+                if (mixed) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        ReviewFilter.entries.forEachIndexed { index, option ->
+                            SegmentedButton(selected = filter == option,
+                                shape = SegmentedButtonDefaults.itemShape(index, ReviewFilter.entries.size),
+                                onClick = {
+                                    if (filter != option) {
+                                        state.selectedIds = emptySet()
+                                        filter = option
+                                    }
+                                }) { Text(option.name, maxLines = 1) }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (receipt != null && state.selectedIds.isEmpty()) {
+                        TextButton(::openTrash, Modifier.fillMaxWidth()) {
+                            Text(receipt)
+                            Icon(Icons.Default.ChevronRight, null)
+                        }
+                    } else {
+                        Text(if (trashInFlight) "Moving to trash…"
+                            else if (state.selectedIds.isNotEmpty()) "${selected.size} selected"
+                            else if (mixed && filter != ReviewFilter.All) "Select items or review all ${filter.name.lowercase()}"
+                            else "Select items or review the whole album",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f))
+                        AnimatedVisibility(state.selectedIds.isNotEmpty()) {
+                            TextButton({ state.selectedIds = emptySet() }, enabled = !trashInFlight) { Text("Clear") }
+                        }
+                    }
                 }
                 if (scoped.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Text("This album is empty") }
                 else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f).testTag("review-selection"),
@@ -158,11 +268,17 @@ internal fun PhotoReviewScreen(
                             cornerRadius = 12.dp, selected = item.id in state.selectedIds, onClick = { state.toggle(item.id) })
                     }
                 }
-                Button({ if (state.choices.isEmpty()) { choicePages.removeState(resultKey); state.begin(selected) } else replaceSession = true }, enabled = selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp)) {
-                    AnimatedContent(remember(selected) { reviewCountLabel(selected) }, label = "review count") {
-                        Text("Review $it")
-                    }
-                }
+                ReviewSelectionActions(selected, picked.size, !trashInFlight,
+                    onReview = {
+                        if (state.choices.isEmpty()) {
+                            choicePages.removeState(resultKey)
+                            state.begin(selected)
+                        } else replaceSession = true
+                    },
+                    onTrash = {
+                        val current = picked.filter { it.id in state.selectedIds }
+                        if (current.isNotEmpty() && !trashInFlight) onTrash(current)
+                    })
             } else Column(Modifier.fillMaxSize()) {
                 val progress by animateFloatAsState(if (state.queue.isEmpty()) 1f else state.choices.size.toFloat()/state.queue.size,
                     spring(.9f,350f), label = "review progress")

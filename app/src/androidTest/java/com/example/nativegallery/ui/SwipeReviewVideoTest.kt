@@ -81,6 +81,54 @@ class SwipeReviewVideoTest {
         rule.runOnIdle { assertEquals(listOf("clip"), submitted.single().map { it.id }) }
     }
 
+    @Test fun directTrashSpringsInOnlyForExplicitSelectionsAndWaitsForConfirmation() {
+        fun reviewWidth() = rule.onNodeWithTag("review-start").fetchSemanticsNode().boundsInRoot.width
+        rule.onNodeWithTag("review-trash-selected").assertDoesNotExist()
+        val full = reviewWidth()
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.onNodeWithTag("review-select-clip").performClick()
+            rule.mainClock.advanceTimeBy(96)
+            val middle = reviewWidth()
+            rule.mainClock.advanceTimeBy(640)
+            val settled = reviewWidth()
+            assertTrue("Action bar must animate $full -> $middle -> $settled", middle < full && middle > settled)
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.onNodeWithTag("review-trash-selected").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("clip"), submitted.single().map { it.id })
+            assertEquals(setOf("clip"), state.selectedIds)
+            assertFalse(state.reviewing)
+        }
+        rule.onNodeWithTag("review-select-still").performClick()
+        rule.onNodeWithContentDescription("Move 2 selected to trash").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("clip", "still"), submitted.last().map { it.id })
+            assertTrue(state.choices.isEmpty())
+        }
+        rule.onNodeWithText("Clear").performClick()
+        rule.onNodeWithTag("review-trash-selected").assertDoesNotExist()
+        assertEquals(full, reviewWidth())
+        rule.runOnIdle { assertEquals(2, submitted.size) }
+    }
+
+    @Test fun filterChangesOnlyReviewVisibleItemsAndClearPriorSelection() {
+        rule.onNodeWithText("Keep or Trash").assertIsDisplayed()
+        rule.onNodeWithTag("review-select-still").performClick()
+        rule.onNodeWithText("Videos").performClick()
+        rule.onNodeWithTag("review-select-still").assertDoesNotExist()
+        rule.onNodeWithText("Review 1 video").assertIsDisplayed()
+        rule.runOnIdle { assertTrue(state.selectedIds.isEmpty()) }
+        rule.onNodeWithText("Photos").performClick()
+        rule.onNodeWithTag("review-select-clip").assertDoesNotExist()
+        rule.onNodeWithText("Review 1 photo").assertIsDisplayed()
+        rule.onNodeWithText("All").performClick()
+        rule.onNodeWithText("Review 2 items").assertIsDisplayed()
+        rule.onNodeWithText("Videos").performClick()
+        rule.onNodeWithText("Review 1 video").performClick()
+        rule.runOnIdle { assertEquals(listOf("clip"), state.queue.map { it.id }) }
+    }
+
     @Test fun videoOnlyAlbumCanStartAReview() {
         rule.onNodeWithText("All photos and videos").performClick()
         rule.onNodeWithText("Clips").performClick()

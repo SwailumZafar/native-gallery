@@ -121,6 +121,9 @@ fun RecentlyDeletedScreen(
     contentPadding: PaddingValues,
     gridColumns: Int = 4,
     title: String = "Recently deleted",
+    loading: Boolean = false,
+    loadFailed: Boolean = false,
+    onRetry: () -> Unit = {},
     headerActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
@@ -245,7 +248,11 @@ fun RecentlyDeletedScreen(
                 ) {
                     GalleryScreenHeader(
                         title = title,
-                        subtitle = "%1$,d items · Kept for 30 days".format(deletedItems.size),
+                        subtitle = when {
+                            loading && deletedItems.isEmpty() -> "Checking your library…"
+                            loadFailed && deletedItems.isEmpty() -> "Unable to load items"
+                            else -> "%1$,d items · Kept for 30 days".format(deletedItems.size)
+                        },
                         onBack = onBack,
                         leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
                         leadingContentDescription = "Back",
@@ -280,7 +287,22 @@ fun RecentlyDeletedScreen(
                 }
             }
 
-            if (displayedItems.isEmpty()) {
+            if (loadFailed || (loading && displayedItems.isEmpty())) {
+                item("trash-status", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (loadFailed) {
+                            Text("Couldn’t refresh Recently deleted")
+                            TextButton(onClick = onRetry) { Text("Try again") }
+                        } else {
+                            androidx.compose.material3.CircularProgressIndicator()
+                            Text("Loading Recently deleted…")
+                        }
+                    }
+                }
+            }
+            if (displayedItems.isEmpty() && !loading && !loadFailed) {
                 item(
                     key = "recently-deleted-empty",
                     span = { GridItemSpan(maxLineSpan) },

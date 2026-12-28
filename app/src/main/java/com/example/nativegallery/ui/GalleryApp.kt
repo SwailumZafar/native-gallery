@@ -349,6 +349,7 @@ internal data class PendingMediaStoreWriteAction(
     val mediaItems: List<MediaItem>,
     val viewerDirection: Int = 1,
     val fromViewer: Boolean = false,
+    val fromReview: Boolean = false,
     val uiRemovalApplied: Boolean = false,
     val viewerIndexBeforeRemoval: Int = -1,
     val selectedMediaIdsBeforeRemoval: Set<String> = emptySet(),
@@ -561,6 +562,8 @@ fun GalleryApp(
     val mediaAccess = mediaUiState.mediaAccess
     val mediaStoreSnapshot = mediaUiState.snapshot
     val mediaStoreDeletedItems = mediaUiState.trashedMedia
+    var reviewTrashReceipt by remember { mutableStateOf(emptySet<String>()) }
+    var reviewTrashInFlight by remember { mutableStateOf(false) }
     var viewerMediaItem by remember { mutableStateOf(retainedViewerSession?.mediaItem) }
     var viewerMediaItems by remember { mutableStateOf(retainedViewerSession?.mediaItems.orEmpty()) }
     var viewerVisible by remember { mutableStateOf(retainedViewerSession != null) }
@@ -622,7 +625,7 @@ fun GalleryApp(
         pageCount = { 3 }
     )
     val photosListState = rememberLazyListState()
-    val albumsListState = rememberLazyListState()
+    val albumsListState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val albumDetailListState = rememberLazyListState()
     val gridScrolling = remember {
         derivedStateOf {
@@ -685,12 +688,13 @@ fun GalleryApp(
     }
     val canScrollNavigation by rememberUpdatedState(destination == GalleryDestination.Main &&
         albumTransition == null && !albumClosePreparing && selectedTab != GalleryTab.Menu && !viewerVisible)
-    val currentNavigationList by rememberUpdatedState(if (selectedTab == GalleryTab.Photos) photosListState else albumsListState)
+    val currentNavigationList by rememberUpdatedState<androidx.compose.foundation.gestures.ScrollableState>(
+        if (selectedTab == GalleryTab.Photos) photosListState else albumsListState)
     val navigationScrollConnection = remember(navigationScroll) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (canScrollNavigation) {
-                    if (currentNavigationList.firstVisibleItemIndex == 0 && currentNavigationList.firstVisibleItemScrollOffset == 0) {
+                    if (!currentNavigationList.canScrollBackward) {
                         navigationScroll.reset(); bottomNavigationVisible = true
                     }
                     else navigationScroll.consume(-consumed.y)?.let { bottomNavigationVisible = it }
@@ -823,6 +827,7 @@ fun GalleryApp(
 
     LaunchedEffect(destination, lockedTransitionHeld) {
         mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted || destination == GalleryDestination.PhotoReview)
+        if (destination != GalleryDestination.PhotoReview) reviewTrashReceipt = emptySet()
         // Wait until the LockedMedia exit animation completes before flipping back to the PIN lock UI.
         if (destination != GalleryDestination.LockedMedia && !lockedTransitionHeld) {
             lockedSecurityViewModel.lock()
@@ -2264,6 +2269,7 @@ fun GalleryApp(
     }
 
     fun completeMediaStoreWrite(action: PendingMediaStoreWriteAction) {
+        if (action.fromReview) reviewTrashInFlight = false
         val mediaIds = action.mediaItems.map { it.id }.toSet()
         if (mediaIds.isEmpty()) return
         if (action.mode == MediaStoreWriteMode.MoveToAlbum) {
@@ -2298,6 +2304,7 @@ fun GalleryApp(
         when (action.mode) {
             MediaStoreWriteMode.Trash -> {
                 optimisticRemovedMediaIds = optimisticRemovedMediaIds + mediaIds
+                if (action.fromReview) reviewTrashReceipt = mediaIds
                 selectedMediaIds = selectedMediaIds - mediaIds
                 if (action.fromViewer && !action.uiRemovalApplied) {
                     action.mediaItems.firstOrNull()?.let { mediaItem ->
@@ -2306,6 +2313,8 @@ fun GalleryApp(
                 }
             }
             MediaStoreWriteMode.RestoreFromTrash -> {
+                optimisticRemovedMediaIds = optimisticRemovedMediaIds - mediaIds
+                reviewTrashReceipt = reviewTrashReceipt - mediaIds
                 recentlyDeletedMedia = recentlyDeletedRepository.restore(mediaIds)
                 if (action.fromViewer) {
                     action.mediaItems.firstOrNull()?.let { mediaItem ->
@@ -2337,6 +2346,7 @@ fun GalleryApp(
     }
 
     fun rollbackOptimisticMediaRemoval(action: PendingMediaStoreWriteAction) {
+        if (action.fromReview) reviewTrashInFlight = false
         if (!action.uiRemovalApplied) return
         val mediaIds = action.mediaItems.mapTo(linkedSetOf()) { it.id }
         optimisticRemovedMediaIds = optimisticRemovedMediaIds - mediaIds
@@ -2572,7 +2582,11 @@ fun GalleryApp(
         when (pending) {
             is PendingDeleteConfirmation.MediaStore -> {
                 var action = pending.action
-                val canApplyImmediately = shouldApplyOptimisticMediaRemoval(mediaManagementAccessStatus.isGranted, action.mode)
+                if (action.fromReview) reviewTrashInFlight = true
+                // Review choices are pruned when items leave the library. Preserve them
+                // until the write succeeds, including when Android asks for consent.
+                val canApplyImmediately = !action.fromReview &&
+                    shouldApplyOptimisticMediaRemoval(mediaManagementAccessStatus.isGranted, action.mode)
                 if (canApplyImmediately) {
                     val mediaIds = action.mediaItems.mapTo(linkedSetOf()) { it.id }
                     val selectedIdsBeforeRemoval = selectedMediaIds.intersect(mediaIds)
@@ -3199,14 +3213,14 @@ fun GalleryApp(
                                                 albums = searchedVisibleAlbums,
                                                 onPreloadAlbums = { albums ->
                                                     val previews = withContext(Dispatchers.Default) {
-                                                        albums.flatMap { album ->
+                                                        albumEntryPreviews(albums.map { album ->
                                                             val columns = ((albumDetailGridModes[album.id] ?: defaultAlbumGridMode).columns +
                                                                 adaptivePolicy.albumDetailColumnBoost).coerceIn(1, 10)
                                                             sortAlbumMedia(
                                                                 mediaForAlbumFast(album, visibleMedia, visibleMediaByAlbum, favoriteMedia),
                                                                 albumDetailSortModes[album.id] ?: AlbumDetailSortMode.Newest
                                                             ).take(albumOpeningWarmItemCount(columns, rootWidthPx, rootHeightPx))
-                                                        }.distinctBy { it.id }.take(96)
+                                                        })
                                                     }
                                                     coroutineScope {
                                                         launch {
@@ -3287,6 +3301,7 @@ fun GalleryApp(
                                                 mediaAccessNotice = mediaAccessNotice,
                                                 isLoading = areAlbumsLoading,
                                                 searchQuery = gallerySearchQuery,
+                                                searchLoading = searchLoading,
                                                 onSearchQueryChange = { gallerySearchQuery = it },
                                                 bigTileColumns = adaptivePolicy.bigAlbumColumns,
                                                 basicTileColumns = adaptivePolicy.basicAlbumColumns,
@@ -3595,8 +3610,13 @@ fun GalleryApp(
                                 albumMedia = visibleMediaByAlbum + (FavoritesAlbumId to favoriteMedia),
                                 onBack = { returnFromOverlay(GalleryTab.Menu) },
                                 onTrash = { items -> requestMediaStoreDeleteConfirmation(
-                                    PendingMediaStoreWriteAction(MediaStoreWriteMode.Trash, items), alwaysConfirm = true) },
+                                    PendingMediaStoreWriteAction(MediaStoreWriteMode.Trash, items, fromReview = true), alwaysConfirm = true) },
                                 deletedItems = recentlyDeletedItems,
+                                trashLoading = mediaUiState.trashLoading,
+                                trashLoadFailed = mediaUiState.trashLoadFailed,
+                                onRefreshTrash = mediaViewModel::requestTrashedRefresh,
+                                movedIds = reviewTrashReceipt,
+                                trashInFlight = reviewTrashInFlight,
                                 onOpenDeleted = { entry, bounds -> startViewerOpen(
                                     mediaItem = entry.mediaItem,
                                     mediaItems = recentlyDeletedItems.map { it.mediaItem },
@@ -3639,6 +3659,9 @@ fun GalleryApp(
                             )
                             GalleryDestination.RecentlyDeleted -> RecentlyDeletedScreen(
                                 deletedItems = recentlyDeletedItems,
+                                loading = mediaUiState.trashLoading,
+                                loadFailed = mediaUiState.trashLoadFailed,
+                                onRetry = mediaViewModel::requestTrashedRefresh,
                                 onBack = { returnFromOverlay(GalleryTab.Albums) },
                                 onOpenMedia = { entry, bounds ->
                                     startViewerOpen(
@@ -4026,7 +4049,7 @@ fun GalleryApp(
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Text("Are you sure?")
+                            Text(if (permanent) "Delete forever?" else "Move to trash?")
                         }
                     },
                     text = {
@@ -4042,7 +4065,7 @@ fun GalleryApp(
                     confirmButton = {
                         TextButton(onClick = { confirmPendingDelete(pending) }) {
                             Text(
-                                text = if (permanent) "Delete forever" else "Delete",
+                                text = if (permanent) "Delete forever" else "Move to trash",
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
@@ -5081,7 +5104,7 @@ private fun GalleryMenuScreen(
                 )
                 GalleryMenuRow(
                     icon = Icons.Filled.Swipe,
-                    label = "Swipe review",
+                    label = "Keep or Trash",
                     description = "Mark photos and videos to keep or trash, then confirm",
                     onClick = onOpenPhotoReview,
                     showDivider = true

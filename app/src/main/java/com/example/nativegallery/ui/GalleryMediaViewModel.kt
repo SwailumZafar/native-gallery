@@ -32,7 +32,9 @@ internal data class GalleryMediaUiState(
     val mediaAccess: MediaAccessState,
     val snapshot: GallerySnapshot?,
     val trashedMedia: List<RecentlyDeletedMedia>,
-    val initialSyncComplete: Boolean
+    val initialSyncComplete: Boolean,
+    val trashLoading: Boolean = false,
+    val trashLoadFailed: Boolean = false
 )
 
 internal class GalleryMediaViewModel(
@@ -83,6 +85,7 @@ internal class GalleryMediaViewModel(
             initialSyncComplete = !access.hasAccess || (!access.isLimited && repository.hasCompleteCachedGallery(access.mediaKinds))
         )
         requestFullRefresh()
+        requestTrashedRefresh()
     }
 
     fun requestQuickRefresh() {
@@ -114,7 +117,6 @@ internal class GalleryMediaViewModel(
         if (mutationGate.isWriting) { observerRefreshPending = true; return }
         if (scheduledRefresh?.isActive == true) return
         quickRefresh?.cancel()
-        trashedRefresh?.cancel()
         val access = _uiState.value.mediaAccess
         if (!access.hasAccess) {
             _uiState.update {
@@ -159,11 +161,8 @@ internal class GalleryMediaViewModel(
         if (mutationGate.isWriting) { observerRefreshPending = true; return }
         val access = _uiState.value.mediaAccess
         if (!access.hasAccess) return
-        if (
-            scheduledRefresh?.isActive == true ||
-            quickRefresh?.isActive == true ||
-            trashedRefresh?.isActive == true
-        ) return
+        requestTrashedRefresh()
+        if (scheduledRefresh?.isActive == true || quickRefresh?.isActive == true) return
 
         scheduledRefresh = viewModelScope.launch {
             // Resuming a retained page must not immediately compete with its first
@@ -173,7 +172,6 @@ internal class GalleryMediaViewModel(
             if (!access.isLimited && withContext(Dispatchers.IO) {
                 repository.isCachedGalleryCurrent(access.mediaKinds)
             }) {
-                if (recentlyDeletedVisible) refreshTrashedMedia(access)
                 return@launch
             }
             refreshSafely { refreshMutex.withLock {
@@ -187,8 +185,6 @@ internal class GalleryMediaViewModel(
                     )
                 ) {
                     refreshFullLibrary(access)
-                } else if (recentlyDeletedVisible) {
-                    refreshTrashedMedia(access)
                 }
             } }
         }
@@ -221,6 +217,7 @@ internal class GalleryMediaViewModel(
             if (isCurrentAccess(access)) {
                 observerRefreshPending = true
                 forceReconciliation = true
+                requestTrashedRefresh()
                 requestFullRefresh()
             }
         }
@@ -239,6 +236,8 @@ internal class GalleryMediaViewModel(
         if (!mutationGate.finish()) return
         suppressObserverFullRefreshUntilMillis = SystemClock.elapsedRealtime() +
             GallerySnapshotRefreshPolicy.AppWriteObserverGraceMillis
+        forceReconciliation = true
+        requestTrashedRefresh()
         requestFullRefresh()
     }
 
@@ -254,6 +253,7 @@ internal class GalleryMediaViewModel(
             requestTrashedRefresh()
         } else {
             trashedRefresh?.cancel()
+            _uiState.update { it.copy(trashLoading = false) }
         }
     }
 
@@ -323,32 +323,31 @@ internal class GalleryMediaViewModel(
         }
         GalleryImageWorkScheduler.notifyLibrarySettled()
         withContext(Dispatchers.IO) { repository.saveGallery(access, snapshot) }
-        if (recentlyDeletedVisible) refreshTrashedMedia(access)
         return isCurrentAccess(access) && mutationGate.canPublish(queryRevision)
     }
 
-    private fun requestTrashedRefresh() {
-        if (mutationGate.isWriting) { observerRefreshPending = true; return }
+    // The active library can be cached, saving, or waiting for an animation. None of
+    // those operations reads Android's trash, so a trash request must run independently.
+    fun requestTrashedRefresh() {
         val access = _uiState.value.mediaAccess
-        if (!access.hasAccess || scheduledRefresh?.isActive == true) return
+        if (!recentlyDeletedVisible || !access.hasAccess) return
+        _uiState.update { it.copy(trashLoading = true, trashLoadFailed = false) }
+        // finishAppMediaStoreWrite restarts this lookup after the last write.
+        if (mutationGate.isWriting) return
         trashedRefresh?.cancel()
+        val revision = mutationGate.revision
         trashedRefresh = viewModelScope.launch {
-            refreshSafely { refreshMutex.withLock { refreshTrashedMedia(access) } }
-        }
-    }
-
-    private suspend fun refreshTrashedMedia(access: MediaAccessState) {
-        if (!recentlyDeletedVisible || !isCurrentAccess(access)) return
-        val queryRevision = mutationGate.revision
-        val trashedMedia = withContext(Dispatchers.IO) {
-            repository.loadTrashedMedia(access.mediaKinds)
-        }
-        if (!recentlyDeletedVisible || !isCurrentAccess(access) || !mutationGate.canPublish(queryRevision)) return
-        _uiState.update { current ->
-            if (current.trashedMedia == trashedMedia) {
-                current
-            } else {
-                current.copy(trashedMedia = trashedMedia)
+            var result: List<RecentlyDeletedMedia>? = null
+            refreshSafely {
+                result = withContext(Dispatchers.IO) { repository.loadTrashedMedia(access.mediaKinds) }
+            }
+            if (!recentlyDeletedVisible || !isCurrentAccess(access) || !mutationGate.canPublish(revision)) return@launch
+            _uiState.update { current ->
+                current.copy(
+                    trashedMedia = result ?: current.trashedMedia,
+                    trashLoading = false,
+                    trashLoadFailed = result == null
+                )
             }
         }
     }

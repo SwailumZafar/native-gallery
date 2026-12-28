@@ -4,7 +4,7 @@ Photo Lane is a privacy-focused Android photo and video gallery built with
 Kotlin and Jetpack Compose. It reads the device library through MediaStore and
 keeps its core organization, search, editing, and vault flows on the device.
 
-> Photo Lane 0.9.77 is a pre-release build. A candidate Play identity and reproducible
+> Photo Lane 0.9.78 is a pre-release build. A candidate Play identity and reproducible
 > release configuration are in place. Confirm ownership of the final application
 > ID, then complete physical-device, accessibility, and large-library testing
 > before public launch.
@@ -12,7 +12,7 @@ keeps its core organization, search, editing, and vault flows on the device.
 ## Current capabilities
 
 - Date-grouped photo and video timeline with configurable grid density
-- Swipe review for photos and videos with reversible choices and a separate seek bar below each active video
+- **Keep or Trash** with All, Photos, and Videos filters. Review items individually with reversible choices and a video seek bar, or move an explicit selection to Recently deleted after confirmation.
 - Settings with current preferences and replayable album and viewer motion previews
 - Local video poster recovery for missing metadata, with background preparation while the gallery is idle
 - Magic Eraser with brush repairs and an optional 28 MB MI-GAN download from Hugging Face for on-device processing
@@ -24,7 +24,7 @@ keeps its core organization, search, editing, and vault flows on the device.
 - PIN/biometric-gated locked media stored with Android Keystore-backed AES-GCM
 - Vault PIN/password/pattern access, escalating lockouts, recovery, and a curated decoy view
 - On-device document photo discovery with grouped sections, category shortcuts, live scan progress, and text search
-- Private copies in the Share flow, with multi-photo review, metadata removal, face pixelation, and text/manual covers
+- Private copies in the Share flow, with multi-photo review, metadata removal, face pixelation, text/manual covers, and retries for failed copies
 - Useful screenshots with a photo grid, on-device text search, categories, pinned/done states, and upcoming follow-ups
 - Moments with preloaded photo crossfades, return to the same scroll position, editable collections, covers, notes, and content-based memory suggestions
 - Places with readable names, offline nearby-city labels, photo GPS coverage counts, and editable manual place tags with album cover cards, album search, pinchable grids, and separate photo preview/selection

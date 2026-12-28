@@ -72,6 +72,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -105,7 +109,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -356,11 +359,12 @@ fun AlbumsScreen(
     onAlbumClick: (Album, Rect) -> Unit,
     onAlbumBoundsChanged: (Album, Rect) -> Unit,
     contentPadding: PaddingValues,
-    listState: LazyListState,
+    listState: LazyGridState,
     activeTransitionAlbumId: State<String?>? = null,
     mediaAccessNotice: (@Composable () -> Unit)? = null,
     isLoading: Boolean = false,
     searchQuery: String = "",
+    searchLoading: Boolean = false,
     onSearchQueryChange: (String) -> Unit = {},
     bigTileColumns: Int = 2,
     basicTileColumns: Int = 3,
@@ -397,8 +401,6 @@ fun AlbumsScreen(
         AlbumArrangementPolicy.arrangedIds(sourceAlbumIds, effectiveArrangement)
             .mapNotNull(albumById::get)
     }
-    val leadingAlbum = sortedAlbums.firstOrNull()
-    val remainingAlbums = sortedAlbums.drop(1)
     val preloadEnabled = LocalGridPrefetchEnabled.current
     val latestOnPreloadAlbums by rememberUpdatedState(onPreloadAlbums)
     LaunchedEffect(sortedAlbums, listState, layoutMode, preloadEnabled) {
@@ -411,7 +413,7 @@ fun AlbumsScreen(
         }
             .distinctUntilChanged()
             .collectLatest { keys ->
-                val candidates = albumEntryPreloadCandidates(sortedAlbums, keys, layoutMode == AlbumLayoutMode.BigTiles)
+                val candidates = albumEntryPreloadCandidates(albumById, keys)
                 if (candidates.isNotEmpty()) {
                     delay(160L)
                     latestOnPreloadAlbums(candidates)
@@ -482,7 +484,7 @@ fun AlbumsScreen(
 
     val cardInteraction = AlbumCardInteraction(
         enabled = reorderEnabled,
-        suppressPlacementAnimation = suppressPlacementAnimation || searchQuery.isNotBlank(),
+        suppressPlacementAnimation = suppressPlacementAnimation,
         pinnedAlbumId = arrangementState.pinnedAlbumId,
         draggedAlbumId = draggedAlbumId,
         dropTargetAlbumId = dropTargetAlbumId,
@@ -689,13 +691,21 @@ fun AlbumsScreen(
             ) { displayedLayout ->
             // An exiting layout must not replace the target layout's capture or scroll state.
             val displayedListState = if (displayedLayout == layoutMode) listState else remember(displayedLayout, listState) {
-                LazyListState(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                LazyGridState(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             }
             CompositionLocalProvider(
                 LocalAlbumTransitionSources provides transitionSources.takeIf { displayedLayout == layoutMode },
                 LocalAlbumLayoutSharedMotion provides layoutTransitionScope?.let { AlbumLayoutSharedMotion(it, this) }
             ) {
-            LazyColumn(
+            val columns = albumColumns(displayedLayout, bigTileColumns, basicTileColumns)
+            val spacing = when (displayedLayout) {
+                AlbumLayoutMode.Basic, AlbumLayoutMode.Compact -> 6.dp
+                AlbumLayoutMode.BigTiles, AlbumLayoutMode.Medium -> 12.dp
+                else -> 0.dp
+            }
+            LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
         modifier = Modifier.testTag("albums-layout-${displayedLayout.name}"),
         state = displayedListState,
         contentPadding = PaddingValues(
@@ -713,7 +723,7 @@ fun AlbumsScreen(
             bottom = contentPadding.calculateBottomPadding() + 6.dp
         )
     ) {
-        item(key = "albums-header", contentType = "albums-header") {
+        item(key = "albums-header", span = { GridItemSpan(maxLineSpan) }, contentType = "albums-header") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -778,6 +788,7 @@ fun AlbumsScreen(
             SearchPill(
                 placeholder = "Search albums",
                 query = searchQuery,
+                loading = searchLoading,
                 onQueryChange = onSearchQueryChange
             )
             if (mediaAccessNotice != null) {
@@ -807,120 +818,74 @@ fun AlbumsScreen(
         }
 
         if (isLoading) {
-            item(key = "albums-loading", contentType = "albums-loading") {
+            item(key = "albums-loading", span = { GridItemSpan(maxLineSpan) }, contentType = "albums-loading") {
                 AlbumsLoadingState(layoutMode = displayedLayout)
             }
         } else if (sortedAlbums.isEmpty()) {
-            item(key = "albums-empty", contentType = "albums-empty") {
+            item(key = "albums-empty", span = { GridItemSpan(maxLineSpan) }, contentType = "albums-empty") {
                 Text(
                     text = if (searchQuery.isNotBlank()) "No matching albums." else "No albums yet.",
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 22.dp),
+                    modifier = Modifier.animateItem(fadeInSpec = tween(150), fadeOutSpec = tween(90))
+                        .padding(horizontal = 4.dp, vertical = 22.dp),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            when (displayedLayout) {
-                AlbumLayoutMode.Hero -> {
-                    heroAlbumRows(
-                        albums = sortedAlbums,
-                        height = 200.dp,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
-                }
-                AlbumLayoutMode.BigTiles -> {
-                    if (leadingAlbum != null) {
-                        item(key = "album-hero", contentType = "album-hero") {
-                            Box(
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null,
-                                    placementSpec = if (cardInteraction.suppressPlacementAnimation) null else spring(dampingRatio = 0.82f, stiffness = 350f)
-                                ).zIndex(albumReorderRowZIndex(listOf(leadingAlbum), cardInteraction))
-                            ) {
-                                key(leadingAlbum.id) {
-                                    AlbumHeroCard(
-                                        album = leadingAlbum,
-                                        height = heroHeight,
-                                        activeTransitionAlbumId = activeTransitionAlbumId,
-                                        cardInteraction = cardInteraction,
-                                        deferThumbnailLoads = deferAlbumCoverLoads,
-                                        onAlbumClick = onAlbumClick,
-                                        onAlbumBoundsChanged = ::recordAlbumBounds
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                        }
+            // One key per album survives a filter even when it changes both row and column.
+            // Keep the search field outside the moving items so the IME never loses focus.
+            val bigHero = displayedLayout == AlbumLayoutMode.BigTiles
+            val rowGap = when (displayedLayout) {
+                AlbumLayoutMode.Hero -> 14.dp
+                AlbumLayoutMode.List -> 8.dp
+                AlbumLayoutMode.Basic, AlbumLayoutMode.Compact -> if (columns >= 4) 14.dp else 20.dp
+                else -> 12.dp
+            }
+            items(
+                count = sortedAlbums.size,
+                key = { albumGridKey(sortedAlbums[it].id) },
+                span = if (bigHero) { index -> GridItemSpan(if (index == 0) maxLineSpan else 1) } else null,
+                contentType = { if (bigHero && it == 0) AlbumLayoutMode.Hero else displayedLayout }
+            ) { index ->
+                val album = sortedAlbums[index]
+                val manual = cardInteraction.suppressPlacementAnimation
+                val placement = Modifier.animateItem(
+                    fadeInSpec = if (manual) null else tween(155, delayMillis = 20),
+                    placementSpec = if (manual) null else spring(dampingRatio = .78f, stiffness = 350f),
+                    fadeOutSpec = if (manual) null else tween(105)
+                ).zIndex(when (album.id) {
+                    cardInteraction.draggedAlbumId -> 6f
+                    cardInteraction.dropTargetAlbumId -> 3f
+                    else -> 0f
+                }).padding(bottom = rowGap).testTag(albumGridKey(album.id))
+                Box(placement) {
+                    when {
+                        displayedLayout == AlbumLayoutMode.Hero || bigHero && index == 0 ->
+                            AlbumHeroCard(album, if (bigHero) heroHeight else 200.dp, activeTransitionAlbumId,
+                                cardInteraction, deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
+                        displayedLayout == AlbumLayoutMode.List ->
+                            AlbumListRow(album, activeTransitionAlbumId, cardInteraction,
+                                deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
+                        displayedLayout == AlbumLayoutMode.Basic || displayedLayout == AlbumLayoutMode.Compact ->
+                            BasicAlbumCard(album, columns, activeTransitionAlbumId, cardInteraction,
+                                deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
+                        else -> AlbumImageCard(album, Modifier.fillMaxWidth().layout { measurable, constraints ->
+                            val width = constraints.maxWidth
+                            val height = width.coerceAtMost(176.dp.roundToPx())
+                            val tile = measurable.measure(Constraints.fixed(width, height))
+                            layout(width, height) { tile.placeRelative(0, 0) }
+                        }, 22.dp, activeTransitionAlbumId, cardInteraction, deferAlbumCoverLoads,
+                            onAlbumClick, ::recordAlbumBounds)
                     }
-                    bigAlbumRows(
-                        albums = remainingAlbums,
-                        columns = bigTileColumns,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
-                }
-                AlbumLayoutMode.Medium -> {
-                    bigAlbumRows(
-                        albums = sortedAlbums,
-                        columns = 2,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
-                }
-                AlbumLayoutMode.Basic -> {
-                    basicAlbumRows(
-                        albums = sortedAlbums,
-                        columns = basicTileColumns,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
-                }
-                AlbumLayoutMode.Compact -> {
-                    basicAlbumRows(
-                        albums = sortedAlbums,
-                        columns = 4,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
-                }
-                AlbumLayoutMode.List -> {
-                    listAlbumRows(
-                        albums = sortedAlbums,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferAlbumCoverLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = ::recordAlbumBounds
-                    )
                 }
             }
         }
         if (!isLoading) {
-            if (peopleContent != null) item(key = "people", contentType = "people") {
-                Spacer(Modifier.height(18.dp))
-                peopleContent()
-                Spacer(Modifier.height(10.dp))
+            if (peopleContent != null) item(key = "people", span = { GridItemSpan(maxLineSpan) }, contentType = "people") {
+                Column(Modifier.animateItem().padding(top = 18.dp, bottom = 10.dp)) { peopleContent() }
             }
-            item(key = "recently-deleted-pill", contentType = "album-list-action") {
-                Spacer(Modifier.height(10.dp))
-                RecentlyDeletedTile(onClick = onOpenRecentlyDeleted)
+            item(key = "recently-deleted-pill", span = { GridItemSpan(maxLineSpan) }, contentType = "album-list-action") {
+                Box(Modifier.animateItem().padding(top = 10.dp)) { RecentlyDeletedTile(onClick = onOpenRecentlyDeleted) }
             }
         }
     }
@@ -929,10 +894,10 @@ fun AlbumsScreen(
         }
         if (!isLoading) {
             GalleryFastScroller(
-                listState = listState,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .zIndex(2f)
+                gridState = listState,
+                rows = AlbumGridRows(sortedAlbums.size, albumColumns(layoutMode, bigTileColumns, basicTileColumns),
+                    layoutMode == AlbumLayoutMode.BigTiles),
+                modifier = Modifier.align(Alignment.CenterEnd).zIndex(2f)
             )
         }
     }
@@ -1324,156 +1289,12 @@ private fun AlbumLayoutMenu(layoutMode: AlbumLayoutMode, expanded: Boolean, onDi
         }
 }
 
-private fun LazyListScope.heroAlbumRows(
-    albums: List<Album>,
-    height: androidx.compose.ui.unit.Dp,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    items(
-        count = albums.size,
-        key = { index -> "hero-album-${albums[index].id}" },
-        contentType = { "hero-album-row" }
-    ) { index ->
-        val album = albums[index]
-        Box(
-            modifier = Modifier.animateItem(
-                fadeInSpec = null,
-                fadeOutSpec = null,
-                placementSpec = if (cardInteraction.suppressPlacementAnimation) null else spring(dampingRatio = 0.82f, stiffness = 350f)
-            ).zIndex(albumReorderRowZIndex(listOf(album), cardInteraction))
-        ) {
-            AlbumHeroCard(
-                album = album,
-                height = height,
-                activeTransitionAlbumId = activeTransitionAlbumId,
-                cardInteraction = cardInteraction,
-                deferThumbnailLoads = deferThumbnailLoads,
-                onAlbumClick = onAlbumClick,
-                onAlbumBoundsChanged = onAlbumBoundsChanged
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-    }
-}
-
-private fun LazyListScope.bigAlbumRows(
-    albums: List<Album>,
-    columns: Int,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    val safeColumns = columns.coerceAtLeast(1)
-    val rowCount = (albums.size + safeColumns - 1) / safeColumns
-    items(
-        count = rowCount,
-        key = { rowIndex ->
-            "big-album-row-$safeColumns-$rowIndex"
-        },
-        contentType = { "big-album-row" }
-    ) { rowIndex ->
-        val startIndex = rowIndex * safeColumns
-        val rowAlbums = albums.subList(startIndex, minOf(startIndex + safeColumns, albums.size))
-        Box(
-            modifier = Modifier.animateItem(
-                fadeInSpec = null,
-                fadeOutSpec = null,
-                placementSpec = if (cardInteraction.suppressPlacementAnimation) null else spring(dampingRatio = 0.82f, stiffness = 350f)
-            ).zIndex(albumReorderRowZIndex(rowAlbums, cardInteraction))
-        ) {
-            BigAlbumRow(
-                albums = rowAlbums,
-                columns = safeColumns,
-                activeTransitionAlbumId = activeTransitionAlbumId,
-                cardInteraction = cardInteraction,
-                deferThumbnailLoads = deferThumbnailLoads,
-                onAlbumClick = onAlbumClick,
-                onAlbumBoundsChanged = onAlbumBoundsChanged
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-private fun LazyListScope.basicAlbumRows(
-    albums: List<Album>,
-    columns: Int,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    val safeColumns = columns.coerceAtLeast(1)
-    val rowCount = (albums.size + safeColumns - 1) / safeColumns
-    items(
-        count = rowCount,
-        key = { rowIndex ->
-            "basic-album-row-$safeColumns-$rowIndex"
-        },
-        contentType = { "basic-album-row" }
-    ) { rowIndex ->
-        val startIndex = rowIndex * safeColumns
-        val rowAlbums = albums.subList(startIndex, minOf(startIndex + safeColumns, albums.size))
-        Box(
-            modifier = Modifier.animateItem(
-                fadeInSpec = null,
-                fadeOutSpec = null,
-                placementSpec = if (cardInteraction.suppressPlacementAnimation) null else spring(dampingRatio = 0.82f, stiffness = 350f)
-            ).zIndex(albumReorderRowZIndex(rowAlbums, cardInteraction))
-        ) {
-            BasicAlbumRow(
-                albums = rowAlbums,
-                columns = safeColumns,
-                activeTransitionAlbumId = activeTransitionAlbumId,
-                cardInteraction = cardInteraction,
-                deferThumbnailLoads = deferThumbnailLoads,
-                onAlbumClick = onAlbumClick,
-                onAlbumBoundsChanged = onAlbumBoundsChanged
-            )
-        }
-        Spacer(Modifier.height(if (columns >= 4) 14.dp else 20.dp))
-    }
-}
-
-private fun LazyListScope.listAlbumRows(
-    albums: List<Album>,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    items(
-        count = albums.size,
-        key = { index -> "list-album-${albums[index].id}" },
-        contentType = { "list-album-row" }
-    ) { index ->
-        val album = albums[index]
-        Box(
-            modifier = Modifier.animateItem(
-                fadeInSpec = null,
-                fadeOutSpec = null,
-                placementSpec = if (cardInteraction.suppressPlacementAnimation) null else spring(dampingRatio = 0.82f, stiffness = 350f)
-            ).zIndex(albumReorderRowZIndex(listOf(album), cardInteraction))
-        ) {
-            AlbumListRow(
-                album = album,
-                activeTransitionAlbumId = activeTransitionAlbumId,
-                cardInteraction = cardInteraction,
-                deferThumbnailLoads = deferThumbnailLoads,
-                onAlbumClick = onAlbumClick,
-                onAlbumBoundsChanged = onAlbumBoundsChanged
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-    }
+private fun albumColumns(layout: AlbumLayoutMode, bigColumns: Int, basicColumns: Int): Int = when (layout) {
+    AlbumLayoutMode.BigTiles -> bigColumns.coerceAtLeast(1)
+    AlbumLayoutMode.Medium -> 2
+    AlbumLayoutMode.Basic -> basicColumns.coerceAtLeast(1)
+    AlbumLayoutMode.Compact -> 4
+    else -> 1
 }
 
 @Composable
@@ -1506,8 +1327,8 @@ private fun AlbumHeroCard(
 }
 
 @Composable
-private fun BigAlbumRow(
-    albums: List<Album>,
+private fun BasicAlbumCard(
+    album: Album,
     columns: Int,
     activeTransitionAlbumId: State<String?>?,
     cardInteraction: AlbumCardInteraction,
@@ -1515,137 +1336,69 @@ private fun BigAlbumRow(
     onAlbumClick: (Album, Rect) -> Unit,
     onAlbumBoundsChanged: (Album, Rect) -> Unit
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val spacing = 12.dp
-        val targetCellWidth = (maxWidth - spacing * (columns - 1)) / columns
-        val cellWidth by animateDpAsState(
-            targetValue = targetCellWidth,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-            label = "bigAlbumCellWidth"
-        )
-        val cellHeight by animateDpAsState(
-            targetValue = targetCellWidth.coerceAtMost(176.dp),
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-            label = "bigAlbumCellHeight"
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            albums.forEach { album ->
-                key(album.id) {
-                    AlbumImageCard(
-                        album = album,
-                        modifier = Modifier
-                            .width(cellWidth)
-                            .height(cellHeight),
-                        cornerRadius = 22.dp,
-                        activeTransitionAlbumId = activeTransitionAlbumId,
-                        cardInteraction = cardInteraction,
-                        deferThumbnailLoads = deferThumbnailLoads,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumBoundsChanged = onAlbumBoundsChanged
-                    )
-                }
-            }
-            repeat(columns - albums.size) {
-                Spacer(Modifier.width(cellWidth))
-            }
-        }
-    }
-}
-
-@Composable
-private fun BasicAlbumRow(
-    albums: List<Album>,
-    columns: Int,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val spacing = 6.dp
-        val targetCellWidth = (maxWidth - spacing * (columns - 1)) / columns
-        val cellWidth by animateDpAsState(
-            targetValue = targetCellWidth,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-            label = "basicAlbumCellWidth"
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(spacing)
-        ) {
-            albums.forEach { album ->
-                key(album.id) {
-                    val albumBounds = remember(album.id) { AlbumBoundsRef() }
-                    Column(
-                        modifier = Modifier
-                            .width(cellWidth)
-                            .albumReorderMotion(album, cardInteraction)
-                            .albumReorderGesture(album, cardInteraction)
-                            .bouncyClickable { onAlbumClick(album, albumBounds.value) }
-                    ) {
-                        Box {
-                            GalleryImage(
-                                sharpenThumbnail = true,
-                                imageRes = album.coverRes,
-                                imageUri = album.coverUri,
-                                contentDescription = album.name,
-                                modifier = Modifier
-                                    .size(cellWidth)
-                                    .onGloballyPositioned { coordinates ->
-                                        val bounds = coordinates.albumBoundsInWindow()
-                                        albumBounds.value = bounds
-                                        onAlbumBoundsChanged(album, bounds)
-                                    }
-                                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri,
-                                        cornerRadiusDp = if (columns >= 4) 14f else 18f),
-                                cornerRadius = if (columns >= 4) 14.dp else 18.dp,
-                                thumbnailSize = 384,
-                                animatedPlaceholder = false,
-                                isVideo = album.hasVideoBadge,
-                                preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
-                                cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
-                                deferUncachedLoad = deferThumbnailLoads,
-                                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
-                                animateImageChanges = true
-                            )
-                            AlbumContextMenu(
-                                album = album,
-                                interaction = cardInteraction,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(if (columns >= 4) 4.dp else 6.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = album.name,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = if (columns >= 4) 12.sp else 14.sp,
-                                lineHeight = if (columns >= 4) 15.sp else 18.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = album.itemCount.toString(),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = if (columns >= 4) 10.sp else 11.5.sp,
-                                lineHeight = if (columns >= 4) 13.sp else 15.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    val albumBounds = remember(album.id) { AlbumBoundsRef() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .albumReorderMotion(album, cardInteraction)
+            .albumReorderGesture(album, cardInteraction)
+            .bouncyClickable { onAlbumClick(album, albumBounds.value) }
+    ) {
+        Box {
+            GalleryImage(
+                sharpenThumbnail = true,
+                imageRes = album.coverRes,
+                imageUri = album.coverUri,
+                contentDescription = album.name,
+                modifier = Modifier
+                    .fillMaxWidth().aspectRatio(1f)
+                    .onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.albumBoundsInWindow()
+                        albumBounds.value = bounds
+                        onAlbumBoundsChanged(album, bounds)
                     }
-                }
-            }
-            repeat(columns - albums.size) {
-                Spacer(Modifier.width(cellWidth))
-            }
+                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri,
+                        cornerRadiusDp = if (columns >= 4) 14f else 18f),
+                cornerRadius = if (columns >= 4) 14.dp else 18.dp,
+                thumbnailSize = 384,
+                animatedPlaceholder = false,
+                isVideo = album.hasVideoBadge,
+                preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
+                cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
+                deferUncachedLoad = deferThumbnailLoads,
+                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
+                animateImageChanges = true
+            )
+            AlbumContextMenu(
+                album = album,
+                interaction = cardInteraction,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(if (columns >= 4) 4.dp else 6.dp)
+            )
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = if (columns >= 4) 12.sp else 14.sp,
+                lineHeight = if (columns >= 4) 15.sp else 18.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1
+        )
+        Text(
+            text = album.itemCount.toString(),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = if (columns >= 4) 10.sp else 11.5.sp,
+                lineHeight = if (columns >= 4) 13.sp else 15.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -2760,12 +2513,6 @@ private fun Modifier.albumReorderMotion(
                 }
             }
         }
-}
-
-private fun albumReorderRowZIndex(albums: List<Album>, interaction: AlbumCardInteraction): Float = when {
-    albums.any { it.id == interaction.draggedAlbumId } -> 6f
-    albums.any { it.id == interaction.dropTargetAlbumId } -> 3f
-    else -> 0f
 }
 
 
