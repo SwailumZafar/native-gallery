@@ -4,7 +4,7 @@ Photo Lane is a privacy-focused Android photo and video gallery built with
 Kotlin and Jetpack Compose. It reads the device library through MediaStore and
 keeps its core organization, search, editing, and vault flows on the device.
 
-> Photo Lane 0.9.80 is a pre-release build. A candidate Play identity and reproducible
+> Photo Lane 0.9.81 is a pre-release build. A candidate Play identity and reproducible
 > release configuration are in place. Confirm ownership of the final application
 > ID, then complete physical-device, accessibility, and large-library testing
 > before public launch.
@@ -77,6 +77,13 @@ locally signed variant with `.\gradlew.bat :app:assembleBenchmark`. Its APK is
 installation in place. Run instrumentation against the debug variant first.
 For an ARM64 phone, add `-PtargetDeviceAbi=arm64-v8a` to produce a smaller device
 package. Omit this property when a universal package is needed.
+
+For repeatable phone measurements, record the Android compilation mode. A fresh
+local install may show `status=verify`. To precompile Photo Lane on the test phone,
+run `adb -s <serial> shell cmd package compile -m speed --primary-dex com.swailumzafar.nativegallery`
+and relaunch the app in a fresh process. Check the status with
+`adb -s <serial> shell dumpsys package com.swailumzafar.nativegallery`.
+This optimization is local to that install and may need repeating after an update.
 
 ## Release build
 

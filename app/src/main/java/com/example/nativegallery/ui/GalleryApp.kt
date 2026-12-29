@@ -2985,20 +2985,20 @@ fun GalleryApp(
                                 (navigationTransitionIdle || closingAlbum != null || mediaCloseTransition?.mediaItem?.isVideo == true)
                             val barRevealStart = rootHeightPx - with(density) { 110.dp.toPx() }
                             val barRevealEnd = rootHeightPx - with(density) { 24.dp.toPx() }
-                            val springAtBar = albumTransition?.takeIf {
-                                it.classicAnimation && it.tileBounds.bottom - transitionRootBoundsInWindow.top >= barRevealStart
+                            val crossing = albumTransition?.takeIf {
+                                bottomNavigationVisible && !peopleGridOpen &&
+                                    it.tileBounds.bottom - transitionRootBoundsInWindow.top >= barRevealStart
                             }
                             GalleryBottomBar(
                                 selectedTab = selectedTab,
                                 pager = mainPagerState,
-                                crossingScope = sharedTransitionScope.takeIf {
-                                    springAtBar != null && bottomNavigationVisible && !peopleGridOpen
+                                crossingScope = sharedTransitionScope.takeIf { crossing != null },
+                                crossingVisibility = crossing?.let { spec ->
+                                    { albumBarVisibility(spec.motion.progress.value, spec.classicAnimation) }
                                 },
                                 visible = shouldShowBottomBar && bottomNavigationVisible,
-                                albumMotionVisibility = if (!bottomNavigationVisible || peopleGridOpen) null
-                                else if (springAtBar != null) {
-                                    { springBarVisibility(springAtBar.motion.progress.value) }
-                                } else closingAlbum?.let { closing -> {
+                                albumMotionVisibility = if (!bottomNavigationVisible || peopleGridOpen || crossing != null) null
+                                else closingAlbum?.let { closing -> {
                                     val source = closing.tileBounds.relativeToRoot(transitionRootBoundsInWindow, rootWidthPx, rootHeightPx)
                                     val bottom = albumContainerFrame(source, rootWidthPx, rootHeightPx, closing.motion.progress.value,
                                         smoothPacing = !closing.classicAnimation, centerCover = closing.centerCover).bounds.bottom
@@ -3114,9 +3114,10 @@ fun GalleryApp(
                                     state = mainPagerState,
                                     modifier = Modifier.fillMaxSize(),
                                     beyondViewportPageCount = if (navigationPagesWarmed) 2 else 0,
-                                    // The full-screen cover consumes pointer input while it
-                                    // moves. Avoid restarting all pager gestures on the tap.
-                                    userScrollEnabled = destination == GalleryDestination.Main && mediaTransitionIdle && !peopleGridOpen,
+                                    // The full-screen cover and the retained pane's input
+                                    // shield already block gestures. Keep the pager stable at
+                                    // the album handoff, including when Back reverses it.
+                                    userScrollEnabled = inLibrary && mediaTransitionIdle && !peopleGridOpen,
                                     flingBehavior = tabFlingBehavior,
                                     key = { page -> pageToGalleryTab(page).name }
                                 ) { page ->
@@ -6366,6 +6367,7 @@ internal fun GalleryBottomBar(
     pager: androidx.compose.foundation.pager.PagerState? = null,
     albumMotionVisibility: (() -> Float)? = null,
     crossingScope: SharedTransitionScope? = null,
+    crossingVisibility: (() -> Float)? = null,
     onAlbumsLongPress: () -> Unit = {},
     onTabSelected: (GalleryTab) -> Unit
 ) {
@@ -6395,7 +6397,7 @@ internal fun GalleryBottomBar(
 
     val visibilityProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (albumMotionVisibility != null) snap() else spring(
+        animationSpec = if (albumMotionVisibility != null || crossingVisibility != null) snap() else spring(
             dampingRatio = 1f,
             stiffness = 320f
         ),
@@ -6478,12 +6480,21 @@ internal fun GalleryBottomBar(
             .graphicsLayer {
                 // The bar belongs to the retained Albums page. Reveal it as that
                 // area is uncovered, without a second entrance after the hero lands.
-                val reveal = (albumMotionVisibility?.invoke() ?: visibilityProgress).coerceIn(0f, 1f)
-                alpha = reveal
-                val scale = if (albumMotionVisibility != null) 1f else 0.88f + 0.12f * reveal
-                scaleX = scale
-                scaleY = scale
-                translationY = if (albumMotionVisibility != null) 0f else hideDistancePx * (1f - reveal)
+                val reveal = (crossingVisibility?.invoke() ?: albumMotionVisibility?.invoke()
+                    ?: visibilityProgress).coerceIn(0f, 1f)
+                val travel = 1f - reveal
+                if (crossingVisibility != null) {
+                    // Slide the whole opaque pill clear of the cover before fading
+                    // it out. Fading in place exposes the tile edge through the text.
+                    translationY = 64.dp.toPx() * travel
+                    scaleX = 1f - .04f * travel
+                    alpha = 1f - GalleryMotion.smoothstep(.28f, .94f, travel)
+                } else {
+                    translationY = if (albumMotionVisibility != null) 0f else hideDistancePx * travel
+                    scaleX = if (albumMotionVisibility != null) 1f else 0.88f + 0.12f * reveal
+                    alpha = reveal
+                }
+                scaleY = scaleX
             },
         contentAlignment = Alignment.Center
     ) {
@@ -6491,7 +6502,7 @@ internal fun GalleryBottomBar(
             modifier = Modifier
                 .widthIn(min = 220.dp)
                 .clip(containerShape),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            color = MaterialTheme.colorScheme.surface,
             shape = containerShape,
             tonalElevation = 0.dp,
             shadowElevation = 14.dp

@@ -121,7 +121,7 @@ class GalleryRefinementDeviceTest {
                 rule.mainClock.advanceTimeBy(64)
                 val progress = transition.value!!.motion.progress.value
                 assertTrue("The spring must already be moving", progress > .01f)
-                assertTrue("No separate bar delay", springBarVisibility(progress) < 1f)
+                assertTrue("No separate bar delay", albumBarVisibility(progress, classic = true) < 1f)
             }
             val closing = AlbumTransitionMotion(false, classic = bottom)
             runBlocking { closing.progress.snapTo(0f) }

@@ -8,10 +8,13 @@ class ClassicAlbumTransitionTest {
     @Test fun partiallyVisibleAlbumAndBarMoveTogetherEvenWhenTheirEdgesNeverSeparate() {
         val card = Rect(8f, 695f, 190f, 865f)
         assertEquals(card, classicAlbumBounds(card, 400f, 800f, 0f))
-        assertEquals(1f, springBarVisibility(0f), .001f)
-        assertEquals(.5f, springBarVisibility(.18f), .001f)
-        assertEquals(0f, springBarVisibility(.36f), .001f)
-        assertEquals(0f, springBarVisibility(1.05f), .001f)
+        for ((classic, end) in listOf(true to .84f, false to .48f)) {
+            assertEquals(1f, albumBarVisibility(-.02f, classic), .001f)
+            assertEquals(1f, albumBarVisibility(0f, classic), .001f)
+            assertEquals(.5f, albumBarVisibility(end / 2f, classic), .001f)
+            assertEquals(0f, albumBarVisibility(end, classic), .001f)
+            assertEquals(0f, albumBarVisibility(1.05f, classic), .001f)
+        }
     }
 
     @Test fun historicalApertureTravelsFromTheExactCardToTheFullPage() {

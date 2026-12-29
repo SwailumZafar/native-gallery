@@ -37,6 +37,7 @@ import com.example.nativegallery.ui.components.gridThumbnailDimensionBucket
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.min
 import com.example.nativegallery.ui.components.prefetchMediaThumbnails
+import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -368,7 +369,8 @@ class GalleryImagePerformanceTest {
     fun prefetchKeepsExistingBitmapWhenDiskAlsoContainsTheThumbnail() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val uri = Uri.parse("content://gallery-performance/prefetch-${System.nanoTime()}")
-        val key = ThumbnailMemoryCache.key(uri, 384)
+        val item = MediaItem("cache-fixture", "test", MediaType.Photo, "Fixture", "Today", contentUri = uri)
+        val key = ThumbnailMemoryCache.key(requireNotNull(mediaThumbnailCacheUri(item)), 384)
         val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(android.graphics.Color.BLUE)
         try {
@@ -383,7 +385,7 @@ class GalleryImagePerformanceTest {
             ThumbnailMemoryCache.put(key, bitmap)
             prefetchMediaThumbnails(
                 context = context,
-                mediaItems = listOf(MediaItem("cache-fixture", "test", MediaType.Photo, "Fixture", "Today", contentUri = uri)),
+                mediaItems = listOf(item),
                 thumbnailSizes = listOf(384),
                 maxItems = 1,
                 pinInMemory = true

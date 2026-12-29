@@ -54,7 +54,7 @@ class AlbumBarCrossingTest {
                     val scope = this
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                         GalleryBottomBar(GalleryTab.Albums, true,
-                            albumMotionVisibility = { springBarVisibility(progress) },
+                            crossingVisibility = { albumBarVisibility(progress, classic = true) },
                             crossingScope = scope.takeIf { lift }, onTabSelected = {})
                     }
                     if (size.width > 0) Box(Modifier.fillMaxSize().zIndex(if (behind) -1f else 1f)) {
@@ -73,8 +73,9 @@ class AlbumBarCrossingTest {
             val origin = root.fetchSemanticsNode().boundsInRoot.topLeft
             val bar = rule.onNodeWithTag("gallery-bottom-bar").fetchSemanticsNode().boundsInRoot
             val screen = root.captureToImage().asAndroidBitmap()
+            val y = (bar.top - origin.y).roundToInt()
             return Bitmap.createBitmap(screen, (bar.left - origin.x).roundToInt(),
-                (bar.top - origin.y).roundToInt(), bar.width.roundToInt(), bar.height.roundToInt())
+                y, bar.width.roundToInt(), bar.height.roundToInt().coerceAtMost(screen.height - y))
                 .copy(Bitmap.Config.ARGB_8888, false)
         }
         fun difference(a: Bitmap, b: Bitmap): Float {
@@ -99,11 +100,21 @@ class AlbumBarCrossingTest {
         }
         assertTrue("Fixture must catch a sliced pill", difference(expected, old) > 12f)
         assertTrue("Pill must cover the moving tile", difference(expected, corrected) < 3f)
-        for (step in listOf(.03f, .15f, .25f, .35f, .25f, .15f, .03f)) {
+        // In the old translucent bar the vertical edge still crossed the
+        // selected tab even when the foreground order was correct.
+        assertTrue("The two sides of the pill should have the same surface",
+            corrected.getPixel(corrected.width / 4, corrected.height / 8) ==
+                corrected.getPixel(corrected.width * 3 / 4, corrected.height / 8))
+        val home = rule.onNodeWithTag("gallery-bottom-bar")
+        var lastY = 0f
+        for (step in listOf(0f, .08f, .2f, .35f, .45f, .35f, .2f, .08f, 0f)) {
             val reference = capture(step, true, false)
             val moving = capture(step, false, true)
             val delta = difference(reference, moving)
             assertTrue("Unexpected seam at $step with pixel difference $delta", delta < 3f)
+            val top = home.fetchSemanticsNode().boundsInRoot.top
+            if (step == .45f) assertTrue("Pill should glide out with the cover", top > lastY)
+            lastY = top
         }
     }
 }

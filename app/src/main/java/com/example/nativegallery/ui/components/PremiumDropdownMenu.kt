@@ -149,12 +149,10 @@ fun PremiumDropdownMenu(
         }
         val colors = MaterialTheme.colorScheme
         val isDark = colors.surface.luminance() < 0.5f
-        val containerColor = if (isDark) colors.surfaceContainerLow else colors.surfaceContainerLowest
-        val borderColor = if (isDark) {
-            Color.White.copy(alpha = 0.09f)
-        } else {
-            colors.outlineVariant.copy(alpha = 0.34f)
-        }
+        // The lowest surface is pure white in every light palette. Use the
+        // palette's tinted surface and the same border tone as the row rules.
+        val containerColor = if (isDark) colors.surfaceContainer else colors.surfaceContainerLow
+        val borderColor = colors.outlineVariant.copy(alpha = if (isDark) .65f else .5f)
 
         Popup(
             popupPositionProvider = positionProvider,
@@ -188,6 +186,7 @@ fun PremiumDropdownMenu(
                     },
                 shape = RoundedCornerShape(20.dp),
                 color = containerColor,
+                contentColor = colors.onSurface,
                 shadowElevation = if (isDark) 12.dp else 8.dp,
                 border = BorderStroke(.5.dp, borderColor)
             ) {
@@ -227,7 +226,7 @@ fun PremiumDropdownMenuItem(
     val iconColor = when {
         !enabled -> colors.onSurfaceVariant.copy(alpha = 0.34f)
         destructive -> colors.error
-        else -> colors.onSurfaceVariant
+        else -> colors.primary
     }
     Column(Modifier.fillMaxWidth()) {
     if (ordinal > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), thickness = .5.dp,

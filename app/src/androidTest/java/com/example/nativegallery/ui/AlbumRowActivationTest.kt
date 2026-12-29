@@ -48,9 +48,10 @@ class AlbumRowActivationTest {
         val firstVisible = mutableIntStateOf(0)
         var compositions = 0
         composeRule.setContent {
+            val through = rememberAlbumRowActivation(false) { firstVisible.intValue..firstVisible.intValue + 7 }
             Column {
                 repeat(8) { row ->
-                    rememberAlbumRowInteractive(false, row) { firstVisible.intValue }
+                    check(rememberAlbumRowInteractive(through, row).value)
                     SideEffect { compositions++ }
                 }
             }
@@ -153,10 +154,12 @@ class AlbumRowActivationTest {
         composeRule.mainClock.autoAdvance = false
         val moving = mutableStateOf(true)
         val ready = BooleanArray(8)
+        var samples = 0
         composeRule.setContent {
+            val through = rememberAlbumRowActivation(moving.value) { samples++; 20..27 }
             Column {
                 repeat(ready.size) { row ->
-                    val interactive = rememberAlbumRowInteractive(moving.value, row + 20) { 20 }.value
+                    val interactive = rememberAlbumRowInteractive(through, row + 20).value
                     SideEffect { ready[row] = interactive }
                 }
             }
@@ -175,6 +178,7 @@ class AlbumRowActivationTest {
         composeRule.runOnIdle { moving.value = true }
         repeat(4) { advanceFrame() }
         assertTrue("Closing must retain the already interactive grid", ready.all { it })
+        assertEquals("One viewport read for the whole album handoff", 1, samples)
     }
 
     private fun advanceFrame() {

@@ -37,8 +37,11 @@ import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
 
 /** A bottom tile and the bar share a clock, including when a spring reverses.
  * Its lower edge may never move above the bar, so position alone cannot drive this fade. */
-internal fun springBarVisibility(progress: Float): Float =
-    1f - GalleryMotion.smoothstep(0f, .36f, progress)
+internal fun albumBarVisibility(progress: Float, classic: Boolean): Float {
+    // A spring covers most of the distance early. Linear progress reaches
+    // the same point much later. Both paths retrace exactly on a reversal.
+    return 1f - GalleryMotion.smoothstep(0f, if (classic) .84f else .48f, progress)
+}
 
 /** The saved spring-and-zoom path: a centered aperture reveals the full-size album page. */
 internal fun classicAlbumBounds(source: Rect, width: Float, height: Float, progress: Float): Rect {

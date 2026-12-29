@@ -83,12 +83,15 @@ internal fun rememberGridThumbnailDetail(
     uri: Uri?, revision: String?, width: Int, height: Int, enabled: Boolean
 ): Bitmap? {
     if (!enabled || uri == null || width <= 0 || height <= 0) return null
-    val allowDetailLoad = com.example.nativegallery.ui.LocalGridPrefetchEnabled.current
-    val context = LocalContext.current.applicationContext
     val targetWidth = gridThumbnailDimensionBucket(width)
     val targetHeight = gridThumbnailDimensionBucket(height)
     val key = gridThumbnailDetailKey(uri.toString(), revision, targetWidth, targetHeight)
     var bitmap by remember(key) { mutableStateOf(ThumbnailMemoryCache.get(key)) }
+    // A resolved tile has no work left. Unsubscribe from the page and scroll
+    // gates so opening or closing an album won't restart every cover's effect.
+    if (bitmap != null) return bitmap
+    val allowDetailLoad = com.example.nativegallery.ui.LocalGridPrefetchEnabled.current
+    val context = LocalContext.current.applicationContext
     val scrolling = LocalGridScrolling.current
     // Retained pages pause loads while another screen is open. Keep their resolved image
     // so the first frame on return uses the same cover as before opening the other screen.

@@ -245,7 +245,10 @@ private data class ThumbnailPrefetchRequest(
     val isVideo: Boolean,
     val cacheRevision: String,
     val preferMedia3: Boolean
-)
+) {
+    val quality = if (size >= 1024 && !isVideo) ImageLoadQuality.HighQuality else ImageLoadQuality.Thumbnail
+    val key = ThumbnailMemoryCache.key(thumbnailCacheIdentityUri(uri, isVideo, cacheRevision), size, quality)
+}
 
 internal fun mediaThumbnailCacheRevision(mediaItem: MediaItem): String {
     return "${mediaItem.fileSizeBytes ?: -1L}:${mediaItem.dateModifiedMillis}"
@@ -1127,6 +1130,7 @@ suspend fun prefetchMediaThumbnails(
     // Request construction, RAM hits and pinning must also stay off the frame
     // thread. Switching only for disk reads left a warm viewport on Main.
     if (mediaItems.isEmpty()) return@withContext
+    val prefetchContext = currentCoroutineContext()
     val appContext = context.applicationContext
     val sizes = thumbnailSizes
         .filter { it > 0 }
@@ -1146,7 +1150,19 @@ suspend fun prefetchMediaThumbnails(
                     mediaThumbnailCacheRevision(item), preferMedia3Poster(item))
             }
         }
-        .distinct()
+        // URIs and sizes are already unique. Resolve warm requests in this
+        // background pass, before allocating jobs or waiting for decode permits.
+        .filter { request ->
+            prefetchContext.ensureActive()
+            if (videoCacheOnly && request.isVideo &&
+                (request.size > 1536 || request.uri.authority?.endsWith(".vault") == true)) return@filter false
+            val cached = ThumbnailMemoryCache.get(request.key)
+            if (cached == null || cached.isRecycled || cached.width <= 0 || cached.height <= 0) true
+            else {
+                if (pinInMemory) ThumbnailMemoryCache.pin(request.key, cached)
+                false
+            }
+        }
         .toList()
     if (requests.isEmpty()) return@withContext
 
@@ -1167,9 +1183,7 @@ suspend fun prefetchMediaThumbnails(
                     }
                     semaphore.withPermit {
                         currentCoroutineContext().ensureActive()
-                        val loadQuality = if (request.size >= 1024 && !request.isVideo) {
-                            ImageLoadQuality.HighQuality
-                        } else ImageLoadQuality.Thumbnail
+                        val loadQuality = request.quality
                         val bitmap = if (request.isVideo && videoCacheOnly) {
                             loadPersistedThumbnail(
                                 appContext, request.uri, request.size, loadQuality,
@@ -1185,15 +1199,7 @@ suspend fun prefetchMediaThumbnails(
                             cacheRevision = request.cacheRevision
                         )
                         if (pinInMemory && bitmap != null) {
-                            val cacheUri = thumbnailCacheIdentityUri(
-                                request.uri,
-                                request.isVideo,
-                                request.cacheRevision
-                            )
-                            ThumbnailMemoryCache.pin(
-                                ThumbnailMemoryCache.key(cacheUri, request.size, loadQuality),
-                                bitmap
-                            )
+                            ThumbnailMemoryCache.pin(request.key, bitmap)
                         }
                     }
                 }

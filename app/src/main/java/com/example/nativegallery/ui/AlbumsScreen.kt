@@ -108,6 +108,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1592,6 +1593,10 @@ fun AlbumDetailScreen(
     // The opening animation already warms its exact viewport. Start speculative
     // reads only after the page takes over, without duplicating the opening batch.
     if (!deferInteractiveRows) PrefetchMediaGrid(sortedMediaItems, listState, columns)
+    val interactiveThrough = rememberAlbumRowActivation(deferInteractiveRows) {
+        val first = listState.firstVisibleItemIndex
+        first..(listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first)
+    }
     val revealProgress = albumEnterProgress.coerceIn(0f, 1f)
     val gridTopPadding = galleryHeaderTop() + 102.dp
     val gridTopInsetPx = with(LocalDensity.current) { gridTopPadding.toPx() }
@@ -1706,8 +1711,7 @@ fun AlbumDetailScreen(
                     selectedMediaIds = selectedMediaIds,
                     trackMediaBounds = trackMediaBounds,
                     deferThumbnailLoads = deferThumbnailLoads,
-                    deferInteractiveRows = deferInteractiveRows,
-                    listState = listState,
+                    interactiveThrough = interactiveThrough,
                     onMediaBoundsChanged = publishBounds,
                     onMediaLongClick = mediaLongClick,
                     onMediaSelectionToggle = mediaSelectionToggle,
@@ -1973,8 +1977,7 @@ private fun LazyListScope.albumDetailRows(
     selectedMediaIds: Set<String>,
     trackMediaBounds: Boolean,
     deferThumbnailLoads: State<Boolean>,
-    deferInteractiveRows: Boolean,
-    listState: LazyListState,
+    interactiveThrough: IntState,
     onMediaBoundsChanged: (MediaItem, Rect) -> Unit,
     onMediaLongClick: (MediaItem) -> Unit,
     onMediaSelectionToggle: (MediaItem) -> Unit,
@@ -1991,7 +1994,7 @@ private fun LazyListScope.albumDetailRows(
         val rowItems = remember(mediaItems, startIndex, columns) {
             mediaItems.subList(startIndex, minOf(startIndex + columns, mediaItems.size))
         }
-        val interactive by rememberAlbumRowInteractive(deferInteractiveRows, rowIndex) { listState.firstVisibleItemIndex }
+        val interactive by rememberAlbumRowInteractive(interactiveThrough, rowIndex)
         if (!interactive) {
             // No placement animation is needed for a single cached canvas.
             AlbumOpeningRow(rowItems, columns, Modifier.fillMaxWidth())

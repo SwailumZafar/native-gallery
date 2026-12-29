@@ -18,7 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.IntState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -47,22 +50,29 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.launch
 
-/** Keep mounted rows alive; install their handlers/decoders one row per frame after motion. */
+/** One clock per page instead of one frame waiter per pending row. Only
+ * sample the viewport after the cover lands so scrolling stays independent. */
 @Composable
-internal fun rememberAlbumRowInteractive(deferred: Boolean, row: Int, firstVisibleRow: () -> Int): State<Boolean> {
-    val interactive = remember { mutableStateOf(!deferred) }
-    // Once mounted, a row stays interactive. Closing the album should not start a
-    // no-op coroutine for every visible row at the same time the hero is captured.
-    if (!deferred && !interactive.value) {
-        LaunchedEffect(row) {
-            // Sample only when activating. Reading the index during composition subscribes
-            // every mounted row to every row crossed during a fast fling.
-            repeat((row - firstVisibleRow()).coerceIn(0, 15) + 1) { withFrameNanos { } }
-            interactive.value = true
+internal fun rememberAlbumRowActivation(deferred: Boolean, visibleRows: () -> IntRange): IntState {
+    val through = remember { mutableIntStateOf(if (deferred) -1 else Int.MAX_VALUE) }
+    if (!deferred) LaunchedEffect(Unit) {
+        if (through.intValue == Int.MAX_VALUE) return@LaunchedEffect
+        val rows = visibleRows()
+        val last = minOf(rows.last, rows.first + 15)
+        for (row in maxOf(rows.first, through.intValue + 1)..last) {
+            withFrameNanos { }
+            if (row < last) through.intValue = row
         }
+        through.intValue = Int.MAX_VALUE
     }
-    return interactive
+    return through
 }
+
+@Composable
+internal fun rememberAlbumRowInteractive(through: IntState, row: Int): State<Boolean> =
+    remember(through, row) {
+        derivedStateOf(structuralEqualityPolicy()) { row <= through.intValue }
+    }
 
 /** Batched poster reads and the same badges as the live grid, without per-tile image loaders. */
 @Composable
