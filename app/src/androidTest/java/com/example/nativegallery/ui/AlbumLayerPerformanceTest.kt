@@ -1,13 +1,19 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -23,6 +29,37 @@ import org.junit.Test
 class AlbumLayerPerformanceTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun onlyThePickedCardChangesItsRecordingWhenTheHeroTakesOver() {
+        val active = mutableStateOf<String?>(null)
+        val sources = AlbumTransitionSources<GraphicsLayer>()
+        var siblingDraws = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAlbumTransitionSources provides sources) {
+                Row(Modifier.testTag("cards").drawBehind { drawRect(Color.Black) }) {
+                    Box(Modifier.size(60.dp).graphicsLayer { }
+                        .albumTransitionSource("moving", active).drawBehind { drawRect(Color.Red) })
+                    Box(Modifier.size(60.dp).graphicsLayer { }
+                        .albumTransitionSource("still", active).drawBehind {
+                            siblingDraws++
+                            drawRect(Color.Blue)
+                        })
+                }
+            }
+        }
+        fun checkCards(expected: Color) {
+            val pixels = composeRule.onNodeWithTag("cards").captureToImage().toPixelMap()
+            assertEquals(expected, pixels[pixels.width / 4, pixels.height / 2])
+            assertEquals(Color.Blue, pixels[pixels.width * 3 / 4, pixels.height / 2])
+        }
+        checkCards(Color.Red)
+        val initial = siblingDraws
+        composeRule.runOnIdle { active.value = "moving" }
+        checkCards(Color.Black)
+        composeRule.runOnIdle { active.value = null }
+        checkCards(Color.Red)
+        assertEquals("Untouched cards must keep their recorded layers", initial, siblingDraws)
+    }
 
     @Test fun movingAndClippingTheAlbumDoesNotRedrawOrRemeasureItsGrid() =
         checkRetainedGrid(wide = false)

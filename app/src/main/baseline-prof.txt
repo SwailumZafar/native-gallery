@@ -1,0 +1,18 @@
+# Startup and the retained library. Include the Compose lambdas for each file.
+HSPLcom/example/nativegallery/MainActivity**->**(**)**
+HSPLcom/example/nativegallery/ui/PhotoLaneIntro**->**(**)**
+HSPLcom/example/nativegallery/ui/IntroPainter**->**(**)**
+HSPLcom/example/nativegallery/ui/GalleryAppKt**->**(**)**
+HSPLcom/example/nativegallery/ui/PhotosScreenKt**->**(**)**
+HSPLcom/example/nativegallery/ui/AlbumsScreenKt**->**(**)**
+HSPLcom/example/nativegallery/ui/components/GalleryComponentsKt**->**(**)**
+HSPLcom/example/nativegallery/ui/components/ThumbnailMemoryCache**->**(**)**
+# Hot after launch, including the first tap, animated clip and return.
+HPLcom/example/nativegallery/ui/AlbumTransition**->**(**)**
+HPLcom/example/nativegallery/ui/AlbumContainerGeometryKt**->**(**)**
+HPLcom/example/nativegallery/ui/ClassicAlbumTransitionKt**->**(**)**
+HPLcom/example/nativegallery/ui/AlbumPage**->**(**)**
+HPLcom/example/nativegallery/ui/AlbumOpeningRowKt**->**(**)**
+HPLcom/example/nativegallery/ui/AlbumEntryPreloadKt**->**(**)**
+HPLcom/example/nativegallery/ui/GalleryNavigation**->**(**)**
+HPLcom/example/nativegallery/ui/components/GridThumbnailQualityKt**->**(**)**

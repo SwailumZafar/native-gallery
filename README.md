@@ -4,7 +4,7 @@ Photo Lane is a privacy-focused Android photo and video gallery built with
 Kotlin and Jetpack Compose. It reads the device library through MediaStore and
 keeps its core organization, search, editing, and vault flows on the device.
 
-> Photo Lane 0.9.81 is a pre-release build. A candidate Play identity and reproducible
+> Photo Lane 0.9.82 is a pre-release build. A candidate Play identity and reproducible
 > release configuration are in place. Confirm ownership of the final application
 > ID, then complete physical-device, accessibility, and large-library testing
 > before public launch.
@@ -78,12 +78,16 @@ installation in place. Run instrumentation against the debug variant first.
 For an ARM64 phone, add `-PtargetDeviceAbi=arm64-v8a` to produce a smaller device
 package. Omit this property when a universal package is needed.
 
-For repeatable phone measurements, record the Android compilation mode. A fresh
-local install may show `status=verify`. To precompile Photo Lane on the test phone,
-run `adb -s <serial> shell cmd package compile -m speed --primary-dex com.swailumzafar.nativegallery`
-and relaunch the app in a fresh process. Check the status with
-`adb -s <serial> shell dumpsys package com.swailumzafar.nativegallery`.
-This optimization is local to that install and may need repeating after an update.
+Use `.\gradlew.bat :app:installBenchmark -PtargetDeviceAbi=arm64-v8a` to build,
+install and precompile on an ARM64 phone. With multiple devices, set
+`ANDROID_SERIAL` first. Both `installBenchmark` and `installRelease` run the
+Photo Lane compilation step after successful local installs. For an existing APK,
+use `.\scripts\install-optimized-apk.ps1 -Device <serial> -ApkPath <path>`.
+
+The APK also bundles an [Android Baseline Profile](https://developer.android.com/topic/performance/baselineprofiles/overview)
+for startup and album navigation. For installs outside these tools, Android
+controls when to compile the profiled code. Opening an APK directly on the
+phone does not run the full ADB compilation step.
 
 ## Release build
 

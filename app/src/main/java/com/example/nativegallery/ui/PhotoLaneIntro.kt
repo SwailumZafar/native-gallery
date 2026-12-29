@@ -22,9 +22,15 @@ import kotlin.math.*
 /** Shared timing for the optical emblem reveal, wordmark lock, and 6-blade iris portal. */
 internal object PhotoLaneIntroMotion {
     const val Title = "Photo Lane"
-    const val AssemblyMillis = 820L
-    const val ApertureMillis = 680L
+    const val AssemblyMillis = 720L
+    const val ApertureMillis = 600L
     const val TotalMillis = AssemblyMillis + ApertureMillis
+
+    // Scale every cue together, including the final glint at 790 on the
+    // original timeline. Shortening the surface lifetime alone clips that cue.
+    private const val AssemblyTimelineMillis = 820L
+    fun assemblyTime(elapsedMillis: Long): Long =
+        elapsedMillis.coerceIn(0L, AssemblyMillis) * AssemblyTimelineMillis / AssemblyMillis
 
     fun easeOutCubic(t: Float): Float {
         val c = t.coerceIn(0f, 1f)
@@ -377,9 +383,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         )
     }
 
-    fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
-        prepare(width, height)
-        if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open) else {
+    private fun drawLightAperture(canvas: Canvas, width: Float, height: Float, open: Float) {
         val p = PhotoLaneIntroMotion.easeAperture(open)
         val midY = height * 0.5f
         val diag = hypot(width, height)
@@ -490,14 +494,20 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
                 canvas.drawCircle(cx, midY, inner, fillPaint)
             }
         }
+    }
 
-        }
+    fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
+        prepare(width, height)
+        if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
+        else drawLightAperture(canvas, width, height, open)
+
         val exitT = (open / 0.34f).coerceIn(0f, 1f)
         val contentExitAlpha = 1f - PhotoLaneIntroMotion.easeInOutCubic(exitT)
         if (contentExitAlpha <= 0f) return
 
         // Ambient studio backlight behind the optical badge and typography.
-        val haloPresence = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(millis, 0L, 480L))
+        val assembly = PhotoLaneIntroMotion.assemblyTime(millis)
+        val haloPresence = PhotoLaneIntroMotion.easeOutCubic(PhotoLaneIntroMotion.spanProgress(assembly, 0L, 480L))
         val haloAlpha = (255f * haloPresence * contentExitAlpha).toInt().coerceIn(0, 255)
         if (haloAlpha > 0) {
             fillPaint.shader = backdropHaloShader
@@ -509,9 +519,9 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         canvas.save()
         if (contentScale != 1f) canvas.scale(contentScale, contentScale, cx, centerY)
 
-        drawViewfinderBrackets(canvas, millis, exitT, contentExitAlpha)
-        drawGlassBadge(canvas, millis, contentExitAlpha)
-        drawWordmarkAndAccent(canvas, millis, contentExitAlpha)
+        drawViewfinderBrackets(canvas, assembly, exitT, contentExitAlpha)
+        drawGlassBadge(canvas, assembly, contentExitAlpha)
+        drawWordmarkAndAccent(canvas, assembly, contentExitAlpha)
 
         canvas.restore()
     }

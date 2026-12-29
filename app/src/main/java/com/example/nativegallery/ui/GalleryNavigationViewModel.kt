@@ -56,6 +56,14 @@ internal data class GalleryNavigationUiState(
     val selectedTab: GalleryTab = GalleryTab.Photos,
     val selectedAlbumId: String? = null
 ) {
+    // Back is persisted immediately. Keep the detail screen's composition until
+    // its cover lands, then switch the pager and selection in one handoff.
+    fun duringAlbumReturn(returningId: String?): GalleryNavigationUiState =
+        if (destination == GalleryDestination.Main && selectedTab == GalleryTab.Albums &&
+            returningId != null && selectedAlbumId == returningId) {
+            copy(destination = GalleryDestination.AlbumDetail)
+        } else this
+
     fun location(): GalleryLocation = GalleryLocation(
         destination = destination,
         selectedTab = selectedTab,

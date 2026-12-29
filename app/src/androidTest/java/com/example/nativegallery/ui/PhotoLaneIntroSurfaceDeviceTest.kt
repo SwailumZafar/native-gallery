@@ -16,6 +16,38 @@ import java.util.concurrent.atomic.AtomicLongArray
 class PhotoLaneIntroSurfaceDeviceTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun lightIntroPlaysTheShorterSequence() = checkIntro(dark = false)
+    @Test fun darkIntroPlaysTheShorterSequence() = checkIntro(dark = true)
+
+    private fun checkIntro(dark: Boolean) {
+        TestScreenAwake.enable()
+        val finished = CountDownLatch(1)
+        lateinit var view: PhotoLaneIntroSurfaceView
+        rule.setContent {
+            AndroidView(
+                factory = { context ->
+                    PhotoLaneIntroSurfaceView(context, false, {}, { finished.countDown() }, dark)
+                        .also { it.galleryReady = true; view = it }
+                },
+                modifier = Modifier.fillMaxSize(),
+                onReset = null,
+                onRelease = { it.stopRendering() }
+            )
+        }
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        rule.runOnIdle {
+            val samples = view.rootView.getTag(R.id.photo_lane_intro_timing) as AtomicLongArray
+            val frames = samples.get(0).toInt()
+            assertTrue("Expected an animated reveal, got $frames frames", frames in 30..512)
+            val intervals = (2..frames).map { samples.get(it) / 1_000_000.0 }
+            val duration = intervals.sum()
+            android.util.Log.i("IntroTiming", "dark=$dark frames=$frames durationMs=$duration maxGapMs=${intervals.max()}")
+            // Post intervals exclude the cost of drawing the very first frame.
+            assertEquals(PhotoLaneIntroMotion.TotalMillis.toDouble(), duration, 120.0)
+            assertEquals(1L, samples.get(1))
+        }
+    }
+
     @Test fun lettersContinuePostingFramesWhileGalleryMainThreadIsBusy() {
         TestScreenAwake.enable()
         lateinit var view:PhotoLaneIntroSurfaceView

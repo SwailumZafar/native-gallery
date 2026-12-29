@@ -36,8 +36,8 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 84
-        versionName = "0.9.81"
+        versionCode = 85
+        versionName = "0.9.82"
         testInstrumentationRunner = when {
             providers.gradleProperty("galleryLaunchSmoke").orNull == "true" ->
                 "com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation"
@@ -101,6 +101,25 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = true
+    }
+}
+
+// Run only after a successful local optimized installation. Building an APK,
+// installing a debug build and running the test task never invoke this hook.
+val galleryAdb = androidComponents.sdkComponents.adb
+val compileGallery = rootProject.layout.projectDirectory.file("scripts/compile-gallery.sh")
+tasks.matching { it.name == "installBenchmark" || it.name == "installRelease" }.configureEach {
+    doLast {
+        val adb = galleryAdb.get().asFile.absolutePath
+        val command = compileGallery.asFile.readText().replace("\r\n", "\n")
+        // adb inherits ANDROID_SERIAL. Never select an arbitrary connected device.
+        val process = ProcessBuilder(adb, "shell", "sh", "-s").redirectErrorStream(true).start()
+        process.outputStream.bufferedWriter().use { it.write(command) }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        logger.lifecycle(output.trim())
+        check(process.waitFor() == 0) {
+            "Photo Lane installed, but precompilation failed. With multiple devices set ANDROID_SERIAL."
+        }
     }
 }
 

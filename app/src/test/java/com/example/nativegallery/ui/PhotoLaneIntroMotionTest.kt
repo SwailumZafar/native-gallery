@@ -4,12 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoLaneIntroMotionTest {
-    @Test fun introIsSnappyAndFasterThanPrevious2100MsDuration() {
-        assertEquals(820L, PhotoLaneIntroMotion.AssemblyMillis)
-        assertEquals(680L, PhotoLaneIntroMotion.ApertureMillis)
-        assertEquals(1500L, PhotoLaneIntroMotion.TotalMillis)
-        assertTrue(PhotoLaneIntroMotion.ApertureMillis >= 600L)
-        assertTrue(PhotoLaneIntroMotion.TotalMillis <= 1600L)
+    @Test fun bothIntroPhasesAreAboutTwelvePercentShorter() {
+        assertEquals(720L, PhotoLaneIntroMotion.AssemblyMillis)
+        assertEquals(600L, PhotoLaneIntroMotion.ApertureMillis)
+        assertEquals(1320L, PhotoLaneIntroMotion.TotalMillis)
+    }
+
+    @Test fun letteringAndGlintCompleteBeforeTheApertureOpens() {
+        assertEquals(0L, PhotoLaneIntroMotion.assemblyTime(-1))
+        assertEquals(410L, PhotoLaneIntroMotion.assemblyTime(360))
+        assertTrue(PhotoLaneIntroMotion.assemblyTime(600) >= 680L)
+        assertTrue(PhotoLaneIntroMotion.assemblyTime(700) >= 790L)
+        assertEquals(820L, PhotoLaneIntroMotion.assemblyTime(720))
+        assertEquals(820L, PhotoLaneIntroMotion.assemblyTime(1500))
     }
 
     @Test fun easingCurvesStayBoundedAndMonotonic() {

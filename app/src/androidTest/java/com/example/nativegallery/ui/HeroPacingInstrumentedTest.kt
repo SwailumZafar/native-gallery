@@ -80,6 +80,7 @@ class HeroPacingInstrumentedTest {
         var transition by mutableStateOf<AlbumTransitionSpec?>(null)
         var committedKey by mutableStateOf(-1)
         var settled by mutableStateOf(false)
+        var rowsDeferred: Boolean? = null
         var visible by mutableStateOf(true)
         var initial: AlbumTransitionSpec? = null
         var width = 0f
@@ -115,7 +116,8 @@ class HeroPacingInstrumentedTest {
                                     settled = it.mode == AlbumTransitionMode.Opening
                                     transition = null
                                 }
-                            ) { _, _ ->
+                            ) { _, deferred ->
+                                androidx.compose.runtime.SideEffect { rowsDeferred = deferred }
                                 Canvas(Modifier.fillMaxSize()) {
                                     drawRect(Color.White)
                                     drawRect(Color(0xFF564478), Offset(size.width * 0.08f, size.height * 0.06f),
@@ -154,6 +156,7 @@ class HeroPacingInstrumentedTest {
             assertEquals(1f, motion.progress.value, 0f)
             assertEquals(1, committedKey)
             assertTrue(settled && transition == null)
+            assertEquals(false, rowsDeferred)
             if (captureFrames) saveFrame("$style-open-end")
 
             composeRule.runOnIdle {
@@ -161,6 +164,7 @@ class HeroPacingInstrumentedTest {
                 transition = requireNotNull(initial).copy(key = 2, mode = AlbumTransitionMode.Closing)
             }
             repeat(2) { composeRule.mainClock.advanceTimeByFrame(); composeRule.waitForIdle() }
+            assertEquals("Closing must reuse the interactive page", false, rowsDeferred)
             if (captureFrames) saveFrame("$style-close-start")
             elapsed = 0L
             for (phase in 1..3) {

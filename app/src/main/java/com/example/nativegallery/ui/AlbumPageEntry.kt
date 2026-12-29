@@ -7,6 +7,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 
@@ -43,10 +44,13 @@ internal fun rememberAlbumOpeningRowLimit(
             budget.intValue = rows
         }
     }
-    return remember(transition, rootWidth) {
+    // Keep the State reference passed to the lazy list stable on handoff and
+    // Back. A settled page no longer needs to observe the transition at all.
+    val latest = rememberUpdatedState(transition)
+    return remember(rootWidth) {
         derivedStateOf(structuralEqualityPolicy()) {
             val rows = budget.intValue
-            if (rows < Int.MAX_VALUE && transition.coversGrid(rootWidth)) rows else Int.MAX_VALUE
+            if (rows < Int.MAX_VALUE && latest.value.coversGrid(rootWidth)) rows else Int.MAX_VALUE
         }
     }
 }

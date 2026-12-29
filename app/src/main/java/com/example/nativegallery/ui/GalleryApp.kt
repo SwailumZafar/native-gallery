@@ -174,6 +174,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -443,7 +444,15 @@ fun GalleryApp(
     val navigationViewModel: GalleryNavigationViewModel = viewModel(
         factory = remember(navigationRepository) { GalleryNavigationViewModelFactory(navigationRepository, startInAlbums) }
     )
-    val navigationUiState by navigationViewModel.uiState.collectAsStateWithLifecycle()
+    var albumTransition by remember { mutableStateOf<AlbumTransitionSpec?>(null) }
+    val liveNavigation = navigationViewModel.uiState.collectAsStateWithLifecycle()
+    val navigationUiState by remember(liveNavigation) {
+        derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+            val location = liveNavigation.value
+            if (location.selectedAlbumId == null || location.destination != GalleryDestination.Main) location
+            else location.duringAlbumReturn(albumTransition?.takeIf { it.mode == AlbumTransitionMode.Closing }?.album?.id)
+        }
+    }
     val viewerSessionViewModel: GalleryViewerSessionViewModel = viewModel()
     val retainedViewerSession = remember(viewerSessionViewModel) { viewerSessionViewModel.session }
     val selectedTab = navigationUiState.selectedTab
@@ -577,7 +586,6 @@ fun GalleryApp(
     var viewerSourceMediaIds by remember { mutableStateOf(retainedViewerSession?.mediaItems?.map { it.id }.orEmpty()) }
     var viewerSourceBounds by remember { mutableStateOf(Rect.Zero) }
     var viewerSourceGridColumns by remember { mutableIntStateOf(4) }
-    var albumTransition by remember { mutableStateOf<AlbumTransitionSpec?>(null) }
     val albumTransitionSources = remember { AlbumTransitionSources<GraphicsLayer>() }
     var albumClosePreparing by remember { mutableStateOf(false) }
     var albumTransitionKey by remember { mutableIntStateOf(0) }
@@ -2975,7 +2983,8 @@ fun GalleryApp(
                     bottomBar = {
                         if (!adaptivePolicy.useNavigationRail) {
                             val closingAlbum = albumTransition?.takeIf { it.mode == AlbumTransitionMode.Closing }
-                            val shouldShowBottomBar = destination == GalleryDestination.Main && !peopleGridOpen &&
+                            val shouldShowBottomBar = (destination == GalleryDestination.Main ||
+                                (destination == GalleryDestination.AlbumDetail && closingAlbum != null)) && !peopleGridOpen &&
                                 (mainNavigationChromeReady || closingAlbum != null) &&
                                 selectedMediaIds.isEmpty() &&
                                 !viewerVisible &&
@@ -3810,7 +3819,7 @@ fun GalleryApp(
                             }
                         }
                     }
-                ) { pageAlbum, moving ->
+                ) { pageAlbum, deferRows ->
                     androidx.compose.runtime.key(pageAlbum.id) {
                         AlbumDetailScreen(
                             album = pageAlbum,
@@ -3826,7 +3835,7 @@ fun GalleryApp(
                             sharedBoundsTransform = GalleryMediaBoundsTransform,
                             activeSharedElementKey = viewerSharedElementKey ?: mediaOpenTransition?.sharedElementKey,
                             albumEnterProgress = 1f,
-                            deferInteractiveRows = moving,
+                            deferInteractiveRows = deferRows,
                             openingRowLimit = rememberAlbumOpeningRowLimit(albumTransition, rootWidthPx),
                             gridMode = albumDetailGridModes[pageAlbum.id] ?: defaultAlbumGridMode,
                             onGridModeChange = { gridMode -> albumDetailGridModes[pageAlbum.id] = gridMode },
@@ -5792,7 +5801,13 @@ internal fun AlbumTransitionHost(
     PositionAwareAlbumTransitionOverlay(
         motion, settledAlbum, committed, rootWidthPx, rootHeightPx, rootBoundsInWindow,
         transitionStyle, useClassicAnimation, onCommitted, onFinished
-    ) { album -> content(album, motion != null) }
+    ) { album ->
+        // A normal return reuses the settled page, including its scroll effects.
+        // Reversing before settlement must keep the lightweight opening rows.
+        val settled = remember(album.id) { mutableStateOf(false) }
+        if (motion == null) SideEffect { settled.value = true }
+        content(album, motion != null && !settled.value)
+    }
 }
 
 @Composable
@@ -5881,16 +5896,16 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     }
                 }
             }
-            .drawBehind {
-                val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
-                val scrimAlpha = GalleryMotion.smoothstep(0.04f, 0.35f, expansion) *
-                    (1f - GalleryMotion.smoothstep(0.65f, 0.95f, expansion)) * (if (classic) 0.22f else 0.08f)
-                if (scrimAlpha > 0.001f) {
-                    drawRect(Color.Black.copy(alpha = scrimAlpha))
-                }
-            }
             .then(if (moving) Modifier.testTag("AlbumTransitionOverlay") else Modifier)
     ) {
+        // Change just the opacity of a recorded rectangle. Reading progress in
+        // the parent's draw pass invalidates the whole overlay every frame.
+        if (progress != null) Spacer(Modifier.fillMaxSize().graphicsLayer {
+            val expansion = progress.value.coerceIn(0f, 1f)
+            alpha = GalleryMotion.smoothstep(.04f, .35f, expansion) *
+                (1f - GalleryMotion.smoothstep(.65f, .95f, expansion)) * (if (classic) .22f else .08f)
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }.background(Color.Black))
         Box(
             modifier = Modifier
                 .requiredWidth(rootWidthDp)
@@ -5932,11 +5947,13 @@ internal fun PositionAwareAlbumTransitionOverlay(
                 .fillMaxSize()
                 .graphicsLayer {
                     val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
-                    val heroBounds = containerFrame().bounds
                     val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
                     alpha = if (sourceAtRest.value) 0f else lerp(1f, cover, pageReveal.value)
-                    clip = true
-                    shape = MediaHeroShape(heroBounds, lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
+                    if (alpha > 0f) {
+                        clip = true
+                        shape = MediaHeroShape(containerFrame().bounds,
+                            lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
+                    }
                 }
         ) {
             val source = transition.source

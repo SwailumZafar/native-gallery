@@ -267,6 +267,15 @@ fun Modifier.bouncyClickable(
     onClick: () -> Unit
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
+    // Some album cards deliberately have no press scaling. Their pointer
+    // events should not recompose a card or start a spring on the tap frame.
+    if (pressedScale == 1f) return graphicsLayer { }.combinedClickable(
+        enabled = enabled,
+        interactionSource = interactionSource,
+        indication = null,
+        onLongClick = onLongClick,
+        onClick = onClick
+    )
     val isPressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,

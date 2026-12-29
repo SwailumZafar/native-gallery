@@ -6,6 +6,24 @@ import org.junit.Test
 import androidx.lifecycle.SavedStateHandle
 
 class GalleryNavigationViewModelTest {
+    @Test fun backPersistsImmediatelyAndOnlyTheMatchingAlbumStaysMountedUntilLanding() {
+        val vm = GalleryNavigationViewModel()
+        vm.openAlbumDetail("camera")
+        val page = vm.uiState.value
+        vm.closeAlbumDetail()
+        val grid = vm.uiState.value
+        assertEquals(GalleryDestination.Main, grid.destination)
+        assertEquals(page, grid.duringAlbumReturn("camera"))
+        assertEquals(grid, grid.duringAlbumReturn("other"))
+        assertEquals(grid, grid.duringAlbumReturn(null))
+        val locked = grid.copy(destination = GalleryDestination.LockedMedia)
+        assertEquals(locked, locked.duringAlbumReturn("camera"))
+        vm.clearSelectedAlbum()
+        val landed = vm.uiState.value
+        assertEquals(landed, landed.duringAlbumReturn("camera"))
+        assertNull(landed.selectedAlbumId)
+    }
+
     @Test fun timedOutCoverRestoresTappedAlbumAndDoesNotWriteTwice() {
         val writes = mutableListOf<GalleryLocation>()
         val navigation = GalleryNavigationViewModel(persistLocation = { writes += it })
