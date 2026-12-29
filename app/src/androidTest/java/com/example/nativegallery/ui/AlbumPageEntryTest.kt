@@ -1,5 +1,17 @@
 package com.example.nativegallery.ui
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
+import com.example.nativegallery.model.Album
+import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.MediaType
+import com.example.nativegallery.ui.theme.GalleryTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +24,64 @@ import org.junit.Test
 class AlbumPageEntryTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun springRevealsTheCompleteGridEvenAfterASlowFrame() = checkCoveredGrid(true)
+
+    @Test fun normalOpeningRevealsTheCompleteGridEvenAfterASlowFrame() = checkCoveredGrid(false)
+
+    @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+    private fun checkCoveredGrid(classic: Boolean) {
+        val album = Album("fixture", "Sample", 100, emptyList())
+        val items = List(100) { MediaItem("item-$it", album.id, MediaType.Photo, "Item $it", "") }
+        val opening = AlbumTransitionSpec(1, album, Rect(0f, 0f, 100f, 100f),
+            12f, AlbumTransitionMode.Opening, classicAnimation = classic,
+            previewBitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888))
+        // The page is composed after the first cover frame, not at rest.
+        runBlocking { opening.motion.progress.snapTo(.02f) }
+        val current = mutableStateOf(opening)
+        lateinit var state: LazyListState
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                GalleryTheme {
+                    state = rememberLazyListState()
+                    AlbumDetailScreen(
+                        album, items, PaddingValues(0.dp), state, onBack = {},
+                        gridMode = AlbumDetailGridMode.Compact, onGridModeChange = {},
+                        sortMode = AlbumDetailSortMode.Newest, onSortModeChange = {},
+                        deferInteractiveRows = true,
+                        openingRowLimit = rememberAlbumOpeningRowLimit(current.value, 400f),
+                        onMediaClick = { _, _, _, _ -> }
+                    )
+                }
+            }
+            fun rowCount() = composeRule.runOnIdle { state.layoutInfo.totalItemsCount }
+            assertTrue("Covered grid should not measure all rows immediately", rowCount() < 25)
+            composeRule.mainClock.advanceTimeByFrame()
+            assertTrue("First batch should be small", rowCount() in 1..6)
+            // Jump past the cover fade before the scheduled batches finish.
+            runBlocking { opening.motion.progress.snapTo(.35f) }
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals(25, rowCount())
+            composeRule.runOnIdle { current.value = opening.copy(key = 2, mode = AlbumTransitionMode.Closing) }
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals(25, rowCount())
+            composeRule.runOnIdle { assertEquals(0, state.firstVisibleItemIndex) }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun uncoveredAlbumNeverStartsWithAMissingViewport() {
+        val album = Album("fixture", "Sample", 10, emptyList())
+        val spec = AlbumTransitionSpec(1, album, Rect(0f, 0f, 100f, 100f), 12f, AlbumTransitionMode.Opening)
+        var firstLimit: Int? = null
+        composeRule.setContent {
+            val limit = rememberAlbumOpeningRowLimit(spec, 400f).value
+            SideEffect { if (firstLimit == null) firstLimit = limit }
+        }
+        composeRule.runOnIdle { assertEquals(Int.MAX_VALUE, firstLimit) }
+    }
 
     @Test fun aCapturedCoverGetsMovingFramesBeforeTheGridIsMounted() {
         composeRule.mainClock.autoAdvance = false

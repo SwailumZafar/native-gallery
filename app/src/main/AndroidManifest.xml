@@ -29,6 +29,14 @@
         android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Match the settings intent checked by MediaManagementAccessRepository. -->
+    <queries>
+        <intent>
+            <action android:name="android.settings.REQUEST_MANAGE_MEDIA" />
+            <data android:scheme="package" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

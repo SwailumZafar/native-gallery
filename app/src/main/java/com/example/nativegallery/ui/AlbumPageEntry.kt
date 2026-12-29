@@ -3,8 +3,11 @@ package com.example.nativegallery.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 
 /** Submit the moving captured cover before composing a new album's grid. */
@@ -20,4 +23,38 @@ internal fun rememberAlbumPageReady(albumId: String, deferNewPage: Boolean): Sta
         }
     }
     return ready
+}
+
+/** Only a fully covered new page can spread its first measure across frames.
+ * The first exposed frame, a reversal, or losing the source immediately lifts
+ * the limit. The existing page and its scroll position survive later closes. */
+@Composable
+internal fun rememberAlbumOpeningRowLimit(
+    transition: AlbumTransitionSpec?,
+    rootWidth: Float
+): State<Int> {
+    // The cover gets a frame before the page, so the spring may already have
+    // left zero. Gate on what is actually drawn, not on the animation start.
+    val budget = remember { mutableIntStateOf(if (transition.coversGrid(rootWidth)) 0 else Int.MAX_VALUE) }
+    LaunchedEffect(Unit) {
+        if (budget.intValue == Int.MAX_VALUE) return@LaunchedEffect
+        for (rows in intArrayOf(3, 6, Int.MAX_VALUE)) {
+            withFrameNanos { }
+            budget.intValue = rows
+        }
+    }
+    return remember(transition, rootWidth) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val rows = budget.intValue
+            if (rows < Int.MAX_VALUE && transition.coversGrid(rootWidth)) rows else Int.MAX_VALUE
+        }
+    }
+}
+
+private fun AlbumTransitionSpec?.coversGrid(rootWidth: Float): Boolean {
+    if (this == null || mode != AlbumTransitionMode.Opening ||
+        (source?.available != true && previewBitmap?.isRecycled != false)) return false
+    val fraction = motion.progress.value
+    if (classicAnimation) return fraction <= ClassicPageRevealStart
+    return albumCoverAlpha(tileBounds, fraction, rootWidth, smoothPacing = true, centerCover = centerCover) == 1f
 }

@@ -39,7 +39,7 @@ import com.example.nativegallery.ui.components.ImageLoadQuality
 import com.example.nativegallery.ui.components.loadPersistedThumbnail
 import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
 import com.example.nativegallery.ui.components.mediaThumbnailIsVideo
-import com.example.nativegallery.ui.components.thumbnailCacheIdentityUri
+import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
 import com.example.nativegallery.ui.components.knownVideoDurationMillis
 import com.example.nativegallery.ui.components.videoDurationLabel
 import kotlin.math.roundToInt
@@ -68,23 +68,19 @@ internal fun rememberAlbumRowInteractive(deferred: Boolean, row: Int, firstVisib
 @Composable
 internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
-    val cacheUris = remember(mediaItems) {
-        mediaItems.map { item ->
-            item.contentUri?.let { uri ->
-                thumbnailCacheIdentityUri(uri, mediaThumbnailIsVideo(item), mediaThumbnailCacheRevision(item))
-            }
-        }
-    }
+    val cacheUris = remember(mediaItems) { mediaItems.map(::mediaThumbnailCacheUri) }
     val images = remember(cacheUris) {
         cacheUris.map { uri ->
             uri?.let { ThumbnailMemoryCache.getNearest(it, 384) }?.takeUnless { it.isRecycled }?.asImageBitmap()
         }.toMutableStateList()
     }
-    LaunchedEffect(cacheUris) {
+    val missing = remember(cacheUris) { images.indices.filter { images[it] == null && cacheUris[it] != null } }
+    if (missing.isNotEmpty()) LaunchedEffect(cacheUris) {
         // Publish each tile as soon as it is ready. The shared disk reader bounds concurrency.
-        mediaItems.forEachIndexed { index, item ->
-            val uri = item.contentUri ?: return@forEachIndexed
-            if (images[index] == null) launch {
+        for (index in missing) {
+            val item = mediaItems[index]
+            val uri = item.contentUri ?: continue
+            launch {
                 val bitmap = loadPersistedThumbnail(context, uri, 384, ImageLoadQuality.Thumbnail,
                     mediaThumbnailIsVideo(item), mediaThumbnailCacheRevision(item)) ?: return@launch
                 images[index] = bitmap.asImageBitmap()
@@ -96,26 +92,28 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
     // the first moving frame stalls the spring, even when every poster is in RAM.
     val density = LocalDensity.current
     val badges = remember(mediaItems, density) {
-        mediaItems.map { item ->
-            if (!item.isVideo || item.contentUri == null) null
-            else with(density) {
+        if (mediaItems.none { it.isVideo && it.contentUri != null }) emptyList() else with(density) {
+            // Paint, font metrics and the play triangle are identical throughout a row.
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = 9.sp.toPx()
+            }
+            val height = maxOf(17.dp.toPx(), 4.dp.toPx() + 11.sp.toPx())
+            val baseline = (height - paint.ascent() - paint.descent()) / 2
+            val arrow = Path().apply {
+                moveTo(9.5.dp.toPx(), height / 2 - 4.dp.toPx())
+                lineTo(15.5.dp.toPx(), height / 2)
+                lineTo(9.5.dp.toPx(), height / 2 + 4.dp.toPx())
+                close()
+            }
+            mediaItems.map { item ->
+                if (!item.isVideo || item.contentUri == null) return@map null
                 val label = videoDurationLabel(item, knownVideoDurationMillis(item))
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = 9.sp.toPx()
-                }
                 val width = if (label.isEmpty()) 23.dp.toPx() else 25.dp.toPx() + paint.measureText(label)
-                val height = maxOf(17.dp.toPx(), 4.dp.toPx() + 11.sp.toPx())
                 val background = Path().apply {
                     addRoundRect(RoundRect(0f, 0f, width, height, topRightCornerRadius = CornerRadius(8.dp.toPx())))
                 }
-                val arrow = Path().apply {
-                    moveTo(9.5.dp.toPx(), height / 2 - 4.dp.toPx())
-                    lineTo(15.5.dp.toPx(), height / 2)
-                    lineTo(9.5.dp.toPx(), height / 2 + 4.dp.toPx())
-                    close()
-                }
-                OpeningBadge(label, paint, background, arrow, height, (height - paint.ascent() - paint.descent()) / 2)
+                OpeningBadge(label, paint, background, arrow, height, baseline)
             }
         }
     }
@@ -151,7 +149,7 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
                     filterQuality = FilterQuality.Low
                 )
             }
-            badges[index]?.let { badge ->
+            badges.getOrNull(index)?.let { badge ->
                 translate(left.toFloat(), cell - badge.height) {
                     drawPath(badge.background, Color.Black.copy(alpha = .42f))
                     drawPath(badge.arrow, Color.White)

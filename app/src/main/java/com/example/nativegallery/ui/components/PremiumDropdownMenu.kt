@@ -345,9 +345,9 @@ fun PremiumOverflowButton(
         ) {
             Canvas(Modifier.size(if (overMedia) 20.dp else 22.dp).semantics { this.contentDescription = contentDescription }) {
                 val p = iconFlight.value
-                repeat(3) { i -> drawCircle(resolvedTint.copy(alpha = (1f - p).coerceIn(0f, 1f)), 1.8.dp.toPx(),
+                repeat(3) { i -> drawCircle(resolvedTint.copy(alpha = resolvedTint.alpha * (1f - p).coerceIn(0f, 1f)), 1.8.dp.toPx(),
                     Offset(center.x + p * (i - 1) * 4.dp.toPx(), center.y + (i - 1) * 5.5.dp.toPx() + p * 5.dp.toPx())) }
-                val closeColor = resolvedTint.copy(alpha = ((p - .45f) / .55f).coerceIn(0f, 1f))
+                val closeColor = resolvedTint.copy(alpha = resolvedTint.alpha * ((p - .45f) / .55f).coerceIn(0f, 1f))
                 val radius = 4.5.dp.toPx() * p.coerceIn(0f, 1f)
                 drawLine(closeColor, center - Offset(radius, radius), center + Offset(radius, radius), 1.7.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
                 drawLine(closeColor, center + Offset(-radius, radius), center + Offset(radius, -radius), 1.7.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)

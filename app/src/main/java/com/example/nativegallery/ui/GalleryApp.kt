@@ -41,6 +41,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -686,13 +687,13 @@ fun GalleryApp(
         NavigationScrollVisibility(with(scrollDensity) { 40.dp.toPx() }, with(scrollDensity) { 24.dp.toPx() })
     }
     val canScrollNavigation by rememberUpdatedState(destination == GalleryDestination.Main &&
-        albumTransition == null && !albumClosePreparing && selectedTab != GalleryTab.Menu && !viewerVisible)
+        selectedTab != GalleryTab.Menu && !viewerVisible)
     val currentNavigationList by rememberUpdatedState<androidx.compose.foundation.gestures.ScrollableState>(
         if (selectedTab == GalleryTab.Photos) photosListState else albumsListState)
     val navigationScrollConnection = remember(navigationScroll) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (canScrollNavigation) {
+                if (canScrollNavigation && albumTransition == null && !albumClosePreparing) {
                     if (!currentNavigationList.canScrollBackward) {
                         navigationScroll.reset(); bottomNavigationVisible = true
                     }
@@ -1734,32 +1735,31 @@ fun GalleryApp(
             openAlbums()
         }
     }
-    LaunchedEffect(destination, albumTransitionAwaitingDestinationKey) {
-        val awaitingKey = albumTransitionAwaitingDestinationKey
-        if (destination == GalleryDestination.AlbumDetail && awaitingKey >= 0) {
+    // Observe the handoff and timeout outside composition. Changing a motion key
+    // should not recompose the library, viewer and dialogs on the tapping frame.
+    LaunchedEffect(destination) {
+        if (destination != GalleryDestination.AlbumDetail) return@LaunchedEffect
+        snapshotFlow { albumTransitionAwaitingDestinationKey }.collectLatest { awaitingKey ->
+            if (awaitingKey < 0) return@collectLatest
             withFrameNanos { }
             if (albumTransition?.key == awaitingKey) {
                 albumTransition = null
                 albumTransitionCommittedKey = -1
             }
-            albumTransitionAwaitingDestinationKey = -1
+            if (albumTransitionAwaitingDestinationKey == awaitingKey) albumTransitionAwaitingDestinationKey = -1
         }
     }
-    LaunchedEffect(albumTransition?.key) {
-        val watchedTransition = albumTransition ?: return@LaunchedEffect
-        val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-        delay((900L * durationScale.coerceAtLeast(1f)).toLong())
-        if (albumTransition?.key != watchedTransition.key) return@LaunchedEffect
-
-        // A lifecycle interruption must not leave the source album invisible or block every
-        // subsequent album tap. Normal transitions finish long before this safety deadline.
-        albumTransition = null
-        albumTransitionCommittedKey = -1
-        albumTransitionAwaitingDestinationKey = -1
-        if (watchedTransition.mode == AlbumTransitionMode.Opening) {
-            navigationViewModel.showAlbumDetail()
-        } else {
-            navigationViewModel.closeAlbumDetail()
+    LaunchedEffect(navigationViewModel) {
+        snapshotFlow { albumTransition }.collectLatest { watched ->
+            if (watched == null) return@collectLatest
+            val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+            delay((900L * durationScale.coerceAtLeast(1f)).toLong())
+            if (albumTransition?.key != watched.key) return@collectLatest
+            // Interrupted openings have not necessarily stored their album id yet.
+            navigationViewModel.recoverAlbumTransition(watched.album.id, watched.mode == AlbumTransitionMode.Opening)
+            albumTransition = null
+            albumTransitionCommittedKey = -1
+            albumTransitionAwaitingDestinationKey = -1
         }
     }
 
@@ -2786,11 +2786,13 @@ fun GalleryApp(
         }
     }
 
-    val navigationTransitionIdle = albumTransition == null &&
-        pendingMediaOpenKey == null &&
-        mediaOpenTransition == null &&
-        mediaCloseTransition == null
-    val backAction = resolveGalleryBackAction(
+    val mediaTransitionIdle by remember {
+        derivedStateOf { pendingMediaOpenKey == null && mediaOpenTransition == null && mediaCloseTransition == null }
+    }
+    val navigationTransitionIdle by remember {
+        derivedStateOf { albumTransition == null && mediaTransitionIdle }
+    }
+    fun backAction() = resolveGalleryBackAction(
         destination = destination,
         selectedTab = selectedTab,
         viewerVisible = viewerVisible && viewerMediaItem != null,
@@ -2801,7 +2803,6 @@ fun GalleryApp(
         mediaTransitionCanCancel = pendingMediaOpenKey != null || mediaOpenTransition != null,
         hasSelection = selectedMediaIds.isNotEmpty()
     )
-    val currentBackAction by rememberUpdatedState(backAction)
 
     fun performGalleryBack(action: GalleryBackAction) {
         when (action) {
@@ -2855,11 +2856,11 @@ fun GalleryApp(
     // A canceled edge gesture must not mutate the scene or rebuild the large grids.
     // Android owns its edge indicator; the app starts its return motion on commit.
     val photoReviewHandlesBack = destination == GalleryDestination.PhotoReview && !viewerVisible && navigationTransitionIdle
-    BackHandler(enabled = !photoReviewHandlesBack && (backAction != GalleryBackAction.System || (peopleGridOpen && destination == GalleryDestination.Main))) {
-        if (currentBackAction == GalleryBackAction.System && peopleGridOpen) {
+    GalleryBackHandler(::backAction, photoReviewHandlesBack, peopleGridOpen && destination == GalleryDestination.Main) { action ->
+        if (action == GalleryBackAction.System && peopleGridOpen) {
             showAllPeople = false
         } else {
-            performGalleryBack(currentBackAction)
+            performGalleryBack(action)
         }
     }
     val mediaAccessNotice: (@Composable () -> Unit)? = when {
@@ -2990,6 +2991,9 @@ fun GalleryApp(
                             GalleryBottomBar(
                                 selectedTab = selectedTab,
                                 pager = mainPagerState,
+                                crossingScope = sharedTransitionScope.takeIf {
+                                    springAtBar != null && bottomNavigationVisible && !peopleGridOpen
+                                },
                                 visible = shouldShowBottomBar && bottomNavigationVisible,
                                 albumMotionVisibility = if (!bottomNavigationVisible || peopleGridOpen) null
                                 else if (springAtBar != null) {
@@ -3014,7 +3018,13 @@ fun GalleryApp(
                         ) {
                             // Retain the real tab pages across folder/overlay visits. Recreating all
                             // three grids on every return competes with the closing hero animation.
-                            val destinationTransition = updateTransition(destination, label = "gallery navigation")
+                            // AlbumDetail has its own full-screen layer. Animating two empty
+                            // scaffold destinations also ran a second transition and disposal
+                            // after the cover landed, even with the same AnimatedContent key.
+                            val overlayDestination = if (destination == GalleryDestination.AlbumDetail) {
+                                GalleryDestination.Main
+                            } else destination
+                            val destinationTransition = updateTransition(overlayDestination, label = "gallery navigation")
                             val transitionActiveNow = destinationTransition.isRunning ||
                                 destinationTransition.currentState != destinationTransition.targetState
                             SideEffect {
@@ -3042,15 +3052,11 @@ fun GalleryApp(
                                     peopleGridOpen ||
                                     transitionActiveNow
                             )
-                            val albumNavigation = destinationTransition.currentState == GalleryDestination.AlbumDetail ||
-                                destinationTransition.targetState == GalleryDestination.AlbumDetail
-                            val useAlbumHero = albumNavigation && albumTransition != null
                             val reviewTransition = destinationTransition.currentState == GalleryDestination.PhotoReview ||
                                 destinationTransition.targetState == GalleryDestination.PhotoReview
                             val mainAlpha = destinationTransition.animateFloat(
                                 transitionSpec = {
                                     when {
-                                        useAlbumHero -> snap()
                                         targetState == GalleryDestination.Main -> MotionSpecs.AppleSpringSnappy
                                         else -> tween(120)
                                     }
@@ -3059,8 +3065,8 @@ fun GalleryApp(
                             ) { if (it == GalleryDestination.Main) 1f else 0f }
                             val mainOffset = rememberRetainedMainPageOffset(
                                 transition = destinationTransition,
-                                albumNavigation = albumNavigation,
-                                useAlbumHero = useAlbumHero,
+                                albumNavigation = false,
+                                useAlbumHero = false,
                                 rootWidthPx = rootWidthPx
                             )
                             Box(
@@ -3068,8 +3074,12 @@ fun GalleryApp(
                                     .graphicsLayer {
                                         // The moving opaque page reveals the retained screen beneath it.
                                         // Fading both sides together exposes the empty scaffold mid-slide.
-                                        alpha = if (albumClosePreparing || useAlbumHero || reviewTransition) 1f else mainAlpha.value
-                                        translationX = mainOffset.value * size.width / if (albumNavigation) 8f else 10f
+                                        alpha = when {
+                                            albumClosePreparing || reviewTransition -> 1f
+                                            destination == GalleryDestination.AlbumDetail && albumTransition == null -> 0f
+                                            else -> mainAlpha.value
+                                        }
+                                        translationX = mainOffset.value * size.width / 10f
                                     }
                                     .then(
                                         if (destination != GalleryDestination.Main || peopleGridOpen) {
@@ -3104,7 +3114,9 @@ fun GalleryApp(
                                     state = mainPagerState,
                                     modifier = Modifier.fillMaxSize(),
                                     beyondViewportPageCount = if (navigationPagesWarmed) 2 else 0,
-                                    userScrollEnabled = destination == GalleryDestination.Main && navigationTransitionIdle && !peopleGridOpen,
+                                    // The full-screen cover consumes pointer input while it
+                                    // moves. Avoid restarting all pager gestures on the tap.
+                                    userScrollEnabled = destination == GalleryDestination.Main && mediaTransitionIdle && !peopleGridOpen,
                                     flingBehavior = tabFlingBehavior,
                                     key = { page -> pageToGalleryTab(page).name }
                                 ) { page ->
@@ -3353,30 +3365,9 @@ fun GalleryApp(
                             destinationTransition.AnimatedContent(
                                 modifier = Modifier.fillMaxSize(),
                                 transitionSpec = {
-                                    val usesAlbumHero = initialState == GalleryDestination.AlbumDetail ||
-                                        targetState == GalleryDestination.AlbumDetail
                                     when {
                                         targetState == GalleryDestination.PhotoEditor && editorEntryBitmap != null -> {
                                             fadeIn(tween(180)) togetherWith fadeOut(tween(100))
-                                        }
-                                        usesAlbumHero -> {
-                                            if (albumTransition != null) {
-                                                EnterTransition.None togetherWith ExitTransition.None
-                                            } else {
-                                                (
-                                                    fadeIn(animationSpec = MotionSpecs.AppleSpringSnappy) +
-                                                        slideInHorizontally(
-                                                            animationSpec = MotionSpecs.AppleSpringSheetOffset,
-                                                            initialOffsetX = { if (targetState == GalleryDestination.AlbumDetail) it / 8 else -it / 8 }
-                                                        )
-                                                ) togetherWith (
-                                                    fadeOut(animationSpec = tween(120)) +
-                                                        slideOutHorizontally(
-                                                            animationSpec = MotionSpecs.AppleSpringSheetOffset,
-                                                            targetOffsetX = { if (targetState == GalleryDestination.AlbumDetail) -it / 8 else it / 8 }
-                                                        )
-                                                )
-                                            }
                                         }
                                         targetState == GalleryDestination.LockedMedia || initialState == GalleryDestination.LockedMedia -> {
                                             if (targetState == GalleryDestination.LockedMedia) {
@@ -3436,10 +3427,7 @@ fun GalleryApp(
                                             )
                                         }
                                     }
-                                },
-                                // Both routes display the same empty overlay. Preserve its
-                                // composition while the separate album layer moves.
-                                contentKey = { if (it == GalleryDestination.AlbumDetail) GalleryDestination.Main else it }
+                                }
                             ) { animatedDestination ->
                                 val openingEditorPhoto = editorEntryBitmap?.takeUnless { it.isRecycled }
                                 if (destinationTransition.targetState == GalleryDestination.PhotoEditor &&
@@ -3793,13 +3781,10 @@ fun GalleryApp(
                     }
                 )
 
-                PositionAwareAlbumTransitionOverlay(
-                    transition = albumTransition,
+                AlbumTransitionHost(
+                    current = { albumTransition },
+                    committedKey = { albumTransitionCommittedKey },
                     settledAlbum = selectedAlbum.takeIf { destination == GalleryDestination.AlbumDetail },
-                    committed = albumTransition?.let {
-                        it.mode != AlbumTransitionMode.Opening ||
-                            albumTransitionCommittedKey == it.key
-                    } == true,
                     rootWidthPx = rootWidthPx,
                     rootHeightPx = rootHeightPx,
                     rootBoundsInWindow = transitionRootBoundsInWindow,
@@ -3824,7 +3809,7 @@ fun GalleryApp(
                             }
                         }
                     }
-                ) { pageAlbum ->
+                ) { pageAlbum, moving ->
                     androidx.compose.runtime.key(pageAlbum.id) {
                         AlbumDetailScreen(
                             album = pageAlbum,
@@ -3840,7 +3825,8 @@ fun GalleryApp(
                             sharedBoundsTransform = GalleryMediaBoundsTransform,
                             activeSharedElementKey = viewerSharedElementKey ?: mediaOpenTransition?.sharedElementKey,
                             albumEnterProgress = 1f,
-                            deferInteractiveRows = albumTransition != null,
+                            deferInteractiveRows = moving,
+                            openingRowLimit = rememberAlbumOpeningRowLimit(albumTransition, rootWidthPx),
                             gridMode = albumDetailGridModes[pageAlbum.id] ?: defaultAlbumGridMode,
                             onGridModeChange = { gridMode -> albumDetailGridModes[pageAlbum.id] = gridMode },
                             sortMode = albumDetailSortModes[pageAlbum.id] ?: AlbumDetailSortMode.Newest,
@@ -5749,6 +5735,19 @@ private fun appMediaForAlbum(
     }
 }
 
+// Subscribe just this handler to transient Back actions. Resolve again on
+// delivery so an immediate Back reverses the live motion, even between frames.
+@Composable
+private fun GalleryBackHandler(
+    resolve: () -> GalleryBackAction,
+    reviewHandlesBack: Boolean,
+    peopleGridOpen: Boolean,
+    dispatch: (GalleryBackAction) -> Unit
+) {
+    val enabled = !reviewHandlesBack && (resolve() != GalleryBackAction.System || peopleGridOpen)
+    BackHandler(enabled = enabled) { dispatch(resolve()) }
+}
+
 private fun mediaForAlbumFast(
     album: Album,
     visibleMedia: List<MediaItem>,
@@ -5770,6 +5769,29 @@ private fun mediaForAlbum(
     } else {
         mediaItems.filter { it.albumId == album.id }
     }
+}
+
+/** Observe the moving cover here, below the retained pager and its scaffold. */
+@Composable
+internal fun AlbumTransitionHost(
+    current: () -> AlbumTransitionSpec?,
+    committedKey: () -> Int,
+    settledAlbum: Album?,
+    rootWidthPx: Float,
+    rootHeightPx: Float,
+    rootBoundsInWindow: Rect,
+    transitionStyle: FolderTransitionStyle,
+    useClassicAnimation: Boolean,
+    onCommitted: (AlbumTransitionSpec) -> Unit,
+    onFinished: (AlbumTransitionSpec) -> Unit,
+    content: @Composable (Album, Boolean) -> Unit
+) {
+    val motion = current()
+    val committed = motion != null && (motion.mode != AlbumTransitionMode.Opening || committedKey() == motion.key)
+    PositionAwareAlbumTransitionOverlay(
+        motion, settledAlbum, committed, rootWidthPx, rootHeightPx, rootBoundsInWindow,
+        transitionStyle, useClassicAnimation, onCommitted, onFinished
+    ) { album -> content(album, motion != null) }
 }
 
 @Composable
@@ -6343,6 +6365,7 @@ internal fun GalleryBottomBar(
     visible: Boolean,
     pager: androidx.compose.foundation.pager.PagerState? = null,
     albumMotionVisibility: (() -> Float)? = null,
+    crossingScope: SharedTransitionScope? = null,
     onAlbumsLongPress: () -> Unit = {},
     onTabSelected: (GalleryTab) -> Unit
 ) {
@@ -6441,8 +6464,14 @@ internal fun GalleryBottomBar(
         label = "bottomNavPressScale"
     )
 
+    // At rest the pill is above the tile. Keep that draw order when the tile
+    // becomes a moving cover, otherwise its edge slices through the fading pill.
+    // The same layer and hit targets stay in the scaffold throughout a reversal.
+    val barLayer = if (crossingScope == null) Modifier else with(crossingScope) {
+        Modifier.renderInSharedTransitionScopeOverlay(renderInOverlay = { true }, zIndexInOverlay = 1f)
+    }
     Box(
-        modifier = Modifier
+        modifier = barLayer
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(bottom = 4.dp)

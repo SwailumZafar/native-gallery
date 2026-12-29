@@ -298,12 +298,13 @@ fun PhotosScreen(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var cumulativeZoom = 1f
+                    var pinching = false
                     try {
                         var gestureActive = true
                         while (gestureActive) {
                             val event = awaitPointerEvent()
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.size >= 2) {
+                            if (event.changes.count { it.pressed } >= 2) {
+                                pinching = true
                                 val zoomChange = event.calculateZoom()
                                 cumulativeZoom *= zoomChange
                                 val targetScale = (1f + (cumulativeZoom - 1f) * 0.12f)
@@ -331,7 +332,7 @@ fun PhotosScreen(
                             gestureActive = event.changes.any { it.pressed }
                         }
                     } finally {
-                        coroutineScope.launch {
+                        if (pinching) coroutineScope.launch {
                             pinchScaleAnim.animateTo(
                                 targetValue = 1f,
                                 animationSpec = MotionSpecs.AppleSpringPinch
@@ -628,6 +629,8 @@ private fun PicturesHeader(
                         PremiumOverflowButton(
                             expanded = menuExpanded,
                             contentDescription = "Photo options",
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            buttonSize = 48.dp,
                             onClick = { menuExpanded = true }
                         )
                         PremiumDropdownMenu(

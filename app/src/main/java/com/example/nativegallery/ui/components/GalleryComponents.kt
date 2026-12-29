@@ -638,24 +638,23 @@ fun MediaThumbnail(
     }
     val departing = mediaItem.id in com.example.nativegallery.ui.LocalDepartingMediaIds.current
     val arriving = mediaItem.id in com.example.nativegallery.ui.LocalArrivingMediaIds.current
-    val entrance = remember(mediaItem.id) { androidx.compose.animation.core.Animatable(if (arriving) 0f else 1f) }
-    LaunchedEffect(mediaItem.id, arriving) {
-        if (arriving) entrance.animateTo(1f, tween(220)) else entrance.snapTo(1f)
-    }
-    val removal = remember(mediaItem.id) { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(departing) {
-        if (departing) removal.animateTo(0f, tween(180)) else removal.snapTo(1f)
-    }
     val positionedContainer = visibleContainerModifier.animateMediaRefreshPlacement(sharedElementKey ?: mediaItem.id)
-    Box(modifier = if (departing) positionedContainer.graphicsLayer {
-        alpha = removal.value
-        scaleX = 0.82f + removal.value * 0.18f
-        scaleY = scaleX
-    } else if (arriving) positionedContainer.graphicsLayer {
-        alpha = entrance.value
-        scaleX = 0.96f + entrance.value * 0.04f
-        scaleY = scaleX
-    } else positionedContainer) {
+    // Ordinary rows already have their final opacity. Only allocate an animator
+    // and start a coroutine for a tile actually added or removed by a refresh.
+    val transitionModifier = if (departing || arriving) {
+        val fraction = remember(mediaItem.id, departing) {
+            androidx.compose.animation.core.Animatable(if (departing) 1f else 0f)
+        }
+        LaunchedEffect(fraction) {
+            if (departing) fraction.animateTo(0f, tween(180)) else fraction.animateTo(1f, tween(220))
+        }
+        positionedContainer.graphicsLayer {
+            alpha = fraction.value
+            scaleX = if (departing) 0.82f + fraction.value * 0.18f else 0.96f + fraction.value * 0.04f
+            scaleY = scaleX
+        }
+    } else positionedContainer
+    Box(modifier = transitionModifier) {
         GalleryImage(
             imageRes = mediaItem.imageRes,
             imageUri = mediaItem.contentUri,
@@ -877,7 +876,9 @@ fun GalleryImage(
     }
     Box(
         modifier = shapedModifier.background(backgroundColor).then(
-            if (sharpenThumbnail) Modifier.onSizeChanged { renderedSize = it } else Modifier)
+            if (sharpenThumbnail && imageUri != null && !(isVideo && preferMedia3)) {
+                Modifier.onSizeChanged { renderedSize = it }
+            } else Modifier)
     ) {
         replacement?.previous?.takeUnless { it.isRecycled }?.let { previous ->
             Image(previous.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = contentScale, colorFilter = colorFilter)
@@ -1122,8 +1123,10 @@ suspend fun prefetchMediaThumbnails(
     maxItems: Int = 96,
     pinInMemory: Boolean = false,
     videoCacheOnly: Boolean = false
-) {
-    if (mediaItems.isEmpty()) return
+): Unit = withContext(Dispatchers.Default) {
+    // Request construction, RAM hits and pinning must also stay off the frame
+    // thread. Switching only for disk reads left a warm viewport on Main.
+    if (mediaItems.isEmpty()) return@withContext
     val appContext = context.applicationContext
     val sizes = thumbnailSizes
         .filter { it > 0 }
@@ -1145,7 +1148,7 @@ suspend fun prefetchMediaThumbnails(
         }
         .distinct()
         .toList()
-    if (requests.isEmpty()) return
+    if (requests.isEmpty()) return@withContext
 
     GalleryPerformanceMonitor.traceSuspend("Thumbnail prefetch ${mediaItems.size} items") {
         coroutineScope {
@@ -1257,11 +1260,22 @@ private fun rememberContentUriBitmap(
     deferUncachedLoad: State<Boolean>?,
     preferMedia3: Boolean = false
 ): GalleryBitmapResult {
+    if (imageUri == null) return EmptyGalleryBitmap
     val context = LocalContext.current.applicationContext
-    val cacheUri = imageUri?.let { thumbnailCacheIdentityUri(it, isVideo, cacheRevision) }
-    val cacheKey = cacheUri?.let { ThumbnailMemoryCache.key(it, thumbnailSize, loadQuality) }
+    val cacheUri = remember(imageUri, isVideo, cacheRevision) {
+        thumbnailCacheIdentityUri(imageUri, isVideo, cacheRevision)
+    }
+    val cacheKey = remember(cacheUri, thumbnailSize, loadQuality) {
+        ThumbnailMemoryCache.key(cacheUri, thumbnailSize, loadQuality)
+    }
+    // Exact RAM hits are already complete. A job and a second publication per
+    // tile at the album handoff would redraw the grid with the same bitmap.
+    val exact = remember(cacheKey, cachedOnly, allowApproximateCache, deferUncachedLoad) {
+        ThumbnailMemoryCache.get(cacheKey)?.takeUnless { it.isRecycled }
+    }
+    if (exact != null && !exact.isRecycled) return GalleryBitmapResult(exact, true)
     var loadComplete by remember(imageUri, cacheKey, cachedOnly, allowApproximateCache) {
-        mutableStateOf(imageUri == null)
+        mutableStateOf(false)
     }
 
     var bitmap by remember(
@@ -1273,22 +1287,12 @@ private fun rememberContentUriBitmap(
         isVideo,
         cacheRevision
     ) {
-        mutableStateOf(
-            cacheKey?.let { key ->
-                ThumbnailMemoryCache.get(key)?.takeUnless { it.isRecycled }
-            }
-                ?: imageUri
-                    ?.takeIf { allowApproximateCache }
-                    ?.let {
-                        ThumbnailMemoryCache.getNearest(
-                            thumbnailCacheIdentityUri(it, isVideo, cacheRevision),
-                            thumbnailSize,
-                            loadQuality
-                        ) ?: if (loadQuality == ImageLoadQuality.HighQuality) {
-                            ThumbnailMemoryCache.getNearest(it, min(thumbnailSize, 512))
-                        } else null
-                    }
-        )
+        mutableStateOf(if (allowApproximateCache) {
+            ThumbnailMemoryCache.getNearest(cacheUri, thumbnailSize, loadQuality)
+                ?: if (loadQuality == ImageLoadQuality.HighQuality) {
+                    ThumbnailMemoryCache.getNearest(imageUri, min(thumbnailSize, 512))
+                } else null
+        } else null)
     }
 
     LaunchedEffect(
@@ -1302,12 +1306,6 @@ private fun rememberContentUriBitmap(
         preferMedia3,
         deferUncachedLoad
     ) {
-        if (imageUri == null || cacheKey == null) {
-            bitmap = null
-            return@LaunchedEffect
-        }
-        val resolvedCacheUri = cacheUri ?: return@LaunchedEffect
-
         suspend fun loadAndPublish(allowUncached: Boolean) {
             ThumbnailMemoryCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { cachedBitmap ->
                 bitmap = cachedBitmap
@@ -1315,7 +1313,7 @@ private fun rememberContentUriBitmap(
                 return
             }
             if (allowApproximateCache) {
-                ThumbnailMemoryCache.getNearest(resolvedCacheUri, thumbnailSize, loadQuality)?.let { cachedBitmap ->
+                ThumbnailMemoryCache.getNearest(cacheUri, thumbnailSize, loadQuality)?.let { cachedBitmap ->
                     if (bitmap == null) bitmap = cachedBitmap
                 }
             }
@@ -1370,6 +1368,7 @@ private fun rememberContentUriBitmap(
 }
 
 private data class GalleryBitmapResult(val bitmap: Bitmap?, val loadComplete: Boolean)
+private val EmptyGalleryBitmap = GalleryBitmapResult(null, true)
 
 private val thumbnailDiskReadSemaphore = Semaphore(4)
 

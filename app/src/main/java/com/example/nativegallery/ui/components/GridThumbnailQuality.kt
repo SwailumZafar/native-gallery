@@ -45,12 +45,18 @@ internal fun gridVideoThumbnailSize(width: Int, height: Int, previewSize: Int): 
 internal fun rememberGridVideoThumbnailSize(uri: Uri?, revision: String?, width: Int, height: Int, previewSize: Int): Int {
     var requested by remember(uri, revision, previewSize) { mutableIntStateOf(previewSize) }
     val scrolling = LocalGridScrolling.current
-    LaunchedEffect(uri, revision, width, height, previewSize, scrolling) {
-        if (uri == null || width <= 0 || height <= 0) return@LaunchedEffect
+    if (uri == null || width <= 0 || height <= 0) return requested
+    val target = gridVideoThumbnailSize(width, height, previewSize)
+    if (requested >= target) return requested
+    LaunchedEffect(uri, revision, target, scrolling) {
         snapshotFlow { scrolling.value }.collectLatest { moving ->
             if (!moving) {
-                delay(180L)
-                requested = max(requested, gridVideoThumbnailSize(width, height, previewSize))
+                // Reuse an existing sharp poster while its row is being activated.
+                // Keep the idle delay only for work that may need disk or a decoder.
+                val identity = thumbnailCacheIdentityUri(uri, isVideo = true, cacheRevision = revision)
+                val cached = ThumbnailMemoryCache.get(ThumbnailMemoryCache.key(identity, target))
+                if (cached == null || cached.isRecycled) delay(180L)
+                requested = max(requested, target)
             }
         }
     }

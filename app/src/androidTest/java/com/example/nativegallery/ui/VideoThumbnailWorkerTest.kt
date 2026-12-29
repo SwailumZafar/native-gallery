@@ -14,6 +14,11 @@ import com.example.nativegallery.ui.components.VideoPosterBackend
 import com.example.nativegallery.ui.components.DisplayedBitmapCache
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import com.example.nativegallery.ui.components.thumbnailCacheIdentityUri
+import com.example.nativegallery.ui.components.gridVideoThumbnailSize
+import com.example.nativegallery.ui.components.rememberGridVideoThumbnailSize
+import com.example.nativegallery.ui.components.LocalGridScrolling
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.ui.components.VideoThumbnailDecoder
 import com.example.nativegallery.ui.components.VideoThumbnailDecoderHost
@@ -46,6 +51,37 @@ import java.io.File
 class VideoThumbnailWorkerTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun onlyAnIdleRowWithTheCorrectRevisionCanSkipThePosterDelay() {
+        val uri = Uri.parse("content://test/ready-${System.nanoTime()}")
+        val revision = mutableStateOf("first")
+        val moving = mutableStateOf(true)
+        val target = gridVideoThumbnailSize(320, 320, 384)
+        val key = ThumbnailMemoryCache.key(thumbnailCacheIdentityUri(uri, true, "first"), target)
+        ThumbnailMemoryCache.put(key, Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888))
+        var size = 0
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(LocalGridScrolling provides moving) {
+                    size = rememberGridVideoThumbnailSize(uri, revision.value, 320, 320, 384)
+                }
+            }
+            fun checkAfter(ms: Long, expected: Int) {
+                composeRule.mainClock.advanceTimeBy(ms)
+                composeRule.runOnIdle { org.junit.Assert.assertEquals(expected, size) }
+            }
+            checkAfter(240, 384)
+            composeRule.runOnIdle { moving.value = false }
+            checkAfter(64, target)
+            composeRule.runOnIdle { revision.value = "replacement" }
+            checkAfter(64, 384)
+            checkAfter(240, target)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+            ThumbnailMemoryCache.remove(key)
+        }
+    }
 
     @Test fun openingCanvasAndGridShareOneDiskDecode(): Unit = runBlocking {
         val key = ThumbnailMemoryCache.key(Uri.parse("content://test/shared-${System.nanoTime()}"), 384)

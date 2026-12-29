@@ -78,6 +78,7 @@ class HeroPacingInstrumentedTest {
         val album = Album("synthetic-hero-pacing", "Test album", 12, emptyList())
         val motion = AlbumTransitionMotion(true)
         var transition by mutableStateOf<AlbumTransitionSpec?>(null)
+        var committedKey by mutableStateOf(-1)
         var settled by mutableStateOf(false)
         var visible by mutableStateOf(true)
         var initial: AlbumTransitionSpec? = null
@@ -100,20 +101,21 @@ class HeroPacingInstrumentedTest {
                         }.background(Color(0xFFE9E4EF)).testTag("synthetic-hero-root")) {
                             if (transition == null && !settled) Box(Modifier.offset(tile.left.dp, tile.top.dp)
                                 .size(tile.width.dp, tile.height.dp).background(Color(0xFFD35748)))
-                            PositionAwareAlbumTransitionOverlay(
-                                transition = transition,
+                            AlbumTransitionHost(
+                                current = { transition },
                                 settledAlbum = album.takeIf { settled },
-                                committed = true,
+                                committedKey = { committedKey },
+                                useClassicAnimation = false,
                                 rootWidthPx = width,
                                 rootHeightPx = height,
                                 rootBoundsInWindow = Rect(0f, 0f, width, height),
                                 transitionStyle = if (fast) FolderTransitionStyle.Fast else FolderTransitionStyle.Normal,
-                                onCommitted = {},
+                                onCommitted = { committedKey = it.key },
                                 onFinished = {
                                     settled = it.mode == AlbumTransitionMode.Opening
                                     transition = null
                                 }
-                            ) {
+                            ) { _, _ ->
                                 Canvas(Modifier.fillMaxSize()) {
                                     drawRect(Color.White)
                                     drawRect(Color(0xFF564478), Offset(size.width * 0.08f, size.height * 0.06f),
@@ -150,6 +152,8 @@ class HeroPacingInstrumentedTest {
             composeRule.mainClock.advanceTimeBy(ceil(openingDuration / 16.0).toLong() * 16 + 16 - elapsed)
             composeRule.waitForIdle()
             assertEquals(1f, motion.progress.value, 0f)
+            assertEquals(1, committedKey)
+            assertTrue(settled && transition == null)
             if (captureFrames) saveFrame("$style-open-end")
 
             composeRule.runOnIdle {

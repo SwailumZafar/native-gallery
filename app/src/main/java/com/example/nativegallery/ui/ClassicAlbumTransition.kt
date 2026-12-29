@@ -52,6 +52,8 @@ private data class ClassicAlbumClip(val bounds: Rect, val radius: Float) : Shape
         Outline.Rounded(RoundRect(bounds, CornerRadius(radius)))
 }
 
+internal const val ClassicPageRevealStart = 0.08f
+
 /** Historical geometry retained on a layer so animating the mask never redraws the grid. */
 internal fun Modifier.classicAlbumPageLayer(
     source: Rect,
@@ -69,7 +71,7 @@ internal fun Modifier.classicAlbumPageLayer(
     translationY = bounds.center.y - height / 2f
     scaleX = lerp(0.88f, 1f, fraction)
     scaleY = scaleX
-    alpha = GalleryMotion.smoothstep(0.08f, 0.70f, fraction)
+    alpha = GalleryMotion.smoothstep(ClassicPageRevealStart, 0.70f, fraction)
     compositingStrategy = CompositingStrategy.ModulateAlpha
     shadowElevation = 18.dp.toPx() * lift
     cameraDistance = 16f * density

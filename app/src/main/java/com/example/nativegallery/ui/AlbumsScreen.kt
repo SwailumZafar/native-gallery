@@ -615,12 +615,13 @@ fun AlbumsScreen(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var cumulativeZoom = 1f
+                    var pinching = false
                     try {
                         var gestureActive = true
                         while (gestureActive) {
                             val event = awaitPointerEvent()
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.size >= 2) {
+                            if (event.changes.count { it.pressed } >= 2) {
+                                pinching = true
                                 val zoomChange = event.calculateZoom()
                                 cumulativeZoom *= zoomChange
                                 val targetScale = (1f + (cumulativeZoom - 1f) * 0.12f).coerceIn(0.95f, 1.05f)
@@ -647,7 +648,7 @@ fun AlbumsScreen(
                             gestureActive = event.changes.any { it.pressed }
                         }
                     } finally {
-                        reorderScope.launch {
+                        if (pinching) reorderScope.launch {
                             pinchScaleAnim.animateTo(
                                 targetValue = 1f,
                                 animationSpec = MotionSpecs.AppleSpringPinch
@@ -730,6 +731,8 @@ fun AlbumsScreen(
                     PremiumOverflowButton(
                         expanded = overflowExpanded,
                         contentDescription = "Album options",
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        buttonSize = 48.dp,
                         onClick = { overflowExpanded = true }
                     )
                     PremiumDropdownMenu(
@@ -1487,6 +1490,7 @@ fun AlbumDetailScreen(
     activeSharedElementKey: Any? = null,
     albumEnterProgress: Float = 1f,
     deferInteractiveRows: Boolean = false,
+    openingRowLimit: State<Int>? = null,
     gridMode: AlbumDetailGridMode,
     onGridModeChange: (AlbumDetailGridMode) -> Unit,
     sortMode: AlbumDetailSortMode,
@@ -1514,8 +1518,8 @@ fun AlbumDetailScreen(
         sortAlbumMedia(mediaItems, sortMode)
     }
     val columns = (gridMode.columns + columnBoost.coerceAtLeast(0)).coerceIn(1, 10)
-    val refreshRowStarts = remember(sortedMediaItems, columns) {
-        sortedMediaItems.indices.step(columns).toList()
+    val refreshRowStarts = remember(sortedMediaItems.size, columns) {
+        AlbumRowStarts(sortedMediaItems.size, columns)
     }
     PreserveMediaRefreshAnchor(sortedMediaItems, refreshRowStarts, listState,
         Triple(album.id, sortMode, columns)) { id ->
@@ -1585,7 +1589,9 @@ fun AlbumDetailScreen(
                 with(densityForViewerReturn) { contentPadding.calculateBottomPadding().roundToPx() })
         }
     }
-    PrefetchMediaGrid(sortedMediaItems, listState, columns)
+    // The opening animation already warms its exact viewport. Start speculative
+    // reads only after the page takes over, without duplicating the opening batch.
+    if (!deferInteractiveRows) PrefetchMediaGrid(sortedMediaItems, listState, columns)
     val revealProgress = albumEnterProgress.coerceIn(0f, 1f)
     val gridTopPadding = galleryHeaderTop() + 102.dp
     val gridTopInsetPx = with(LocalDensity.current) { gridTopPadding.toPx() }
@@ -1606,12 +1612,13 @@ fun AlbumDetailScreen(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var cumulativeZoom = 1f
+                    var pinching = false
                     try {
                         var gestureActive = true
                         while (gestureActive) {
                             val event = awaitPointerEvent()
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.size >= 2) {
+                            if (event.changes.count { it.pressed } >= 2) {
+                                pinching = true
                                 val zoomChange = event.calculateZoom()
                                 cumulativeZoom *= zoomChange
                                 val targetScale = (1f + (cumulativeZoom - 1f) * 0.12f)
@@ -1640,7 +1647,7 @@ fun AlbumDetailScreen(
                             gestureActive = event.changes.any { it.pressed }
                         }
                     } finally {
-                        coroutineScope.launch {
+                        if (pinching) coroutineScope.launch {
                             pinchScaleAnim.animateTo(
                                 targetValue = 1f,
                                 animationSpec = MotionSpecs.AppleSpringPinch
@@ -1690,6 +1697,7 @@ fun AlbumDetailScreen(
                 albumDetailRows(
                     mediaItems = sortedMediaItems,
                     columns = columns,
+                    rowLimit = openingRowLimit?.value ?: Int.MAX_VALUE,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
                     sharedBoundsTransform = sharedBoundsTransform,
@@ -1735,7 +1743,7 @@ fun AlbumDetailScreen(
                 modifier = Modifier.padding(start = 10.dp, top = galleryHeaderTop(), end = 10.dp, bottom = 14.dp)
             )
         }
-        if (selectedMediaIds.isEmpty() && sortedMediaItems.isNotEmpty()) {
+        if (!deferInteractiveRows && selectedMediaIds.isEmpty() && sortedMediaItems.isNotEmpty()) {
             GalleryFastScroller(
                 listState = listState,
                 modifier = Modifier
@@ -1843,6 +1851,8 @@ private fun AlbumDetailHeader(
                     PremiumOverflowButton(
                         expanded = menuExpanded,
                         contentDescription = "Album options",
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        buttonSize = 48.dp,
                         onClick = { menuExpanded = true }
                     )
                     PremiumDropdownMenu(
@@ -1940,9 +1950,21 @@ private fun AlbumSelectionToolbar(
         modifier = modifier
     )
 }
+
+/** Refresh anchoring reads a single row. Never allocate an index for every
+ * row in a large album while its cover is expanding. */
+internal class AlbumRowStarts(itemCount: Int, private val columns: Int) : AbstractList<Int>() {
+    override val size = if (itemCount == 0) 0 else 1 + (itemCount - 1) / columns
+    override fun get(index: Int): Int {
+        if (index !in indices) throw IndexOutOfBoundsException("Album row $index of $size")
+        return index * columns
+    }
+}
+
 private fun LazyListScope.albumDetailRows(
     mediaItems: List<MediaItem>,
     columns: Int,
+    rowLimit: Int,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedBoundsTransform: BoundsTransform? = null,
@@ -1961,7 +1983,7 @@ private fun LazyListScope.albumDetailRows(
     val spacing = 1.dp
     val rowCount = (mediaItems.size + columns - 1) / columns
     items(
-        count = rowCount,
+        count = minOf(rowCount, rowLimit),
         key = { rowIndex -> "album-detail-row-$columns-$rowIndex" },
         contentType = { "album-media-row" }
     ) { rowIndex ->
@@ -1969,17 +1991,18 @@ private fun LazyListScope.albumDetailRows(
         val rowItems = remember(mediaItems, startIndex, columns) {
             mediaItems.subList(startIndex, minOf(startIndex + columns, mediaItems.size))
         }
-        Box(
+        val interactive by rememberAlbumRowInteractive(deferInteractiveRows, rowIndex) { listState.firstVisibleItemIndex }
+        if (!interactive) {
+            // No placement animation is needed for a single cached canvas.
+            AlbumOpeningRow(rowItems, columns, Modifier.fillMaxWidth())
+        } else Box(
             modifier = Modifier.animateItem(
                 fadeInSpec = null,
                 fadeOutSpec = null,
                 placementSpec = spring(dampingRatio = 0.82f, stiffness = 350f)
             )
         ) {
-            val interactive by rememberAlbumRowInteractive(deferInteractiveRows, rowIndex) { listState.firstVisibleItemIndex }
-            if (!interactive) {
-                AlbumOpeningRow(rowItems, columns, Modifier.fillMaxWidth())
-            } else AlbumDetailRow(
+            AlbumDetailRow(
                 mediaItems = rowItems,
                 columns = columns,
                 spacing = spacing,

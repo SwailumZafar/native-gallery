@@ -6,6 +6,24 @@ import org.junit.Test
 import androidx.lifecycle.SavedStateHandle
 
 class GalleryNavigationViewModelTest {
+    @Test fun timedOutCoverRestoresTappedAlbumAndDoesNotWriteTwice() {
+        val writes = mutableListOf<GalleryLocation>()
+        val navigation = GalleryNavigationViewModel(persistLocation = { writes += it })
+        navigation.recoverAlbumTransition("camera", opening = true)
+        navigation.recoverAlbumTransition("camera", opening = true)
+        assertEquals(listOf(GalleryLocation(GalleryDestination.AlbumDetail, GalleryTab.Albums, "camera")), writes)
+        navigation.recoverAlbumTransition("camera", opening = false)
+        assertEquals(GalleryNavigationUiState(selectedTab = GalleryTab.Albums), navigation.uiState.value)
+    }
+
+    @Test fun staleAlbumTimeoutCannotReplacePrivateDestination() {
+        val navigation = GalleryNavigationViewModel()
+        navigation.openOverlay(GalleryDestination.LockedMedia)
+        navigation.recoverAlbumTransition("camera", opening = true)
+        navigation.recoverAlbumTransition("camera", opening = false)
+        assertEquals(GalleryDestination.LockedMedia, navigation.uiState.value.destination)
+    }
+
     @Test fun albumHandoffPersistsOnlyTheFinalLocation() {
         val writes = mutableListOf<GalleryLocation>()
         val navigation = GalleryNavigationViewModel(persistLocation = { writes += it })

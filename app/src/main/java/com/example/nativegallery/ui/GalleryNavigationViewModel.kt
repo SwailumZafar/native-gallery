@@ -119,6 +119,19 @@ internal class GalleryNavigationViewModel(
         }
     }
 
+    /** A timed-out cover can precede the destination commit or outlive it. */
+    fun recoverAlbumTransition(albumId: String, opening: Boolean) {
+        val current = _uiState.value
+        if (current.destination != GalleryDestination.Main && current.destination != GalleryDestination.AlbumDetail) return
+        if (opening) {
+            if (current.destination != GalleryDestination.AlbumDetail || current.selectedAlbumId != albumId) {
+                openAlbumDetail(albumId)
+            }
+        } else {
+            cancelAlbumOpen()
+        }
+    }
+
     fun closeAlbumDetail() {
         updateState {
             it.copy(destination = GalleryDestination.Main, selectedTab = GalleryTab.Albums)
