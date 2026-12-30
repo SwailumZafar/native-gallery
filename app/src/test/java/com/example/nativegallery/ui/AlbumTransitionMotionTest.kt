@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Rect
@@ -15,6 +16,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AlbumTransitionMotionTest {
+    @Test fun returnLeavesLessDistanceForLandingWithoutChangingItsClock() {
+        assertEquals(0f, AlbumReturnEasing.transform(0f), 0f)
+        assertEquals(1f, AlbumReturnEasing.transform(1f), 0f)
+        var previous = 0f
+        for (frame in 1..100) {
+            val t = frame / 100f
+            val value = AlbumReturnEasing.transform(t)
+            assertTrue(value > previous && value <= 1f)
+            assertTrue(value - previous < .0105f)
+            previous = value
+        }
+        assertTrue(AlbumReturnEasing.transform(.90f) > .909f)
+    }
+
+    @Test fun lowSpringReturnKeepsDurationAndReversalVelocityWithALowerPeak() {
+        for (fast in listOf(false, true)) {
+            val original = if (fast) FloatSpringSpec(.86f, 680f) else FloatSpringSpec(.84f, 320f)
+            val lower = BottomAlbumReturnSpring(fast)
+            for ((start, velocity) in listOf(1f to 0f, .55f to 2f)) {
+                val duration = original.getDurationNanos(start, 0f, velocity)
+                assertEquals(duration, lower.getDurationNanos(start, 0f, velocity))
+                assertEquals(start, lower.getValueFromNanos(0L, start, 0f, velocity), .0001f)
+                assertEquals(velocity, lower.getVelocityFromNanos(0L, start, 0f, velocity), .0001f)
+                val samples = 0L..duration step 1_000_000L
+                val oldPeak = samples.maxOf { -original.getVelocityFromNanos(it, start, 0f, velocity) }
+                val newPeak = samples.maxOf { -lower.getVelocityFromNanos(it, start, 0f, velocity) }
+                assertTrue("Peak speed $newPeak vs $oldPeak", newPeak < oldPeak * .96f)
+            }
+        }
+    }
+
     private class Frames : MonotonicFrameClock {
         private val times = Channel<Long>(Channel.UNLIMITED)
         private var time = 0L
@@ -99,7 +131,7 @@ class AlbumTransitionMotionTest {
                 frames.tick()
                 val elapsed = (step + 1) * 16.666667f
                 val clock = elapsed / duration
-                val expected = albumSmoothFraction(if (opening) clock else 1f - clock)
+                val expected = albumSmoothFraction(if (opening) clock else 1f - AlbumReturnEasing.transform(clock))
                 for (source in sources) {
                     val frame = albumContainerFrame(source, 1264f, 2780f, motion.progress.value, smoothPacing = true)
                     val expansion = (frame.bounds.width - source.width) / (1264f - source.width)

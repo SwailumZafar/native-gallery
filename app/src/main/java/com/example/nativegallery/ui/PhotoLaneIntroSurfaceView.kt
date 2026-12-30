@@ -69,7 +69,8 @@ internal class PhotoLaneIntroSurfaceView(
                 val callback = object : Choreographer.FrameCallback {
                     override fun doFrame(frameTimeNanos: Long) {
                         if (!running || token != generation) return
-                        val delta = if (previousFrame == 0L) 0L else (frameTimeNanos - previousFrame).coerceAtLeast(0L)
+                        val delta = if (previousFrame == 0L) 0L
+                            else PhotoLaneIntroMotion.frameStepNanos(frameTimeNanos - previousFrame)
                         previousFrame = frameTimeNanos
                         if (reducedMotion) assemblyNanos = PhotoLaneIntroMotion.AssemblyMillis * 1_000_000
                         else assemblyNanos = (assemblyNanos + delta).coerceAtMost(PhotoLaneIntroMotion.AssemblyMillis * 1_000_000)
@@ -87,7 +88,8 @@ internal class PhotoLaneIntroSurfaceView(
                             if (surface.isValid) {
                                 val canvas = surface.lockHardwareCanvas()
                                 try {
-                                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                                    // The assembly fills the entire surface with an opaque color.
+                                    if (aperture > 0f) canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                                     painter.draw(canvas, canvas.width.toFloat(), canvas.height.toFloat(), assemblyNanos / 1_000_000, aperture)
                                 } finally { surface.unlockCanvasAndPost(canvas) }
                                 val posted = System.nanoTime()

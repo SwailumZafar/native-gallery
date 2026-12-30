@@ -9,6 +9,8 @@ HSPLcom/example/nativegallery/ui/components/GalleryComponentsKt**->**(**)**
 HSPLcom/example/nativegallery/ui/components/ThumbnailMemoryCache**->**(**)**
 # Hot after launch, including the first tap, animated clip and return.
 HPLcom/example/nativegallery/ui/AlbumTransition**->**(**)**
+HPLcom/example/nativegallery/ui/BottomAlbumReturnSpring**->**(**)**
+HPLcom/example/nativegallery/ui/components/VideoBadge**->**(**)**
 HPLcom/example/nativegallery/ui/AlbumContainerGeometryKt**->**(**)**
 HPLcom/example/nativegallery/ui/ClassicAlbumTransitionKt**->**(**)**
 HPLcom/example/nativegallery/ui/AlbumPage**->**(**)**

@@ -20,6 +20,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -153,10 +154,11 @@ class MainActivity : ComponentActivity() {
                 label = "intro-albums-reveal-alpha"
             )
 
+            val launchBackground = if (renderedDarkTheme) Color(0xFF07080D) else Color(0xFFF5F7FC)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (renderedDarkTheme) Color(0xFF07080D) else Color(0xFFF5F7FC))
+                    .background(launchBackground)
                     .drawWithContent {
                         if (themeSnapshotPending) {
                             previousThemeFrame.record {
@@ -178,11 +180,6 @@ class MainActivity : ComponentActivity() {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            if (albumsRevealAlpha < 1f) {
-                                alpha = albumsRevealAlpha
-                            }
-                        }
                         .then(if (introVisible) Modifier.clearAndSetSemantics { } else Modifier)
                 ) {
                     VideoThumbnailDecoderHost(themeChanging = themeTransitionActive)
@@ -190,6 +187,7 @@ class MainActivity : ComponentActivity() {
                         GalleryApp(
                             settings = gallerySettings,
                             startInAlbums = freshLauncher,
+                            launchIntroVisible = introVisible,
                             onInitialPresentationReady = { ready ->
                                 setGalleryPresentationReady(ready)
                                 initialGalleryReady = ready
@@ -200,6 +198,12 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 if (introVisible) {
+                    // Fade one solid rectangle. Applying fractional alpha to the
+                    // whole gallery forces a full-size offscreen render on launch.
+                    Spacer(Modifier.fillMaxSize().graphicsLayer {
+                        alpha = 1f - albumsRevealAlpha
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    }.background(launchBackground))
                     PhotoLaneIntro(
                         ready = initialGalleryReady,
                         darkTheme = renderedDarkTheme,

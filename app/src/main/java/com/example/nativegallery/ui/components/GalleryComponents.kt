@@ -48,7 +48,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -56,8 +55,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,7 +94,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -113,8 +109,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -235,6 +229,7 @@ internal object ThumbnailLoadCoordinator {
 
 private val thumbnailPrefetchSemaphore = Semaphore(permits = 2)
 private val videoPrefetchSemaphore = Semaphore(permits = 1)
+private val recoveryPrefetchSemaphore = Semaphore(permits = 1)
 private val videoCachePrefetchSemaphore = Semaphore(permits = 3)
 private val videoMetadataSemaphore = Semaphore(permits = 2)
 private const val VideoPosterCacheVersion = "native-gallery-video-poster-v2"
@@ -262,6 +257,22 @@ internal fun shouldShowVideoThumbnailFallback(isVideo: Boolean, loadComplete: Bo
 }
 
 /** Safe during album entry. Never open a file or preferences for the moving grid. */
+private val openingHeaderPermit = Semaphore(1)
+
+/** Keep native metadata extraction off the animation path. */
+internal suspend fun readOpeningVideoDurationMillis(context: Context, item: MediaItem): Long? {
+    val uri = item.contentUri ?: return null
+    if (!mediaThumbnailIsVideo(item) || uri.authority?.endsWith(".vault") == true) return null
+    val key = VideoDurationCache.identity(uri, item.id, item.fileSizeBytes, item.dateModifiedMillis)
+    VideoDurationCache.get(context, key).takeIf { it > 0L }?.let { return it }
+    if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY || item.fileSizeBytes == 0L) return null
+    return openingHeaderPermit.withPermit {
+        VideoDurationCache.peek(key).takeIf { it > 0L }
+            ?: VideoDurationResolver.readKnownHeader(context, uri, item.title, item.mimeType)
+                .takeIf { it > 0L }?.also { VideoDurationCache.put(context, key, it) }
+    }
+}
+
 internal fun knownVideoDurationMillis(mediaItem: MediaItem): Long? {
     val uri = mediaItem.contentUri ?: return mediaItem.durationMillis
     if (!mediaThumbnailIsVideo(mediaItem)) return mediaItem.durationMillis
@@ -812,7 +823,7 @@ fun GalleryImage(
     animateImageChanges: Boolean = false,
     preferMedia3: Boolean = false
 ) {
-    var renderedSize by remember { mutableStateOf(IntSize.Zero) }
+    var renderedSize by remember(imageUri, cacheRevision) { mutableStateOf(IntSize.Zero) }
     // The compatibility decoder renders to a small shared surface. Restarting it for
     // a larger size after 180 ms cancels the very poster the tile is waiting for.
     val requestSize = if (sharpenThumbnail && isVideo && !preferMedia3) {
@@ -879,7 +890,10 @@ fun GalleryImage(
     }
     Box(
         modifier = shapedModifier.background(backgroundColor).then(
-            if (sharpenThumbnail && imageUri != null && !(isVideo && preferMedia3)) {
+            // Don't start the detail timer until the first poster finishes. Even
+            // ordinary videos can go through a slow provider or decoder fallback.
+            if (sharpenThumbnail && imageUri != null &&
+                (!isVideo || (!preferMedia3 && (imageState.loadComplete || renderedSize != IntSize.Zero)))) {
                 Modifier.onSizeChanged { renderedSize = it }
             } else Modifier)
     ) {
@@ -1026,39 +1040,6 @@ fun MediaAccessNotice(
     }
 }
 
-@Composable
-fun VideoBadge(
-    duration: String,
-    modifier: Modifier = Modifier
-) {
-    // A single text node replaces a separate clipped Surface, Row, Icon and Spacer
-    // for every video in the opening frame. Keep the same footprint in both grids.
-    val badge = modifier
-        .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(topEnd = 8.dp))
-        .drawWithCache {
-            val x = if (layoutDirection == LayoutDirection.Ltr) 11.5.dp.toPx() else size.width - 11.5.dp.toPx()
-            val y = size.height / 2f
-            val arrow = Path().apply {
-                moveTo(x - 2.dp.toPx(), y - 4.dp.toPx())
-                lineTo(x + 4.dp.toPx(), y)
-                lineTo(x - 2.dp.toPx(), y + 4.dp.toPx())
-                close()
-            }
-            onDrawBehind { drawPath(arrow, Color.White) }
-        }
-    if (duration.isBlank()) {
-        Spacer(badge.size(23.dp, 17.dp))
-    } else {
-        BasicText(
-            text = duration,
-            modifier = badge.padding(start = 20.dp, end = 5.dp, top = 2.dp, bottom = 2.dp)
-                .heightIn(min = 13.dp).wrapContentHeight(),
-            maxLines = 1,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Normal)
-        )
-    }
-}
 
 @Composable
 fun BurstBadge(
@@ -1170,17 +1151,20 @@ suspend fun prefetchMediaThumbnails(
         coroutineScope {
             // Bound queued work as well as active decodes. Large batches otherwise leave
             // dozens of cancelled requests contending with the newly visible grid.
-            requests.groupBy { it.isVideo }.values.map { pipeline -> async {
+            // An unindexed clip can occupy the recovery player for seconds.
+            // Keep ordinary posters moving while that player is busy.
+            requests.groupBy { request ->
+                when {
+                    !request.isVideo -> thumbnailPrefetchSemaphore
+                    videoCacheOnly -> videoCachePrefetchSemaphore
+                    request.preferMedia3 -> recoveryPrefetchSemaphore
+                    else -> videoPrefetchSemaphore
+                }
+            }.map { (semaphore, pipeline) -> async {
             val cacheOnly = pipeline.first().isVideo && videoCacheOnly
             pipeline.chunked(if (cacheOnly) 3 else if (pipeline.first().isVideo) 1 else 2).forEach { batch ->
             batch.map { request ->
                 async {
-                    // A slow/paused video codec must never occupy both photo-prefetch slots.
-                    val semaphore = when {
-                        cacheOnly -> videoCachePrefetchSemaphore
-                        request.isVideo -> videoPrefetchSemaphore
-                        else -> thumbnailPrefetchSemaphore
-                    }
                     semaphore.withPermit {
                         currentCoroutineContext().ensureActive()
                         val loadQuality = request.quality
@@ -1377,6 +1361,50 @@ private data class GalleryBitmapResult(val bitmap: Bitmap?, val loadComplete: Bo
 private val EmptyGalleryBitmap = GalleryBitmapResult(null, true)
 
 private val thumbnailDiskReadSemaphore = Semaphore(4)
+private val openingPhotoPermit = Semaphore(1)
+// Two of the three thumbnail workers may read video providers. Only one
+// may be occupied by clips missing duration and dimensions on the device.
+private val openingVideoPermits = Semaphore(2)
+private val openingRecoveryPermit = Semaphore(1)
+private val largerPhotoPosters = listOf(512)
+private val largerVideoPosters = listOf(512, 640, 768, 896, 1152, 1024, 1536)
+
+/** Only for visible opening rows. Keep photo and video requests independent,
+ * and leave native fallback decoders and detail upgrades for the settled grid. */
+internal suspend fun loadAlbumEntryThumbnail(context: Context, item: MediaItem): Bitmap? {
+    val uri = item.contentUri ?: return null
+    if (uri.authority?.endsWith(".vault") == true) return null
+    val video = mediaThumbnailIsVideo(item)
+    val revision = mediaThumbnailCacheRevision(item)
+    val identity = thumbnailCacheIdentityUri(uri, video, revision)
+    val size = 384
+    ThumbnailMemoryCache.getNearest(identity, size)?.takeUnless { it.isRecycled }?.let { return it }
+    loadPersistedThumbnail(context, uri, size, ImageLoadQuality.Thumbnail, video, revision,
+        includeLargerPosters = true)?.let { return it }
+    if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY || item.fileSizeBytes == 0L) return null
+    val key = ThumbnailMemoryCache.key(identity, size)
+    val recovery = preferMedia3Poster(item)
+    suspend fun preview() = (if (video) openingVideoPermits else openingPhotoPermit).withPermit {
+        ThumbnailLoadCoordinator.load(key) {
+            // Preserve the oriented, uncropped photo and the existing recovery
+            // path for videos whose provider returns an invalid poster.
+            val bitmap = when {
+                !video -> loadHighQualityBitmap(context, uri, size, allowHardware = false)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    try {
+                        context.contentResolver.loadThumbnail(uri, Size(size, size), null).takeUnless {
+                            recovery && VideoFrameDecoder.isFrameTooDark(it)
+                        }
+                    } catch (_: RuntimeException) { null }
+                else -> null
+            }
+            bitmap?.also { ThumbnailDiskCache.put(context, key, it) }
+        }
+    }
+    // Queue before taking a shared worker. Otherwise the second recovery
+    // request would still block an ordinary video behind it.
+    return if (recovery) openingRecoveryPermit.withPermit { preview() } else preview()
+}
 
 private suspend fun loadCachedBitmap(
     context: Context,
@@ -1478,7 +1506,8 @@ internal suspend fun loadPersistedThumbnail(
     thumbnailSize: Int,
     loadQuality: ImageLoadQuality,
     isVideo: Boolean,
-    cacheRevision: String?
+    cacheRevision: String?,
+    includeLargerPosters: Boolean = false
 ): Bitmap? {
     if (loadQuality != ImageLoadQuality.Thumbnail || thumbnailSize > if (isVideo) 1536 else 512) return null
     if (imageUri.authority?.endsWith(".vault") == true) return null
@@ -1492,6 +1521,15 @@ internal suspend fun loadPersistedThumbnail(
         thumbnailDiskReadSemaphore.withPermit { withContext(Dispatchers.IO) {
             val persisted = ThumbnailDiskCache.get(context, cacheKey)?.takeIf(validator)
                 ?: (if (isVideo) RecoveredVideoPosters.load(context, cacheUri)?.bitmap else null)
+                ?: (if (includeLargerPosters) {
+                    // A visible cover or sharp video frame can outlive the 384 px
+                    // preview in the disk LRU. Use only this file's current revision.
+                    val sizes = if (isVideo) largerVideoPosters else largerPhotoPosters
+                    sizes.firstNotNullOfOrNull { larger ->
+                        if (larger <= thumbnailSize) null else
+                            ThumbnailDiskCache.get(context, ThumbnailMemoryCache.key(cacheUri, larger))?.takeIf(validator)
+                    }
+                } else null)
                 ?: return@withContext null
             val side = max(persisted.width, persisted.height)
             val fitted = if (side <= thumbnailSize) persisted else {

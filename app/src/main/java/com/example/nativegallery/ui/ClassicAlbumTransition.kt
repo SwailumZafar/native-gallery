@@ -80,9 +80,9 @@ internal fun Modifier.classicAlbumPageLayer(
     cameraDistance = 16f * density
     val clipLeft = (width - bounds.width) / 2f
     val clipTop = (height - bounds.height) / 2f
-    shape = ClassicAlbumClip(Rect(clipLeft, clipTop, clipLeft + bounds.width, clipTop + bounds.height),
+    clip = fraction < 1f
+    if (clip) shape = ClassicAlbumClip(Rect(clipLeft, clipTop, clipLeft + bounds.width, clipTop + bounds.height),
         sourceRadius * (1f - fraction))
-    clip = true
 }
 
 @Composable

@@ -1,0 +1,89 @@
+package com.example.nativegallery.ui
+
+import android.content.ContentUris
+import android.content.ContextWrapper
+import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.nativegallery.model.MediaItem
+import com.example.nativegallery.model.MediaType
+import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
+import com.example.nativegallery.ui.components.ThumbnailMemoryCache
+import com.example.nativegallery.ui.components.loadAlbumEntryThumbnail
+import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
+import com.example.nativegallery.ui.components.preferMedia3Poster
+import com.example.nativegallery.ui.components.readOpeningVideoDurationMillis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+
+/** Opt-in device probe (-e previewAlbum <bucket>). Report only counts and latency.
+ * Never clear the user's caches, display media or write to MediaStore. */
+class AlbumPreviewTimingTest {
+    @Test fun firstViewportBeforeTheMotionGateOpens() {
+        val album = InstrumentationRegistry.getArguments().getString("previewAlbum").orEmpty()
+        assumeTrue(album.isNotBlank())
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val bypass = InstrumentationRegistry.getArguments().getString("skipPosterReads") == "true"
+        // Run in a fresh instrumentation process. Point reads at an absent
+        // directory while leaving Android's provider and normal cache writes intact.
+        val context = if (bypass) object : ContextWrapper(target) {
+            private val emptyDirectory = File(target.cacheDir, "probe-${System.nanoTime()}")
+            override fun getCacheDir(): File = emptyDirectory
+        } else target
+        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val items = mutableListOf<MediaItem>()
+        context.contentResolver.query(collection,
+            arrayOf("_id", "_size", "date_modified", "duration", "width", "height", "mime_type"),
+            "bucket_display_name = ? COLLATE NOCASE", arrayOf(album), "date_modified DESC")?.use { rows ->
+            while (items.size < 36 && rows.moveToNext()) {
+                val id = rows.getLong(0)
+                items += MediaItem("video-$id", "probe", MediaType.Video, "", "",
+                    contentUri = ContentUris.withAppendedId(collection, id), isVideo = true,
+                    fileSizeBytes = rows.getLong(1), dateModifiedMillis = rows.getLong(2) * 1000L,
+                    durationMillis = rows.getLong(3), width = rows.getInt(4), height = rows.getInt(5),
+                    mimeType = rows.getString(6))
+            }
+        }
+        assertTrue("No public videos in the requested sample", items.isNotEmpty())
+        if (bypass) assertTrue("Run the probe in a new process", items.none {
+            ThumbnailMemoryCache.getNearest(requireNotNull(mediaThumbnailCacheUri(it)), 384) != null
+        })
+        try {
+            GalleryImageWorkScheduler.setNavigationMoving(true)
+            runBlocking(Dispatchers.IO) {
+                val start = SystemClock.elapsedRealtime()
+                val times = items.map { item -> async {
+                    val image = loadAlbumEntryThumbnail(context, item)
+                    if (image == null) null else SystemClock.elapsedRealtime() - start
+                } }
+                val durations = items.map { item -> async {
+                    (item.durationMillis ?: 0L) > 0L || readOpeningVideoDurationMillis(context, item) != null
+                } }
+                val results = times.awaitAll()
+                val ready = results.filterNotNull().sorted()
+                val recovery = items.indices.filter { preferMedia3Poster(items[it]) }
+                val recoveryReady = recovery.count { results[it] != null }
+                val labels = durations.awaitAll().count { it }
+                val warmStart = SystemClock.elapsedRealtime()
+                val warm = items.count {
+                    ThumbnailMemoryCache.getNearest(requireNotNull(mediaThumbnailCacheUri(it)), 384) != null
+                }
+                val warmMs = SystemClock.elapsedRealtime() - warmStart
+                android.util.Log.i("AlbumPreviewTiming", "bypass=$bypass sample=${items.size} ready=${ready.size} " +
+                    "by100ms=${ready.count { it <= 100 }} by280ms=${ready.count { it <= 280 }} " +
+                    "by400ms=${ready.count { it <= 400 }} lastMs=${ready.lastOrNull()} " +
+                    "labels=$labels warm=$warm warmMs=$warmMs recovery=$recoveryReady/${recovery.size}")
+                assertTrue("At least one poster should resolve before handoff", ready.isNotEmpty())
+                assertTrue("Opening previews must survive handoff", warm >= ready.size)
+            }
+        } finally {
+            GalleryImageWorkScheduler.setNavigationMoving(false)
+        }
+    }
+}

@@ -4,18 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoLaneIntroMotionTest {
-    @Test fun bothIntroPhasesAreAboutTwelvePercentShorter() {
-        assertEquals(720L, PhotoLaneIntroMotion.AssemblyMillis)
-        assertEquals(600L, PhotoLaneIntroMotion.ApertureMillis)
-        assertEquals(1320L, PhotoLaneIntroMotion.TotalMillis)
+    @Test fun bothIntroPhasesUseTheSameShorterClockForBothThemes() {
+        assertEquals(680L, PhotoLaneIntroMotion.AssemblyMillis)
+        assertEquals(565L, PhotoLaneIntroMotion.ApertureMillis)
+        assertEquals(1245L, PhotoLaneIntroMotion.TotalMillis)
+    }
+
+    @Test fun aLongStallCannotSkipTheLetteringButNormalFramesUseRealTime() {
+        for (step in listOf(0L, 8_333_333L, 16_666_667L, 33_333_334L)) {
+            assertEquals(step, PhotoLaneIntroMotion.frameStepNanos(step))
+        }
+        assertEquals(34_000_000L, PhotoLaneIntroMotion.frameStepNanos(90_000_000L))
     }
 
     @Test fun letteringAndGlintCompleteBeforeTheApertureOpens() {
         assertEquals(0L, PhotoLaneIntroMotion.assemblyTime(-1))
-        assertEquals(410L, PhotoLaneIntroMotion.assemblyTime(360))
+        assertEquals(410L, PhotoLaneIntroMotion.assemblyTime(340))
         assertTrue(PhotoLaneIntroMotion.assemblyTime(600) >= 680L)
-        assertTrue(PhotoLaneIntroMotion.assemblyTime(700) >= 790L)
-        assertEquals(820L, PhotoLaneIntroMotion.assemblyTime(720))
+        assertTrue(PhotoLaneIntroMotion.assemblyTime(660) >= 790L)
+        assertEquals(820L, PhotoLaneIntroMotion.assemblyTime(680))
         assertEquals(820L, PhotoLaneIntroMotion.assemblyTime(1500))
     }
 

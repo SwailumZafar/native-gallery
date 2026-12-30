@@ -3,6 +3,9 @@ package com.example.nativegallery.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +32,10 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import com.example.nativegallery.data.VideoDurationCache
 import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
+import com.example.nativegallery.ui.components.VideoBadge
+import com.example.nativegallery.ui.components.loadAlbumEntryThumbnail
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
 import com.example.nativegallery.ui.components.ThumbnailDiskCache
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
@@ -43,6 +50,75 @@ import org.junit.Test
 class AlbumRowActivationTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun openingRowReusesLargerDiskPostersWithoutCrossingRevisionsOrVaultBoundaries() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (video in listOf(true, false)) {
+            val uri = Uri.parse("content://album-size-fixture/${System.nanoTime()}")
+            val item = MediaItem("fixture", "fixture", if (video) MediaType.Video else MediaType.Photo, "Poster", "",
+                contentUri = uri, isVideo = video, dateModifiedMillis = 101L)
+            val identity = thumbnailCacheIdentityUri(uri, video, mediaThumbnailCacheRevision(item))
+            val size = if (video) 640 else 512
+            val key = ThumbnailMemoryCache.key(identity, size)
+            val preview = ThumbnailMemoryCache.key(identity, 384)
+            val bitmap = Bitmap.createBitmap(size, size / 2, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.BLUE)
+            }
+            try {
+                ThumbnailDiskCache.put(context, key, bitmap)
+                composeRule.waitUntil(5_000) { ThumbnailDiskCache.contains(context, key) }
+                GalleryImageWorkScheduler.setNavigationMoving(true)
+                runBlocking {
+                    val result = requireNotNull(loadAlbumEntryThumbnail(context, item))
+                    assertEquals(384, result.width)
+                    assertEquals(192, result.height)
+                    assertTrue(ThumbnailMemoryCache.get(preview) === result)
+                    assertNull(loadAlbumEntryThumbnail(context, item.copy(dateModifiedMillis = 102L)))
+                    assertNull(loadAlbumEntryThumbnail(context, item.copy(contentUri = Uri.parse("content://test.vault/1"))))
+                }
+            } finally {
+                GalleryImageWorkScheduler.setNavigationMoving(false)
+                ThumbnailMemoryCache.remove(preview)
+                ThumbnailDiskCache.remove(context, key)
+                bitmap.recycle()
+            }
+        }
+    }
+
+    @Test fun savedDurationIsReadDuringMotionAndMatchesTheInteractiveBadgePixelForPixel() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uri = Uri.parse("content://cold-duration-fixture/${System.nanoTime()}")
+        val item = MediaItem("cold", "fixture", MediaType.Video, "Poster", "", contentUri = uri, isVideo = true)
+        val key = VideoDurationCache.identity(uri, item.id, item.fileSizeBytes, item.dateModifiedMillis)
+        val prefs = context.getSharedPreferences("native_gallery_video_durations_v1", 0)
+        val live = mutableStateOf(false)
+        try {
+            prefs.edit().putLong(key, 123_000L).apply()
+            assertEquals(0L, VideoDurationCache.peek(key))
+            GalleryImageWorkScheduler.setNavigationMoving(true)
+            composeRule.setContent {
+                val square = Modifier.width(124.dp).aspectRatio(1f).testTag("video")
+                if (!live.value) AlbumOpeningRow(listOf(item), 1, square)
+                else Box(square.background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)) {
+                    VideoBadge("02:03", Modifier.align(Alignment.BottomStart))
+                }
+            }
+            composeRule.waitUntil(5_000L) { VideoDurationCache.peek(key) > 0L }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("02:03").assertIsDisplayed()
+            val before = composeRule.onNodeWithTag("video").captureToImage().toPixelMap()
+            composeRule.runOnIdle { live.value = true }
+            val after = composeRule.onNodeWithTag("video").captureToImage().toPixelMap()
+            assertEquals(before.width, after.width)
+            assertEquals(before.height, after.height)
+            for (y in before.height / 2 until before.height) for (x in 0 until before.width) {
+                assertEquals(before[x, y], after[x, y])
+            }
+        } finally {
+            GalleryImageWorkScheduler.setNavigationMoving(false)
+            prefs.edit().remove(key).apply()
+        }
+    }
 
     @Test fun scrollingPastRowsDoesNotRecomposeAlreadyInteractiveRows() {
         val firstVisible = mutableIntStateOf(0)

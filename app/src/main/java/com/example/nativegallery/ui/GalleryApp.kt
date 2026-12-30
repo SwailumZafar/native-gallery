@@ -409,6 +409,7 @@ private val GalleryMediaBoundsTransform = BoundsTransform { _, _ ->
 fun GalleryApp(
     settings: GallerySettings,
     startInAlbums: Boolean = false,
+    launchIntroVisible: Boolean = false,
     onInitialPresentationReady: (Boolean) -> Unit = {},
     onSettingsChange: (GallerySettings) -> Unit
 ) {
@@ -993,8 +994,8 @@ fun GalleryApp(
             navigationPagesWarmed = true
         }
     }
-    LaunchedEffect(galleryFrontWarmupKey, initialPresentationReady) {
-        if (initialPresentationReady && visibleMedia.isNotEmpty()) {
+    LaunchedEffect(galleryFrontWarmupKey, initialPresentationReady, launchIntroVisible) {
+        if (!launchIntroVisible && initialPresentationReady && visibleMedia.isNotEmpty()) {
             // Let the first composed frame and navigation precomposition win scheduling priority.
             delay(180L)
             prefetchMediaThumbnails(
@@ -3135,7 +3136,8 @@ fun GalleryApp(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         CompositionLocalProvider(LocalGridPrefetchEnabled provides
-                                            (destination == GalleryDestination.Main && selectedTab == tab && !viewerVisible && !peopleGridOpen)) {
+                                            (!launchIntroVisible && destination == GalleryDestination.Main &&
+                                                selectedTab == tab && !viewerVisible && !peopleGridOpen)) {
                                         when (tab) {
                                             GalleryTab.Photos -> PhotosScreen(
                                                 mediaItems = searchedVisibleMedia,
@@ -5874,7 +5876,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
         if (transition == null || !moving) return@LaunchedEffect
         transition.motion.animateTo(
             opening = transition.mode == AlbumTransitionMode.Opening,
-            fast = transitionStyle == FolderTransitionStyle.Fast
+            fast = transitionStyle == FolderTransitionStyle.Fast,
+            bottomCover = sourceBounds.center.y >= rootHeightPx * .75f
         )
         onFinished(transition)
     }
@@ -6505,7 +6508,7 @@ internal fun GalleryBottomBar(
                     // it out. Fading in place exposes the tile edge through the text.
                     translationY = 64.dp.toPx() * travel
                     scaleX = 1f - .04f * travel
-                    alpha = 1f - GalleryMotion.smoothstep(.28f, .94f, travel)
+                    alpha = 1f - GalleryMotion.smoothstep(.18f, 1f, travel)
                 } else {
                     translationY = if (albumMotionVisibility != null) 0f else hideDistancePx * travel
                     scaleX = if (albumMotionVisibility != null) 1f else 0.88f + 0.12f * reveal

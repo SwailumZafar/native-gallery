@@ -38,6 +38,6 @@ internal fun Modifier.albumPageLayer(
     scaleY = frame.contentScale
     alpha = reveal()
     compositingStrategy = CompositingStrategy.ModulateAlpha
-    shape = AlbumPageClip(frame.contentClip, sourceRadius * (1f - fraction) / frame.contentScale)
-    clip = true
+    clip = fraction < 1f
+    if (clip) shape = AlbumPageClip(frame.contentClip, sourceRadius * (1f - fraction) / frame.contentScale)
 }

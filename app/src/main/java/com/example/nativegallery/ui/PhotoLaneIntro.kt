@@ -22,9 +22,13 @@ import kotlin.math.*
 /** Shared timing for the optical emblem reveal, wordmark lock, and 6-blade iris portal. */
 internal object PhotoLaneIntroMotion {
     const val Title = "Photo Lane"
-    const val AssemblyMillis = 720L
-    const val ApertureMillis = 600L
+    const val AssemblyMillis = 680L
+    const val ApertureMillis = 565L
     const val TotalMillis = AssemblyMillis + ApertureMillis
+
+    // A cold graphics pipeline can miss several vsyncs. Don't skip a whole
+    // lettering cue on resume. Leave ordinary 30/60/120 Hz frame steps alone.
+    fun frameStepNanos(delta: Long): Long = delta.coerceIn(0L, 34_000_000L)
 
     // Scale every cue together, including the final glint at 790 on the
     // original timeline. Shortening the surface lifetime alone clips that cue.
@@ -498,7 +502,8 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
 
     fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
         prepare(width, height)
-        if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
+        if (open <= 0f) canvas.drawColor(bgColor)
+        else if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
         else drawLightAperture(canvas, width, height, open)
 
         val exitT = (open / 0.34f).coerceIn(0f, 1f)

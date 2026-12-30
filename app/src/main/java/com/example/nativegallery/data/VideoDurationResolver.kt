@@ -21,9 +21,22 @@ internal object VideoDurationResolver {
         displayName: String?,
         mimeType: String?
     ): Long {
+        readKnownHeader(context, uri, displayName, mimeType).takeIf { it > 0L }?.let { return it }
+        retrieverDuration(context, uri).takeIf { it > 0L }?.let { return it }
+
+        // Probe unknown or mislabeled files with a single provider open.
+        return readPrefix(context, uri, maxOf(AviHeaderBytes, FlvHeaderBytes, MkvHeaderBytes)) { bytes, length ->
+            parseAviDurationMillis(bytes, minOf(length, AviHeaderBytes)).takeIf { it > 0L }
+                ?: parseFlvDurationMillis(bytes, length).takeIf { it > 0L }
+                ?: parseMkvDurationMillis(bytes, length)
+        }
+    }
+
+    /** Bounded header read only, safe on the album preview IO queue. */
+    fun readKnownHeader(context: Context, uri: Uri, displayName: String?, mimeType: String?): Long {
         val normalizedName = displayName.orEmpty().lowercase(Locale.US)
         val normalizedMime = mimeType.orEmpty().lowercase(Locale.US)
-        val formatDuration = when {
+        return when {
             normalizedName.endsWith(".avi") || normalizedMime.contains("avi") ->
                 readPrefix(context, uri, AviHeaderBytes, ::parseAviDurationMillis)
 
@@ -35,19 +48,6 @@ internal object VideoDurationResolver {
 
             else -> 0L
         }
-        if (formatDuration > 0L) return formatDuration
-
-        retrieverDuration(context, uri).takeIf { it > 0L }?.let { return it }
-
-        // Unknown or mislabeled local files are cheap to signature-check. Each parser rejects
-        // unrelated data before interpreting fields, so this does not invent a duration.
-        readPrefix(context, uri, AviHeaderBytes, ::parseAviDurationMillis)
-            .takeIf { it > 0L }
-            ?.let { return it }
-        readPrefix(context, uri, FlvHeaderBytes, ::parseFlvDurationMillis)
-            .takeIf { it > 0L }
-            ?.let { return it }
-        return readPrefix(context, uri, MkvHeaderBytes, ::parseMkvDurationMillis)
     }
 
     private fun readPrefix(
