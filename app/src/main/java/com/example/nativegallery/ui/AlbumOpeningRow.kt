@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
@@ -30,6 +31,7 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import androidx.compose.runtime.toMutableStateList
 import com.example.nativegallery.ui.components.loadAlbumEntryThumbnail
+import com.example.nativegallery.ui.components.gridPreviewSize
 import com.example.nativegallery.ui.components.readOpeningVideoDurationMillis
 import com.example.nativegallery.ui.components.rememberVideoBadgeStyle
 import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
@@ -71,13 +73,14 @@ internal fun rememberAlbumRowInteractive(through: IntState, row: Int): State<Boo
 internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val cacheUris = remember(mediaItems) { mediaItems.map(::mediaThumbnailCacheUri) }
-    val images = remember(cacheUris) {
-        cacheUris.map { uri ->
-            uri?.let { ThumbnailMemoryCache.getNearest(it, 384) }?.takeUnless { it.isRecycled }?.asImageBitmap()
+    val images = remember(mediaItems, cacheUris) {
+        cacheUris.mapIndexed { index, uri ->
+            uri?.let { ThumbnailMemoryCache.getNearest(it, gridPreviewSize(mediaItems[index], it)) }
+                ?.takeUnless { it.isRecycled }?.asImageBitmap()
         }.toMutableStateList()
     }
-    val missing = remember(cacheUris) { images.indices.filter { images[it] == null && cacheUris[it] != null } }
-    if (missing.isNotEmpty()) LaunchedEffect(cacheUris) {
+    val missing = remember(mediaItems, cacheUris) { images.indices.filter { images[it] == null && cacheUris[it] != null } }
+    if (missing.isNotEmpty()) LaunchedEffect(mediaItems, cacheUris) {
         // Publish each tile as soon as it is ready. The shared disk reader bounds concurrency.
         for (index in missing) {
             val item = mediaItems[index]
@@ -131,15 +134,19 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
             if (image == null) {
                 drawRect(placeholder, Offset(left.toFloat(), 0f), Size(cell.toFloat(), cell.toFloat()))
             } else {
-                val side = minOf(image.width, image.height)
-                drawImage(
-                    image = image,
-                    srcOffset = IntOffset((image.width - side) / 2, (image.height - side) / 2),
-                    srcSize = IntSize(side, side),
-                    dstOffset = IntOffset(left, 0),
-                    dstSize = IntSize(cell, cell),
-                    filterQuality = FilterQuality.Low
-                )
+                // Compose Image with ContentScale.Crop scales first, then centers the
+                // rounded destination. Cropping the source first shifts odd-sized posters.
+                val scale = cell.toFloat() / minOf(image.width, image.height)
+                val width = (image.width * scale).roundToInt()
+                val height = (image.height * scale).roundToInt()
+                clipRect(left.toFloat(), 0f, (left + cell).toFloat(), cell.toFloat()) {
+                    drawImage(
+                        image = image,
+                        dstOffset = IntOffset(left + (cell - width) / 2, (cell - height) / 2),
+                        dstSize = IntSize(width, height),
+                        filterQuality = FilterQuality.Medium
+                    )
+                }
             }
             badges.getOrNull(index)?.let { badge ->
                 translate(if (style.rtl) left + cell - badge.width else left.toFloat(), (cell - style.height).toFloat()) {

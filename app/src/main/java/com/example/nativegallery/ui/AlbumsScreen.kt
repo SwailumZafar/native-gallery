@@ -82,6 +82,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -96,6 +97,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -753,10 +755,10 @@ fun AlbumsScreen(
                             }
                         )
                         PremiumDropdownMenuItem(text = { Text("New smart album") },
-                            leadingIcon = { Icon(Icons.Filled.Add, null) },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, null) },
                             onClick = { overflowExpanded = false; onCreateSmartAlbum() })
                         PremiumDropdownMenuItem(text = { Text("Manage smart albums") },
-                            leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                            leadingIcon = { Icon(Icons.Filled.Tune, null) },
                             onClick = { overflowExpanded = false; showSmartAlbums = true })
                         PremiumDropdownDivider()
                         PremiumDropdownMenuItem(

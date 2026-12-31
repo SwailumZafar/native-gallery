@@ -11,6 +11,7 @@ import android.os.Process
 import android.os.Build
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.example.nativegallery.R
@@ -24,7 +25,8 @@ internal class PhotoLaneIntroSurfaceView(
     private val onFirstFrame: () -> Unit,
     private val onFinished: () -> Unit,
     private val darkTheme: Boolean = true,
-    private val onApertureStart: () -> Unit = {}
+    private val onApertureStart: () -> Unit = {},
+    private val targetFrameRate: Float = 0f
 ) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile var galleryReady = false
     @Volatile private var running = false
@@ -58,6 +60,13 @@ internal class PhotoLaneIntroSurfaceView(
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (running || finished) return
+        // This is a vsync-driven animation. Avoid forcing a non-seamless display
+        // mode change for a short-lived surface or treating it as fixed-rate video.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && targetFrameRate > 0f && holder.surface.isValid) {
+            runCatching {
+                holder.surface.setFrameRate(targetFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
         val token = ++generation
         running = true
         val thread = object : HandlerThread("PhotoLaneIntro", Process.THREAD_PRIORITY_DISPLAY) {

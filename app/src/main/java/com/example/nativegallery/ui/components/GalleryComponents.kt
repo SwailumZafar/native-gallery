@@ -343,6 +343,11 @@ internal fun mediaThumbnailCacheUri(mediaItem: MediaItem): Uri? = mediaItem.cont
     thumbnailCacheIdentityUri(it, mediaThumbnailIsVideo(mediaItem), mediaThumbnailCacheRevision(mediaItem))
 }
 
+internal fun gridPreviewSize(item: MediaItem, identity: Uri?): Int =
+    if (identity != null && mediaThumbnailIsVideo(item) && !preferMedia3Poster(item))
+        ThumbnailMemoryCache.gridPosterSize(identity, 384)
+    else 384
+
 @Composable
 fun ScreenHeader(
     title: String,
@@ -675,7 +680,9 @@ fun MediaThumbnail(
             contentDescription = mediaItem.title,
             modifier = imageModifier,
             cornerRadius = cornerRadius,
-            thumbnailSize = 384,
+            thumbnailSize = remember(mediaItem) {
+                if (mediaItem.isVideo) gridPreviewSize(mediaItem, mediaThumbnailCacheUri(mediaItem)) else 384
+            },
             sharpenThumbnail = true,
             displayedBitmapKey = sharedElementKey,
             animatedPlaceholder = false,
@@ -1378,7 +1385,7 @@ internal suspend fun loadAlbumEntryThumbnail(context: Context, item: MediaItem):
     val revision = mediaThumbnailCacheRevision(item)
     val identity = thumbnailCacheIdentityUri(uri, video, revision)
     val size = 384
-    ThumbnailMemoryCache.getNearest(identity, size)?.takeUnless { it.isRecycled }?.let { return it }
+    ThumbnailMemoryCache.getNearest(identity, gridPreviewSize(item, identity))?.takeUnless { it.isRecycled }?.let { return it }
     loadPersistedThumbnail(context, uri, size, ImageLoadQuality.Thumbnail, video, revision,
         includeLargerPosters = true)?.let { return it }
     if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY || item.fileSizeBytes == 0L) return null

@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import android.graphics.Bitmap
+import android.content.ComponentName
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
@@ -31,7 +33,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import com.example.nativegallery.data.VideoDurationCache
+import com.example.nativegallery.data.AppLauncherIconController
+import com.example.nativegallery.data.GallerySettings
 import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
+import com.example.nativegallery.ui.components.MediaThumbnail
+import com.example.nativegallery.ui.components.gridPreviewSize
+import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
 import com.example.nativegallery.ui.components.VideoBadge
 import com.example.nativegallery.ui.components.loadAlbumEntryThumbnail
 import kotlinx.coroutines.runBlocking
@@ -50,6 +57,75 @@ import org.junit.Test
 class AlbumRowActivationTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @Test fun themeChangesPreserveTheInstalledLauncherComponentByDefault() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val pm = target.packageManager
+        val aliases = listOf("MainActivityLight", "MainActivityDark").map {
+            ComponentName(target.packageName, "com.example.nativegallery.$it")
+        }
+        val previous = aliases.map(pm::getComponentEnabledSetting)
+        val enabled = GallerySettings().matchLauncherIconToTheme
+        assertTrue(!enabled)
+        for (dark in listOf(false, true, false)) {
+            AppLauncherIconController.syncLauncherIcon(target, dark, enabled)
+            assertEquals(previous, aliases.map(pm::getComponentEnabledSetting))
+        }
+    }
+
+    @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+    @Test fun reopeningKeepsTheSameSharpFrameAndCropWhenAPreviewIsPinned() {
+        val uri = Uri.parse("content://video-grid-handoff/${System.nanoTime()}")
+        val item = MediaItem("fixture", "fixture", MediaType.Video, "Synthetic", "",
+            contentUri = uri, isVideo = true, fileSizeBytes = 888L, dateModifiedMillis = 42L,
+            durationMillis = 61000L, width = 1920, height = 1080)
+        val identity = requireNotNull(mediaThumbnailCacheUri(item))
+        val smallKey = ThumbnailMemoryCache.key(identity, 384)
+        val sharpKey = ThumbnailMemoryCache.key(identity, 1536)
+        val small = Bitmap.createBitmap(384, 216, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        val sharp = Bitmap.createBitmap(1536, 865, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+            // An odd source crop catches a one-pixel change in centering.
+            android.graphics.Canvas(this).drawRect(550f, 0f, 590f, 865f,
+                android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+        }
+        val interactive = mutableStateOf(false)
+        val visit = mutableIntStateOf(0)
+        try {
+            ThumbnailMemoryCache.pin(smallKey, small)
+            ThumbnailMemoryCache.put(sharpKey, sharp)
+            assertEquals(1536, gridPreviewSize(item, identity))
+            val edited = item.copy(dateModifiedMillis = 43L)
+            assertEquals(384, gridPreviewSize(edited, mediaThumbnailCacheUri(edited)))
+            composeRule.setContent {
+                key(visit.intValue) {
+                    Box(Modifier.width(100.dp).aspectRatio(1f).testTag("handoff")) {
+                        if (interactive.value) MediaThumbnail(item, Modifier.fillMaxSize(), cornerRadius = 0.dp)
+                        else AlbumOpeningRow(listOf(item), 1, Modifier.fillMaxSize())
+                    }
+                }
+            }
+            fun sample(): Int {
+                val pixels = composeRule.onNodeWithTag("handoff").captureToImage().toPixelMap()
+                val y = pixels.height / 3
+                assertTrue("The red preview must never replace the selected frame", pixels[pixels.width / 2, y].blue > .95f)
+                return (0 until pixels.width).first { pixels[it, y].red > .5f }
+            }
+            repeat(4) { index ->
+                composeRule.runOnIdle { visit.intValue = index; interactive.value = false }
+                val edge = sample()
+                composeRule.runOnIdle { interactive.value = true }
+                assertEquals("The same feature must stay at the same x coordinate", edge, sample())
+            }
+            ThumbnailMemoryCache.remove(sharpKey)
+            assertEquals(384, gridPreviewSize(item, identity))
+        } finally {
+            ThumbnailMemoryCache.remove(smallKey)
+            ThumbnailMemoryCache.remove(sharpKey)
+        }
+    }
 
     @Test fun openingRowReusesLargerDiskPostersWithoutCrossingRevisionsOrVaultBoundaries() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

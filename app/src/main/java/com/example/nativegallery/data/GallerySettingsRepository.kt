@@ -21,7 +21,8 @@ data class GallerySettings(
     val keepScreenOnInViewer: Boolean = false,
     val viewerMaxBrightness: Boolean = false,
     val confirmBeforeTrash: Boolean = true,
-    val hideAppPreviewInRecents: Boolean = false
+    val hideAppPreviewInRecents: Boolean = false,
+    val matchLauncherIconToTheme: Boolean = false
 )
 
 enum class GalleryThemeMode {
@@ -90,7 +91,8 @@ class GallerySettingsRepository(context: Context) {
             keepScreenOnInViewer = preferences.getBoolean(KEEP_SCREEN_ON_IN_VIEWER_KEY, false),
             viewerMaxBrightness = preferences.getBoolean(VIEWER_MAX_BRIGHTNESS_KEY, false),
             confirmBeforeTrash = preferences.getBoolean(CONFIRM_BEFORE_TRASH_KEY, true),
-            hideAppPreviewInRecents = preferences.getBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, false)
+            hideAppPreviewInRecents = preferences.getBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, false),
+            matchLauncherIconToTheme = preferences.getBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, false)
         )
     }
 
@@ -114,6 +116,7 @@ class GallerySettingsRepository(context: Context) {
             .putBoolean(VIEWER_MAX_BRIGHTNESS_KEY, settings.viewerMaxBrightness)
             .putBoolean(CONFIRM_BEFORE_TRASH_KEY, settings.confirmBeforeTrash)
             .putBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, settings.hideAppPreviewInRecents)
+            .putBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, settings.matchLauncherIconToTheme)
             .apply()
         return settings
     }
@@ -142,5 +145,6 @@ class GallerySettingsRepository(context: Context) {
         const val VIEWER_MAX_BRIGHTNESS_KEY = "viewer_max_brightness"
         const val CONFIRM_BEFORE_TRASH_KEY = "confirm_before_trash"
         const val HIDE_APP_PREVIEW_IN_RECENTS_KEY = "hide_app_preview_in_recents"
+        const val MATCH_LAUNCHER_ICON_TO_THEME_KEY = "match_launcher_icon_to_theme"
     }
 }

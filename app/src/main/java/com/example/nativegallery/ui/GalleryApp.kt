@@ -435,14 +435,16 @@ fun GalleryApp(
     var initialPermissionPromptHandled by rememberSaveable {
         mutableStateOf(!MediaPermissions.shouldRequestOnLaunch(context))
     }
-    val mediaViewModel: GalleryMediaViewModel = viewModel(
+    // Use the class overloads. Inlining six owner lookups into this large
+    // composition caused invalid register moves in the Android debug DEX.
+    val mediaViewModel = viewModel(GalleryMediaViewModel::class,
         factory = remember(mediaStoreRepository, initialMediaAccess) {
             GalleryMediaViewModelFactory(mediaStoreRepository, initialMediaAccess)
         }
     )
     val mediaUiState by mediaViewModel.uiState.collectAsStateWithLifecycle()
     val navigationRepository = remember(context) { GalleryNavigationRepository(context) }
-    val navigationViewModel: GalleryNavigationViewModel = viewModel(
+    val navigationViewModel = viewModel(GalleryNavigationViewModel::class,
         factory = remember(navigationRepository) { GalleryNavigationViewModelFactory(navigationRepository, startInAlbums) }
     )
     var albumTransition by remember { mutableStateOf<AlbumTransitionSpec?>(null) }
@@ -454,7 +456,7 @@ fun GalleryApp(
             else location.duringAlbumReturn(albumTransition?.takeIf { it.mode == AlbumTransitionMode.Closing }?.album?.id)
         }
     }
-    val viewerSessionViewModel: GalleryViewerSessionViewModel = viewModel()
+    val viewerSessionViewModel = viewModel(GalleryViewerSessionViewModel::class)
     val retainedViewerSession = remember(viewerSessionViewModel) { viewerSessionViewModel.session }
     val selectedTab = navigationUiState.selectedTab
     val destination = navigationUiState.destination
@@ -476,7 +478,7 @@ fun GalleryApp(
     val favoritesRepository = remember(context) { FavoritesRepository(context) }
     val recentlyDeletedRepository = remember(context) { RecentlyDeletedRepository(context) }
     val hiddenSecurityRepository = remember(context) { HiddenSecurityRepository(context) }
-    val lockedSecurityViewModel: LockedMediaSecurityViewModel = viewModel(
+    val lockedSecurityViewModel = viewModel(LockedMediaSecurityViewModel::class,
         factory = remember(hiddenSecurityRepository) {
             LockedMediaSecurityViewModelFactory(hiddenSecurityRepository)
         }
@@ -505,7 +507,7 @@ fun GalleryApp(
         mutableStateOf(mediaManagementAccessRepository.status())
     }
     val documentPhotoRepository = remember(context) { DocumentPhotoRepository(context) }
-    val documentPhotosViewModel: DocumentPhotosViewModel = viewModel(
+    val documentPhotosViewModel = viewModel(DocumentPhotosViewModel::class,
         factory = remember(documentPhotoRepository) {
             DocumentPhotosViewModelFactory(documentPhotoRepository)
         }
@@ -606,7 +608,7 @@ fun GalleryApp(
         }
     }
     var mediaOpenTransition by remember { mutableStateOf<MediaOpenTransitionSpec?>(null) }
-    val videoPlayers: com.example.nativegallery.player.GalleryVideoPlayerStore = viewModel()
+    val videoPlayers = viewModel(com.example.nativegallery.player.GalleryVideoPlayerStore::class)
     var pendingMediaOpenKey by remember { mutableStateOf<Int?>(null) }
     var viewerOpeningPreview by remember { mutableStateOf<Bitmap?>(null) }
     var viewerOpeningPreviewId by remember { mutableStateOf<String?>(null) }
@@ -649,33 +651,45 @@ fun GalleryApp(
     LaunchedEffect(analysisLifecycleState) {
         if (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED)) biometricAvailable = context.supportsBiometricPrompt()
     }
-    LaunchedEffect(viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState) {
+    LaunchedEffect(viewerVisible, destination, selectedTab, analysisLifecycleState, mainPagerState, launchIntroVisible) {
         snapshotFlow {
             val moving = albumTransition != null || albumClosePreparing ||
                 pendingMediaOpenKey != null || mediaOpenTransition != null ||
                 mediaCloseTransition != null || mainPagerState.isScrollInProgress
-            val blockVideoDecoder = viewerVisible || moving
+            val blockVideoDecoder = launchIntroVisible || viewerVisible || moving
             val listScrolling = photosListState.isScrollInProgress ||
                 albumsListState.isScrollInProgress ||
                 albumDetailListState.isScrollInProgress ||
                 gridScrolling.value
             listOf(moving, blockVideoDecoder, listScrolling)
-        }.collect { (moving, blockVideoDecoder, listScrolling) ->
-            com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(
-                blockVideoDecoder || listScrolling ||
-                    (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        (destination == GalleryDestination.PhotoReview || destination == GalleryDestination.PhotoEditor))
-            )
-            com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(
+        }.collectLatest { (moving, blockVideoDecoder, listScrolling) ->
+            val analysisBusy = blockVideoDecoder || listScrolling ||
+                (analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    (destination == GalleryDestination.PhotoReview || destination == GalleryDestination.PhotoEditor))
+            val peopleAllowed = !analysisBusy &&
                 analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
-                    destination == GalleryDestination.Main &&
-                    selectedTab == GalleryTab.Albums &&
-                    !listScrolling
-            )
+                destination == GalleryDestination.Main &&
+                selectedTab == GalleryTab.Albums &&
+                !listScrolling
             // Only pause grid thumbnail decodes for page/album/viewer transitions, never while
             // dragging inside a photo/album grid (otherwise thumbnails stay blank until lift-off).
             com.example.nativegallery.ui.components.GalleryImageWorkScheduler.setNavigationMoving(moving)
+            // Visible fallback posters can start as soon as the cover lands.
+            // Only background analysis needs the extra quiet period.
             com.example.nativegallery.ui.components.VideoThumbnailDecoder.setInteractionBlocked(blockVideoDecoder)
+            if (analysisBusy) {
+                com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(true)
+            }
+            if (!peopleAllowed) {
+                com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(false)
+            }
+            if (!analysisBusy) {
+                delay(220L)
+                com.example.nativegallery.data.PhotoAnalysisWork.setInteractionBusy(false)
+                if (peopleAllowed) {
+                    com.example.nativegallery.data.PhotoAnalysisWork.setPeopleAllowed(true)
+                }
+            }
         }
     }
     DisposableEffect(Unit) {
@@ -986,11 +1000,11 @@ fun GalleryApp(
             else -> initialPresentationReady = true
         }
     }
-    LaunchedEffect(initialPresentationReady) {
-        if (initialPresentationReady && !navigationPagesWarmed) {
-            // Keep cold-start composition lean, then precompose all three primary tabs so a direct
-            // Photos-to-Menu tap does not pay the full Menu composition cost.
-            delay(1_200L)
+    LaunchedEffect(initialPresentationReady, launchIntroVisible) {
+        if (!launchIntroVisible && initialPresentationReady && !navigationPagesWarmed) {
+            // Keep cold-start and iris-aperture frames clear, then precompose the other tabs so a
+            // direct Photos-to-Menu tap does not pay the full Menu composition cost.
+            delay(500L)
             navigationPagesWarmed = true
         }
     }
@@ -1008,7 +1022,7 @@ fun GalleryApp(
         }
     }
     val peopleRepository = remember(context) { com.example.nativegallery.data.PeopleRepository(context) }
-    val peopleState = rememberPeopleState(peopleRepository, rawVisibleMedia, !areAlbumsLoading)
+    val peopleState = rememberPeopleState(peopleRepository, rawVisibleMedia, !areAlbumsLoading && !launchIntroVisible)
     var showAllPeople by rememberSaveable { mutableStateOf(false) }
     val peopleGridOpen = showAllPeople && peopleState.enabled && selectedTab == GalleryTab.Albums
     val focusManager = LocalFocusManager.current
@@ -3802,6 +3816,7 @@ fun GalleryApp(
                     rootBoundsInWindow = transitionRootBoundsInWindow,
                     transitionStyle = settings.folderTransitionStyle,
                     useClassicAnimation = settings.useClassicAlbumAnimation,
+                    highFrameRate = settings.performanceMode,
                     onCommitted = { committedTransition ->
                         if (albumTransition?.key == committedTransition.key) {
                             albumTransitionCommittedKey = committedTransition.key
@@ -3817,7 +3832,18 @@ fun GalleryApp(
                             } else {
                                 albumTransition = null
                                 albumTransitionCommittedKey = -1
-                                navigationViewModel.clearSelectedAlbum()
+                                // Dispose the overlay first. A job avoids another observable
+                                // state change and a root recomposition just to schedule cleanup.
+                                val albumId = finishedTransition.album.id
+                                val closingKey = finishedTransition.key
+                                prefetchScope.launch {
+                                    withFrameNanos { }
+                                    val current = navigationViewModel.uiState.value
+                                    if (albumTransitionKey == closingKey && albumTransition == null &&
+                                        current.destination == GalleryDestination.Main && current.selectedAlbumId == albumId) {
+                                        navigationViewModel.clearSelectedAlbum()
+                                    }
+                                }
                             }
                         }
                     }
@@ -4520,6 +4546,12 @@ internal fun GallerySettingsSheet(
                                                 { onSettingsChange(settings.copy(themeMode = mode)) }, Modifier.weight(1f))
                                         }
                                     }
+                                    SettingsSwitchRow(
+                                        "Match app icon to theme",
+                                        "Swap the launcher icon on Light/Dark changes. Some launchers remove the old home-screen shortcut.",
+                                        settings.matchLauncherIconToTheme,
+                                        { onSettingsChange(settings.copy(matchLauncherIconToTheme = it)) }
+                                    )
                                     Text("Color palette", style = MaterialTheme.typography.labelLarge,
                                         modifier = Modifier.padding(top = 6.dp))
                                     GalleryPalette.entries.forEach { palette ->
@@ -5796,13 +5828,14 @@ internal fun AlbumTransitionHost(
     useClassicAnimation: Boolean,
     onCommitted: (AlbumTransitionSpec) -> Unit,
     onFinished: (AlbumTransitionSpec) -> Unit,
+    highFrameRate: Boolean = false,
     content: @Composable (Album, Boolean) -> Unit
 ) {
     val motion = current()
     val committed = motion != null && (motion.mode != AlbumTransitionMode.Opening || committedKey() == motion.key)
     PositionAwareAlbumTransitionOverlay(
         motion, settledAlbum, committed, rootWidthPx, rootHeightPx, rootBoundsInWindow,
-        transitionStyle, useClassicAnimation, onCommitted, onFinished
+        transitionStyle, useClassicAnimation, onCommitted, onFinished, highFrameRate
     ) { album ->
         // A normal return reuses the settled page, including its scroll effects.
         // Reversing before settlement must keep the lightweight opening rows.
@@ -5824,6 +5857,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
     useClassicAnimation: Boolean = false,
     onCommitted: (AlbumTransitionSpec) -> Unit,
     onFinished: (AlbumTransitionSpec) -> Unit,
+    highFrameRate: Boolean = false,
     content: @Composable (Album) -> Unit
 ) {
     val pageAlbum = transition?.album ?: settledAlbum ?: return
@@ -5842,6 +5876,19 @@ internal fun PositionAwareAlbumTransitionOverlay(
         clampToViewport = false
     ) ?: Rect(0f, 0f, rootWidthPx, rootHeightPx)
     val moving = transition != null && sourceBounds.isUsableTransitionBounds()
+    // A system Back event has no touch boost. Give the Compose view a scoped
+    // animation vote and leave the user's idle refresh policy intact.
+    if (moving && highFrameRate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val previous = view.requestedFrameRate
+            val high = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            view.requestedFrameRate = high
+            onDispose {
+                if (view.requestedFrameRate == high) view.requestedFrameRate = previous
+            }
+        }
+    }
     if (transition != null && !moving) {
         LaunchedEffect(transition.key) {
             if (!committed) onCommitted(transition)

@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.first
 class MainActivity : ComponentActivity() {
     private var performanceModeEnabled = true
     @Volatile
+    private var introActive = false
+    @Volatile
     private var galleryPresentationReady = false
     private var launchPreDrawListener: ViewTreeObserver.OnPreDrawListener? = null
     private val launchGateTimeout = Runnable { setGalleryPresentationReady(true) }
@@ -68,6 +70,8 @@ class MainActivity : ComponentActivity() {
             intent.action == Intent.ACTION_MAIN &&
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         val playIntro = freshLauncher && initialSettingsSnapshot.showLaunchIntro
+        introActive = playIntro
+        applyPerformanceMode(initialSettingsSnapshot.performanceMode)
         if (savedInstanceState == null && !playIntro) {
             // Fresh launches open directly into the intro surface; non-intro cold starts wait for the gallery snapshot.
             installDirectLaunchGate()
@@ -103,11 +107,16 @@ class MainActivity : ComponentActivity() {
                 }
 
             val latestDarkTheme by androidx.compose.runtime.rememberUpdatedState(darkTheme)
+            val latestMatchLauncherIcon by androidx.compose.runtime.rememberUpdatedState(gallerySettings.matchLauncherIconToTheme)
             val lifecycleOwner = LocalLifecycleOwner.current
             androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_STOP) {
-                        AppLauncherIconController.syncLauncherIcon(this@MainActivity, latestDarkTheme)
+                        AppLauncherIconController.syncLauncherIcon(
+                            this@MainActivity,
+                            latestDarkTheme,
+                            latestMatchLauncherIcon
+                        )
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -145,7 +154,9 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(gallerySettings.performanceMode) {
-                applyPerformanceMode(gallerySettings.performanceMode)
+                if (gallerySettings.performanceMode != performanceModeEnabled) {
+                    applyPerformanceMode(gallerySettings.performanceMode)
+                }
             }
 
             val albumsRevealAlpha by animateFloatAsState(
@@ -198,8 +209,7 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 if (introVisible) {
-                    // Fade one solid rectangle. Applying fractional alpha to the
-                    // whole gallery forces a full-size offscreen render on launch.
+                    // This layer has just one solid rectangle, so no offscreen blend is needed.
                     Spacer(Modifier.fillMaxSize().graphicsLayer {
                         alpha = 1f - albumsRevealAlpha
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
@@ -207,9 +217,11 @@ class MainActivity : ComponentActivity() {
                     PhotoLaneIntro(
                         ready = initialGalleryReady,
                         darkTheme = renderedDarkTheme,
+                        targetFrameRate = if (gallerySettings.performanceMode) window.attributes.preferredRefreshRate else 0f,
                         onFirstFrame = { galleryStarted = true },
                         onApertureStart = { introApertureOpening = true },
                         onFinished = {
+                            introActive = false
                             introApertureOpening = true
                             introVisible = false
                         }
@@ -258,7 +270,12 @@ class MainActivity : ComponentActivity() {
             if (isFinishing || isDestroyed || !window.decorView.hasWindowFocus()) return@postOnAnimation
             // OEM Recents transitions can replace the surface after onResume. Reassert
             // the preference once the focused window is drawable, respecting the setting.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && performanceModeEnabled) {
+            // Skip resetting to 0 Hz during the launch intro so we don't trigger a
+            // mid-aperture display mode change.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                performanceModeEnabled &&
+                !introActive
+            ) {
                 requestFrameRate(window.decorView, 0f)
             }
             applyPerformanceMode(performanceModeEnabled)
@@ -300,9 +317,12 @@ class MainActivity : ComponentActivity() {
             ?: return
 
         val attributes = window.attributes
-        attributes.preferredDisplayModeId = bestMode.modeId
-        attributes.preferredRefreshRate = bestMode.refreshRate
-        window.attributes = attributes
+        if (attributes.preferredDisplayModeId != bestMode.modeId ||
+            attributes.preferredRefreshRate != bestMode.refreshRate) {
+            attributes.preferredDisplayModeId = bestMode.modeId
+            attributes.preferredRefreshRate = bestMode.refreshRate
+            window.attributes = attributes
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             window.setFrameRateBoostOnTouchEnabled(true)

@@ -67,6 +67,7 @@ internal object PhotoLaneIntroMotion {
 internal fun PhotoLaneIntro(
     ready: Boolean,
     darkTheme: Boolean = true,
+    targetFrameRate: Float = 0f,
     onFirstFrame: () -> Unit,
     onApertureStart: () -> Unit = {},
     onFinished: () -> Unit
@@ -93,7 +94,8 @@ internal fun PhotoLaneIntro(
                 darkTheme = darkTheme,
                 onFirstFrame = { latestFirstFrame.value() },
                 onApertureStart = { latestApertureStart.value() },
-                onFinished = { latestFinished.value() }
+                onFinished = { latestFinished.value() },
+                targetFrameRate = targetFrameRate
             )
         },
         modifier = Modifier.fillMaxSize(),
@@ -575,11 +577,14 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         strokePaint.alpha = (160f * presence * (1f - p * 0.65f)).toInt()
         canvas.drawCircle(cx, midY, inner, strokePaint)
         canvas.restore()
-        shaderMatrix.setScale(inner, inner, cx, midY)
-        apertureFeatherShader?.setLocalMatrix(shaderMatrix)
-        fillPaint.shader = apertureFeatherShader
-        fillPaint.alpha = (255f * presence * (1f - p * 0.82f)).toInt()
-        canvas.drawCircle(cx, midY, inner, fillPaint)
+        val featherAlpha = (255f * presence * (1f - p * 0.82f)).toInt().coerceIn(0, 255)
+        if (featherAlpha > 0) {
+            shaderMatrix.setScale(inner, inner, cx, midY)
+            apertureFeatherShader?.setLocalMatrix(shaderMatrix)
+            fillPaint.shader = apertureFeatherShader
+            fillPaint.alpha = featherAlpha
+            canvas.drawCircle(cx, midY, inner, fillPaint)
+        }
     }
 
     private fun drawViewfinderBrackets(canvas: Canvas, millis: Long, exitT: Float, contentExitAlpha: Float) {

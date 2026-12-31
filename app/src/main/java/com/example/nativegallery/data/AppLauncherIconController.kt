@@ -8,7 +8,11 @@ internal object AppLauncherIconController {
     private const val LIGHT_ALIAS = "com.example.nativegallery.MainActivityLight"
     private const val DARK_ALIAS = "com.example.nativegallery.MainActivityDark"
 
-    fun syncLauncherIcon(context: Context, darkMode: Boolean) {
+    fun syncLauncherIcon(context: Context, darkMode: Boolean, enabled: Boolean) {
+        // ColorOS and several other OEM launchers remove pinned home-screen shortcuts
+        // whenever an activity-alias is disabled. Leave the current launcher entry alone
+        // unless the user explicitly opts into theme-matched icon switching.
+        if (!enabled) return
         val appContext = context.applicationContext
         val pm = appContext.packageManager
         val pkg = appContext.packageName

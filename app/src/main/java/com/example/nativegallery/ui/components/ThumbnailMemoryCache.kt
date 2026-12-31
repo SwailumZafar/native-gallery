@@ -71,6 +71,18 @@ object ThumbnailMemoryCache {
         return getNearest(uri, requestedSize, ImageLoadQuality.Thumbnail)
     }
 
+    /** Video providers can choose different frames at different resolutions.
+     * Prefer an already-sharp poster on re-entry, even if a 384 px preview is pinned.
+     * The URI includes the revision and excludes full-quality viewer frames. */
+    internal fun gridPosterSize(identity: Uri, previewSize: Int): Int {
+        val largest = synchronized(indexLock) {
+            sizesByUri[identity.toString()]?.maxOrNull()
+        } ?: return previewSize
+        if (largest <= previewSize) return previewSize
+        // Look up outside indexLock. LruCache eviction acquires it in the opposite order.
+        return if (get(key(identity, largest))?.isRecycled == false) largest else previewSize
+    }
+
     fun getNearest(uri: Uri, requestedSize: Int, quality: ImageLoadQuality): Bitmap? {
         get(key(uri, requestedSize, quality))?.let { return it }
 

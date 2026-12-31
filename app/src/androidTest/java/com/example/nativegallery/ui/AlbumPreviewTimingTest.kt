@@ -9,6 +9,12 @@ import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.MediaType
 import com.example.nativegallery.ui.components.GalleryImageWorkScheduler
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
+import com.example.nativegallery.ui.components.ImageLoadQuality
+import com.example.nativegallery.ui.components.gridPreviewSize
+import com.example.nativegallery.ui.components.gridVideoThumbnailSize
+import com.example.nativegallery.ui.components.loadPersistedThumbnail
+import com.example.nativegallery.ui.components.mediaThumbnailCacheRevision
+import com.example.nativegallery.data.GallerySettingsRepository
 import com.example.nativegallery.ui.components.loadAlbumEntryThumbnail
 import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
 import com.example.nativegallery.ui.components.preferMedia3Poster
@@ -81,6 +87,30 @@ class AlbumPreviewTimingTest {
                     "labels=$labels warm=$warm warmMs=$warmMs recovery=$recoveryReady/${recovery.size}")
                 assertTrue("At least one poster should resolve before handoff", ready.isNotEmpty())
                 assertTrue("Opening previews must survive handoff", warm >= ready.size)
+                if (!bypass) {
+                    // Check actual disk-resident size pairs after the timed pass.
+                    // Compare bitmap identity only. No media, paths or IDs leave the phone.
+                    val metrics = target.resources.displayMetrics
+                    val columns = GallerySettingsRepository(target).initialSettings().gridDensity.albumDetailColumns
+                    val edge = ((metrics.widthPixels - metrics.density * (16 + columns - 1)) / columns).toInt()
+                    val detail = gridVideoThumbnailSize(edge, edge, 384)
+                    var pairs = 0
+                    var retained = 0
+                    for (item in items) {
+                        if (preferMedia3Poster(item) || detail <= 384) continue
+                        val identity = requireNotNull(mediaThumbnailCacheUri(item))
+                        val small = ThumbnailMemoryCache.get(ThumbnailMemoryCache.key(identity, 384)) ?: continue
+                        val sharp = loadPersistedThumbnail(target, requireNotNull(item.contentUri), detail,
+                            ImageLoadQuality.Thumbnail, true, mediaThumbnailCacheRevision(item)) ?: continue
+                        if (small === sharp) continue
+                        pairs++
+                        val reopened = loadAlbumEntryThumbnail(target, item)
+                        val live = ThumbnailMemoryCache.get(ThumbnailMemoryCache.key(identity, gridPreviewSize(item, identity)))
+                        if (reopened === sharp && live === sharp) retained++
+                    }
+                    android.util.Log.i("AlbumPreviewTiming", "sharpOnReopen=$retained/$pairs target=$detail")
+                    assertTrue("Returning rows must use the settled poster", pairs == retained)
+                }
             }
         } finally {
             GalleryImageWorkScheduler.setNavigationMoving(false)
