@@ -50,7 +50,7 @@ class AlbumPageEntryTest {
                         gridMode = AlbumDetailGridMode.Compact, onGridModeChange = {},
                         sortMode = AlbumDetailSortMode.Newest, onSortModeChange = {},
                         deferInteractiveRows = true,
-                        openingRowLimit = rememberAlbumOpeningRowLimit(current.value, 400f),
+                        openingRowLimit = rememberAlbumOpeningRowLimit({ current.value }, 400f),
                         onMediaClick = { _, _, _, _ -> }
                     )
                 }
@@ -77,10 +77,28 @@ class AlbumPageEntryTest {
         val spec = AlbumTransitionSpec(1, album, Rect(0f, 0f, 100f, 100f), 12f, AlbumTransitionMode.Opening)
         var firstLimit: Int? = null
         composeRule.setContent {
-            val limit = rememberAlbumOpeningRowLimit(spec, 400f).value
+            val limit = rememberAlbumOpeningRowLimit({ spec }, 400f).value
             SideEffect { if (firstLimit == null) firstLimit = limit }
         }
         composeRule.runOnIdle { assertEquals(Int.MAX_VALUE, firstLimit) }
+    }
+
+    @Test fun settledGridDoesNotRecomposeWhenBackStarts() {
+        val current = mutableStateOf<AlbumTransitionSpec?>(null)
+        var compositions = 0
+        composeRule.setContent {
+            val limit = rememberAlbumOpeningRowLimit({ current.value }, 400f).value
+            SideEffect {
+                assertEquals(Int.MAX_VALUE, limit)
+                compositions++
+            }
+        }
+        val settled = composeRule.runOnIdle { compositions }
+        composeRule.runOnIdle {
+            current.value = AlbumTransitionSpec(1, Album("fixture", "Sample", 4, emptyList()),
+                Rect(0f, 0f, 100f, 100f), 12f, AlbumTransitionMode.Closing)
+        }
+        composeRule.runOnIdle { assertEquals(settled, compositions) }
     }
 
     @Test fun closingRevealsTheBackdropAsSoonAsThePageLeavesFullscreen() {

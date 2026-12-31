@@ -9,6 +9,23 @@ import org.junit.Test
 import java.io.File
 
 class PhotoLaneIntroDeviceTest {
+    @Test fun preparingTheIrisLeavesTheFirstFrameUnchanged() {
+        for (dark in listOf(false, true)) {
+            val painter = IntroPainter(darkTheme = dark)
+            val first = Bitmap.createBitmap(361, 749, Bitmap.Config.ARGB_8888)
+            val next = Bitmap.createBitmap(361, 749, Bitmap.Config.ARGB_8888)
+            painter.draw(Canvas(first), 361f, 749f, 0L, 0f)
+            painter.draw(Canvas(next), 361f, 749f, 0L, 0f)
+            if (!first.sameAs(next)) {
+                for (y in 0 until first.height) for (x in 0 until first.width) {
+                    assertEquals("Initial pixel at ($x, $y), dark=$dark", next.getPixel(x, y), first.getPixel(x, y))
+                }
+                fail("The prepared surface differs from the initial surface")
+            }
+            assertEquals(255, Color.alpha(first.getPixel(180, 374)))
+        }
+    }
+
     // Mirror SurfaceFlinger: paint into a translucent surface, then place
     // that surface above the fixture background. Reuse a nonempty buffer.
     private fun renderOver(bitmap: Bitmap, painter: IntroPainter, time: Long, open: Float, dark: Boolean, background: Int) {

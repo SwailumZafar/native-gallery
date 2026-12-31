@@ -67,7 +67,7 @@ class GalleryRefinementDeviceTest {
                             .clip(RoundedCornerShape(14.dp))
                             .albumTransitionSource("endpoint", hiddenId, cornerRadiusDp = 14f)
                             .background(Color.Magenta))
-                        PositionAwareAlbumTransitionOverlay(transition.value, null, false, root.width, root.height, root,
+                        PositionAwareAlbumTransitionOverlay(transition.value, null, { -1 }, root.width, root.height, root,
                             onCommitted = {}, onFinished = {}) { Box(Modifier.fillMaxSize().background(Color.Blue)) }
                     }
                 }

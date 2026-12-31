@@ -144,6 +144,7 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val aperturePath = Path()
+    private var aperturePrepared = false
     // Keep each stroked curve's raster bounds local to a single blade.
     private val apertureEdges = Array(6) { Path() }
     // The intro owns its translucent surface. Replace only the opening after
@@ -507,6 +508,12 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         }
     }
 
+    private fun drawAperture(canvas: Canvas, width: Float, height: Float, open: Float) {
+        aperturePaint.color = PhotoLaneIntroMotion.revealColor(darkTheme, open)
+        if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
+        else drawLightAperture(canvas, width, height, open)
+    }
+
     /** Fully defines one frame, including the alpha seen by the window underneath. */
     fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
         if (open >= 1f) {
@@ -516,9 +523,19 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         prepare(width, height)
         canvas.drawColor(bgColor)
         if (open > 0f) {
-            aperturePaint.color = PhotoLaneIntroMotion.revealColor(darkTheme, open)
-            if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
-            else drawLightAperture(canvas, width, height, open)
+            drawAperture(canvas, width, height, open)
+        } else if (!aperturePrepared && millis == 0L) {
+            // The first hardware draw of the iris can compile several shader
+            // variants. Prime them in a small patch of the initial solid frame
+            // before the letters move. No extra buffer or timed wait is needed.
+            aperturePrepared = true
+            val x = width.toInt() / 2
+            val y = height.toInt() / 2
+            val checkpoint = canvas.save()
+            canvas.clipRect(x - 64, y - 64, x + 64, y + 64)
+            drawAperture(canvas, width, height, .07f)
+            canvas.drawColor(bgColor, PorterDuff.Mode.SRC)
+            canvas.restoreToCount(checkpoint)
         }
 
         val exitT = (open / 0.34f).coerceIn(0f, 1f)

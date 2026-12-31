@@ -1296,8 +1296,11 @@ private fun GalleryContent(
         navigationViewModel.openTab(GalleryTab.Albums)
     }
 
+    // Use the live state for input guards. Capturing the current destination
+    // in these handlers changes callbacks across all three retained tabs at
+    // both ends of an album visit, including every offscreen photo row.
     fun navigateToOverlay(target: GalleryDestination) {
-        if (destination != GalleryDestination.Main || overlayTransitionRunning) return
+        if (navigationUiState.destination != GalleryDestination.Main || overlayTransitionRunning) return
         overlayTransitionRunning = true
         selectedMediaIds = emptySet()
         navigationViewModel.openOverlay(target)
@@ -1519,7 +1522,7 @@ private fun GalleryContent(
     }
 
     fun openLockedMedia() {
-        if (destination != GalleryDestination.Main || overlayTransitionRunning) return
+        if (navigationUiState.destination != GalleryDestination.Main || overlayTransitionRunning) return
         overlayTransitionRunning = true
         selectedMediaIds = emptySet()
         lockedSecurityViewModel.clearMessage()
@@ -1579,10 +1582,10 @@ private fun GalleryContent(
                 .toSet()
             selectedMediaIds = selectedMediaIds - hiddenMediaIds
             viewerMediaItems = viewerMediaItems.filterNot { it.albumId == album.id }
-            if (destination != GalleryDestination.RecentlyDeleted && viewerMediaItem?.albumId == album.id) {
+            if (navigationUiState.destination != GalleryDestination.RecentlyDeleted && viewerMediaItem?.albumId == album.id) {
                 viewerVisible = false
             }
-            if (selectedAlbumId == album.id) {
+            if (navigationUiState.selectedAlbumId == album.id) {
                 navigationViewModel.clearSelectedAlbum()
             }
         }
@@ -1965,8 +1968,8 @@ private fun GalleryContent(
         if (immediateVideo != null) {
             commitOpening(immediateVideo)
         } else if (mediaItem.isVideo || (mediaItem.contentUri != null && actionMode != ViewerActionMode.Locked)) {
-            val openingDestination = destination
-            val openingTab = selectedTab
+            val openingDestination = navigationUiState.destination
+            val openingTab = navigationUiState.selectedTab
             val openingLifecycle = (context.findActivity() as? ComponentActivity)?.lifecycle
             pendingMediaOpenKey = openKey
             prefetchScope.launch {
@@ -3194,12 +3197,12 @@ private fun GalleryContent(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         CompositionLocalProvider(LocalGridPrefetchEnabled provides
-                                            (!launchIntroVisible && destination == GalleryDestination.Main &&
-                                                selectedTab == tab && !viewerVisible && !peopleGridOpen)) {
+                                            (!launchIntroVisible && selectedTab == tab && !viewerVisible &&
+                                                !peopleGridOpen && navigationUiState.destination == GalleryDestination.Main)) {
                                         when (tab) {
                                             GalleryTab.Photos -> PhotosScreen(
                                                 mediaItems = searchedVisibleMedia,
-                                                isActive = destination == GalleryDestination.Main && selectedTab == GalleryTab.Photos &&
+                                                isActive = selectedTab == GalleryTab.Photos && navigationUiState.destination == GalleryDestination.Main &&
                                                     !viewerVisible && navigationTransitionIdle,
                                                 favoriteMediaIds = favoriteMediaIds,
                                                 contentPadding = innerPadding,
@@ -3222,7 +3225,7 @@ private fun GalleryContent(
                                                 },
                                                 listState = photosListState,
                                                 revealMediaId = viewerRevealMediaId.takeIf {
-                                                    destination == GalleryDestination.Main && selectedTab == GalleryTab.Photos
+                                                    selectedTab == GalleryTab.Photos && navigationUiState.destination == GalleryDestination.Main
                                                 },
                                                 onGridViewportChanged = { mediaGridViewports[GalleryDestination.Main] = it },
                                                 selectedMediaIds = selectedMediaIds,
@@ -3242,7 +3245,7 @@ private fun GalleryContent(
                                                 refreshAction = mediaViewModel::refreshFromPull,
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onMediaBoundsChanged = { mediaItem, bounds ->
-                                                    if (destination == GalleryDestination.Main && selectedTab == GalleryTab.Photos &&
+                                                    if (selectedTab == GalleryTab.Photos && navigationUiState.destination == GalleryDestination.Main &&
                                                         bounds.isUsableTransitionBounds()
                                                     ) {
                                                         mediaTileBounds[mediaItem.id] = bounds
@@ -3404,7 +3407,7 @@ private fun GalleryContent(
                                                 onOpenMoments = { navigateToOverlay(GalleryDestination.Moments) },
                                                 onOpenPlaces = ::openPlaces,
                                                 onOpenCollage = {
-                                                    if (destination == GalleryDestination.Main && !overlayTransitionRunning) {
+                                                    if (navigationUiState.destination == GalleryDestination.Main && !overlayTransitionRunning) {
                                                         collageInitialIds = emptyList(); collageVisible = true
                                                     }
                                                 },
@@ -3910,7 +3913,7 @@ private fun GalleryContent(
                             activeSharedElementKey = viewerSharedElementKey ?: mediaOpenTransition?.sharedElementKey,
                             albumEnterProgress = 1f,
                             deferInteractiveRows = deferRows,
-                            openingRowLimit = rememberAlbumOpeningRowLimit(albumTransition, rootWidthPx),
+                            openingRowLimit = rememberAlbumOpeningRowLimit({ albumTransition }, rootWidthPx),
                             gridMode = albumDetailGridModes[pageAlbum.id] ?: defaultAlbumGridMode,
                             onGridModeChange = { gridMode -> albumDetailGridModes[pageAlbum.id] = gridMode },
                             sortMode = albumDetailSortModes[pageAlbum.id] ?: AlbumDetailSortMode.Newest,
@@ -3928,7 +3931,7 @@ private fun GalleryContent(
                             onCollageSelected = ::collageSelectedMedia,
                             onHideAlbum = { hideAlbumAndReturn(pageAlbum) },
                             onMediaBoundsChanged = { mediaItem, bounds ->
-                                if (destination == GalleryDestination.AlbumDetail && bounds.isUsableTransitionBounds()) {
+                                if (navigationUiState.destination == GalleryDestination.AlbumDetail && bounds.isUsableTransitionBounds()) {
                                     mediaTileBounds[mediaItem.id] = bounds
                                 }
                             },
@@ -5877,9 +5880,8 @@ internal fun AlbumTransitionHost(
     content: @Composable (Album, Boolean) -> Unit
 ) {
     val motion = current()
-    val committed = motion != null && (motion.mode != AlbumTransitionMode.Opening || committedKey() == motion.key)
     PositionAwareAlbumTransitionOverlay(
-        motion, settledAlbum, committed, rootWidthPx, rootHeightPx, rootBoundsInWindow,
+        motion, settledAlbum, committedKey, rootWidthPx, rootHeightPx, rootBoundsInWindow,
         transitionStyle, useClassicAnimation, onCommitted, onFinished
     ) { album ->
         // A normal return reuses the settled page, including its scroll effects.
@@ -5914,7 +5916,7 @@ private fun AlbumFrameRateRequest(active: () -> Boolean) {
 internal fun PositionAwareAlbumTransitionOverlay(
     transition: AlbumTransitionSpec?,
     settledAlbum: Album?,
-    committed: Boolean,
+    committedKey: () -> Int,
     rootWidthPx: Float,
     rootHeightPx: Float,
     rootBoundsInWindow: Rect,
@@ -5942,7 +5944,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
     val moving = transition != null && sourceBounds.isUsableTransitionBounds()
     if (transition != null && !moving) {
         LaunchedEffect(transition.key) {
-            if (!committed) onCommitted(transition)
+            if (transition.mode == AlbumTransitionMode.Opening && committedKey() != transition.key) onCommitted(transition)
             onFinished(transition)
         }
     }
@@ -5956,7 +5958,10 @@ internal fun PositionAwareAlbumTransitionOverlay(
     // captured cover rather than snapping to the current spatial fraction.
     val pageReveal = animateFloatAsState(if (pageReady) 1f else 0f, tween(110), label = "album cover handoff")
     LaunchedEffect(transition?.key, pageReady) {
-        if (pageReady && transition?.mode == AlbumTransitionMode.Opening && !committed) onCommitted(transition)
+        // Acknowledging the handoff hides the source tile. It should not
+        // recompose the entire overlay on the first measured grid frame.
+        if (moving && pageReady && transition?.mode == AlbumTransitionMode.Opening &&
+            committedKey() != transition.key) onCommitted(transition)
     }
 
     // Direction changes share the in-flight value instead of jumping to an endpoint.

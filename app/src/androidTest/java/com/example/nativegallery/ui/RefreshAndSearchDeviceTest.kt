@@ -69,6 +69,28 @@ class RefreshAndSearchDeviceTest {
         assertEquals(initial, field.fetchSemanticsNode().boundsInRoot)
     }
 
+    @Test fun retainedPhotoTileUsesTheLatestViewerAndItems() {
+        val first = com.example.nativegallery.model.MediaItem("retained", "generated",
+            com.example.nativegallery.model.MediaType.Photo, "Retained photo", "Today",
+            imageRes = com.example.nativegallery.R.drawable.ic_launcher_foreground)
+        val second = first.copy(id = "new", title = "New photo")
+        var changed by mutableStateOf(false)
+        val opens = mutableListOf<String>()
+        rule.setContent { GalleryTheme {
+            val updated = changed
+            PhotosScreen(if (updated) listOf(first, second) else listOf(first),
+                contentPadding = PaddingValues(0.dp), listState = rememberLazyListState(),
+                onMediaClickWithItems = { item, items, _, _, _ ->
+                    opens += "$updated-${item.id}-${items.size}"
+                })
+        } }
+        rule.onNodeWithContentDescription("Retained photo").performClick()
+        rule.runOnIdle { changed = true }
+        rule.onNodeWithContentDescription("New photo").assertExists()
+        rule.onNodeWithContentDescription("Retained photo").performClick()
+        rule.runOnIdle { assertEquals(listOf("false-retained-1", "true-retained-2"), opens) }
+    }
+
     @Test fun photosSearchHasAnIntermediateDismissalAndDoesNotReopenAfterClearingFocus() {
         var query by mutableStateOf("")
         val photo = com.example.nativegallery.model.MediaItem("search-fixture", "generated", com.example.nativegallery.model.MediaType.Photo, "World", "Today")

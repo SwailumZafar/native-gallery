@@ -36,12 +36,19 @@ internal fun rememberAlbumPageReady(
  * the limit. The existing page and its scroll position survive later closes. */
 @Composable
 internal fun rememberAlbumOpeningRowLimit(
-    transition: AlbumTransitionSpec?,
+    transition: () -> AlbumTransitionSpec?,
     rootWidth: Float
 ): State<Int> {
     // The cover gets a frame before the page, so the spring may already have
     // left zero. Gate on what is actually drawn, not on the animation start.
-    val budget = remember { mutableIntStateOf(if (transition.coversGrid(rootWidth)) 0 else Int.MAX_VALUE) }
+    val budget = remember {
+        // Only the initial decision belongs to composition. The derived state
+        // below observes reversals until the last batch is mounted.
+        val covered = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            transition().coversGrid(rootWidth)
+        }
+        mutableIntStateOf(if (covered) 0 else Int.MAX_VALUE)
+    }
     LaunchedEffect(Unit) {
         if (budget.intValue == Int.MAX_VALUE) return@LaunchedEffect
         for (rows in intArrayOf(3, 6, Int.MAX_VALUE)) {
@@ -55,7 +62,7 @@ internal fun rememberAlbumOpeningRowLimit(
     return remember(rootWidth) {
         derivedStateOf(structuralEqualityPolicy()) {
             val rows = budget.intValue
-            if (rows < Int.MAX_VALUE && latest.value.coversGrid(rootWidth)) rows else Int.MAX_VALUE
+            if (rows < Int.MAX_VALUE && latest.value().coversGrid(rootWidth)) rows else Int.MAX_VALUE
         }
     }
 }

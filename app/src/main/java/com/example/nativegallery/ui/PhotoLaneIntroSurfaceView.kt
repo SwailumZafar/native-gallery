@@ -65,7 +65,9 @@ internal class PhotoLaneIntroSurfaceView(
         }
         val token = ++generation
         running = true
-        val thread = object : HandlerThread("PhotoLaneIntro", Process.THREAD_PRIORITY_DISPLAY) {
+        // This thread only draws the temporary intro surface. Give it the
+        // display deadline while the first library composition is CPU-bound.
+        val thread = object : HandlerThread("PhotoLaneIntro", Process.THREAD_PRIORITY_URGENT_DISPLAY) {
             override fun onLooperPrepared() {
                 val choreographer = Choreographer.getInstance()
                 val painter = IntroPainter(darkTheme = darkTheme)
@@ -85,6 +87,9 @@ internal class PhotoLaneIntroSurfaceView(
                             opening = true
                         }
                         val aperture = (apertureNanos.toFloat() / (PhotoLaneIntroMotion.ApertureMillis * 1_000_000)).coerceIn(0f, 1f)
+                        // Request the next vsync before posting this buffer. A
+                        // slow dequeue must not make us miss registration too.
+                        if (aperture < 1f) choreographer.postFrameCallback(this)
                         val surface = holder.surface
                         try {
                             if (surface.isValid) {
@@ -126,7 +131,7 @@ internal class PhotoLaneIntroSurfaceView(
                             running = false
                             mainHandler.post(onFinished)
                             quitSafely()
-                        } else if (running && token == generation) choreographer.postFrameCallback(this)
+                        }
                     }
                 }
                 choreographer.postFrameCallback(callback)

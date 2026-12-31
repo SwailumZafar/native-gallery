@@ -217,6 +217,29 @@ fun PhotosScreen(
         }
     }
     val tileBounds = remember { mutableMapOf<String, Rect>() }
+    // LazyListScope builds its section callbacks outside composition. Keep
+    // their identities stable when a retained tab gets new navigation handlers.
+    // Read the current filter and handlers only when a tile is used.
+    val latestBounds by rememberUpdatedState(onMediaBoundsChanged)
+    val latestItems by rememberUpdatedState(filteredMediaItems)
+    val latestOpenWithItems by rememberUpdatedState(onMediaClickWithItems)
+    val latestOpen by rememberUpdatedState(onMediaClick)
+    val latestLongClick by rememberUpdatedState(onMediaLongClick)
+    val latestToggle by rememberUpdatedState(onMediaSelectionToggle)
+    val recordBounds = remember {
+        { item: MediaItem, bounds: Rect ->
+            tileBounds[item.id] = bounds
+            latestBounds(item, bounds)
+        }
+    }
+    val openTile = remember {
+        { item: MediaItem, bounds: Rect, key: String, prefix: String ->
+            latestOpenWithItems?.invoke(item, latestItems, bounds, key, prefix)
+                ?: latestOpen(item, bounds, key, prefix)
+        }
+    }
+    val longClickTile = remember { { item: MediaItem -> latestLongClick(item) } }
+    val toggleTile = remember { { item: MediaItem -> latestToggle(item) } }
     val rootBounds = remember { PhotoBoundsRef() }
     val latestSelectedMediaIds by rememberUpdatedState(selectedMediaIds)
     val isSelectionMode = selectedMediaIds.isNotEmpty()
@@ -449,16 +472,10 @@ fun PhotosScreen(
                         trackTileBounds = trackTileBounds,
                         deferThumbnailLoads = deferThumbnailLoads,
                         activeSharedElementKey = activeSharedElementKey,
-                        onMediaBoundsChanged = { mediaItem, bounds ->
-                            tileBounds[mediaItem.id] = bounds
-                            onMediaBoundsChanged(mediaItem, bounds)
-                        },
-                        onMediaLongClick = onMediaLongClick,
-                        onMediaSelectionToggle = onMediaSelectionToggle,
-                        onMediaClick = { mediaItem, bounds, key, prefix ->
-                            onMediaClickWithItems?.invoke(mediaItem, filteredMediaItems, bounds, key, prefix)
-                                ?: onMediaClick(mediaItem, bounds, key, prefix)
-                        }
+                        onMediaBoundsChanged = recordBounds,
+                        onMediaLongClick = longClickTile,
+                        onMediaSelectionToggle = toggleTile,
+                        onMediaClick = openTile
                     )
                 }
             }
