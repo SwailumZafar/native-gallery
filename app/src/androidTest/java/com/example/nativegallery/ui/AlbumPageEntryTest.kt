@@ -83,12 +83,22 @@ class AlbumPageEntryTest {
         composeRule.runOnIdle { assertEquals(Int.MAX_VALUE, firstLimit) }
     }
 
+    @Test fun closingRevealsTheBackdropAsSoonAsThePageLeavesFullscreen() {
+        val motion = AlbumTransitionMotion(opening = false)
+        assertTrue(motion.fullyExpanded)
+        runBlocking { motion.progress.snapTo(.999f) }
+        assertFalse(motion.fullyExpanded)
+        runBlocking { motion.progress.snapTo(1f) }
+        assertTrue(motion.fullyExpanded)
+    }
+
     @Test fun aCapturedCoverGetsMovingFramesBeforeTheGridIsMounted() {
         composeRule.mainClock.autoAdvance = false
         val album = mutableStateOf("settled")
         var pageMounted = false
         composeRule.setContent {
-            val ready = rememberAlbumPageReady(album.value, deferNewPage = album.value == "opening").value
+            val ready = rememberAlbumPageReady(album.value, deferNewPage = album.value == "opening",
+                stageBehindCover = true).value
             SideEffect { pageMounted = ready }
         }
         composeRule.waitForIdle()

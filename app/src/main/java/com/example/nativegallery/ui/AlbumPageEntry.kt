@@ -13,13 +13,18 @@ import androidx.compose.runtime.withFrameNanos
 
 /** Submit the moving captured cover before composing a new album's grid. */
 @Composable
-internal fun rememberAlbumPageReady(albumId: String, deferNewPage: Boolean): State<Boolean> {
+internal fun rememberAlbumPageReady(
+    albumId: String,
+    deferNewPage: Boolean,
+    stageBehindCover: Boolean = false
+): State<Boolean> {
     val ready = remember(albumId) { mutableStateOf(!deferNewPage) }
-    LaunchedEffect(albumId) {
+    LaunchedEffect(albumId, deferNewPage) {
         if (!ready.value) {
-            // The page initially contains single-node cached rows, so one submitted
-            // cover frame is enough. Do not hold a blank page for several frames.
-            withFrameNanos { }
+            // The first animation frame establishes time zero. A normal captured
+            // cover can submit its first moving frame before measuring the grid.
+            // Loss of the cover or a reversal cancels this wait immediately.
+            if (deferNewPage) repeat(if (stageBehindCover) 2 else 1) { withFrameNanos { } }
             ready.value = true
         }
     }

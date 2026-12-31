@@ -404,7 +404,6 @@ private val GalleryMediaBoundsTransform = BoundsTransform { _, _ ->
     tween(durationMillis = GalleryMotion.SharedBoundsMillis, easing = FastOutSlowInEasing)
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun GalleryApp(
     settings: GallerySettings,
@@ -414,6 +413,40 @@ fun GalleryApp(
     onSettingsChange: (GallerySettings) -> Unit
 ) {
     val context = LocalContext.current
+    val initialMediaAccess = remember(context) { MediaPermissions.currentAccess(context) }
+    val permissionPrompt = rememberSaveable {
+        mutableStateOf(!MediaPermissions.shouldRequestOnLaunch(context))
+    }
+    // Keep startup factories and saveable state in a small scope. In the large
+    // content method D8 reused a live register across the saveable-state lookup.
+    val mediaViewModel = viewModel(GalleryMediaViewModel::class,
+        factory = remember(context, initialMediaAccess) {
+            GalleryMediaViewModelFactory(MediaStoreGalleryRepository(context), initialMediaAccess)
+        }
+    )
+    val navigationViewModel = viewModel(GalleryNavigationViewModel::class,
+        factory = remember(context, startInAlbums) {
+            GalleryNavigationViewModelFactory(GalleryNavigationRepository(context), startInAlbums)
+        }
+    )
+    GalleryContent(settings, launchIntroVisible, onInitialPresentationReady, onSettingsChange,
+        initialMediaAccess.hasAccess, permissionPrompt, mediaViewModel, navigationViewModel)
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
+@Composable
+private fun GalleryContent(
+    settings: GallerySettings,
+    launchIntroVisible: Boolean,
+    onInitialPresentationReady: (Boolean) -> Unit,
+    onSettingsChange: (GallerySettings) -> Unit,
+    hadInitialMediaAccess: Boolean,
+    permissionPrompt: androidx.compose.runtime.MutableState<Boolean>,
+    mediaViewModel: GalleryMediaViewModel,
+    navigationViewModel: GalleryNavigationViewModel
+) {
+    val context = LocalContext.current
+    var initialPermissionPromptHandled by permissionPrompt
     val hapticFeedback = LocalHapticFeedback.current
     val separatingFoldBounds = rememberSeparatingFoldBounds(context)
     val viewerConfiguration = LocalConfiguration.current
@@ -430,23 +463,7 @@ fun GalleryApp(
     val mediaStoreWriteRepository = remember(context) { MediaStoreWriteRepository(context) }
     val prefetchScope = rememberCoroutineScope()
     var albumPrefetch by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val mediaStoreRepository = remember(context) { MediaStoreGalleryRepository(context) }
-    val initialMediaAccess = remember(context) { MediaPermissions.currentAccess(context) }
-    var initialPermissionPromptHandled by rememberSaveable {
-        mutableStateOf(!MediaPermissions.shouldRequestOnLaunch(context))
-    }
-    // Use the class overloads. Inlining six owner lookups into this large
-    // composition caused invalid register moves in the Android debug DEX.
-    val mediaViewModel = viewModel(GalleryMediaViewModel::class,
-        factory = remember(mediaStoreRepository, initialMediaAccess) {
-            GalleryMediaViewModelFactory(mediaStoreRepository, initialMediaAccess)
-        }
-    )
     val mediaUiState by mediaViewModel.uiState.collectAsStateWithLifecycle()
-    val navigationRepository = remember(context) { GalleryNavigationRepository(context) }
-    val navigationViewModel = viewModel(GalleryNavigationViewModel::class,
-        factory = remember(navigationRepository) { GalleryNavigationViewModelFactory(navigationRepository, startInAlbums) }
-    )
     var albumTransition by remember { mutableStateOf<AlbumTransitionSpec?>(null) }
     val liveNavigation = navigationViewModel.uiState.collectAsStateWithLifecycle()
     val navigationUiState by remember(liveNavigation) {
@@ -891,7 +908,7 @@ fun GalleryApp(
     val emptySnapshot = remember { GallerySnapshot(emptyList(), emptyList()) }
     val isLoadingMedia = mediaAccess.hasAccess && mediaStoreSnapshot == null
     val areAlbumsLoading = isLoadingMedia || (mediaAccess.hasAccess && !mediaUiState.initialSyncComplete)
-    var initialPresentationReady by remember { mutableStateOf(!initialMediaAccess.hasAccess) }
+    var initialPresentationReady by remember { mutableStateOf(!hadInitialMediaAccess) }
     var navigationPagesWarmed by remember { mutableStateOf(false) }
     SideEffect { onInitialPresentationReady(initialPresentationReady) }
     val activeSnapshot = when {
@@ -1664,7 +1681,11 @@ fun GalleryApp(
                 source = capturedSource,
                 previewBitmap = DisplayedBitmapCache.get(album.coverUri),
                 sortMode = openingSort
-            )
+            ).also { spec ->
+                if (capturedSource?.available == true) {
+                    spec.motion.startWithInput(prefetchScope, settings.folderTransitionStyle == FolderTransitionStyle.Fast)
+                }
+            }
             return
         }
         navigationViewModel.openAlbumDetail(album.id)
@@ -1721,7 +1742,11 @@ fun GalleryApp(
                 sortMode = albumDetailSortModes[closingAlbum.id] ?: AlbumDetailSortMode.Newest,
                 firstVisibleRow = albumDetailListState.firstVisibleItemIndex,
                 firstVisibleRowOffset = albumDetailListState.firstVisibleItemScrollOffset
-            )
+            ).also { spec ->
+                if (spec.source?.available == true) {
+                    spec.motion.startWithInput(prefetchScope, settings.folderTransitionStyle == FolderTransitionStyle.Fast)
+                }
+            }
         } else {
             albumTransition = null
             albumTransitionCommittedKey = -1
@@ -1736,12 +1761,19 @@ fun GalleryApp(
             return
         }
         if (albumClosePreparing) return
+        // An attached card with a recorded layer already knows the return
+        // geometry. Avoid invalidating and drawing the unchanged detail page
+        // twice on Back. A missing/stale cover still gets the layout pass.
+        val source = selectedAlbumId?.let(albumTransitionSources::get)
+        if (source != null && source.boundsInWindow.isUsableTransitionBounds()) {
+            finishCloseAlbumDetail()
+            return
+        }
         albumClosePreparing = true
         prefetchScope.launch {
             try {
-                // The retained Albums layer is normally culled behind the detail page.
-                // Submit its current cover and layout before capturing the return hero,
-                // including after new media arrives while the task is in Recents.
+                // Let new layout coordinates settle after Recents. Only a missing
+                // source needs a redraw of the grid behind the opaque detail page.
                 repeat(2) { withFrameNanos { } }
                 finishCloseAlbumDetail()
             } finally {
@@ -3099,8 +3131,20 @@ fun GalleryApp(
                                         // The moving opaque page reveals the retained screen beneath it.
                                         // Fading both sides together exposes the empty scaffold mid-slide.
                                         alpha = when {
-                                            albumClosePreparing || reviewTransition -> 1f
-                                            destination == GalleryDestination.AlbumDetail && albumTransition == null -> 0f
+                                            reviewTransition -> 1f
+                                            destination == GalleryDestination.AlbumDetail -> {
+                                                val motion = albumTransition
+                                                when {
+                                                    motion == null -> {
+                                                        val needsCover = albumClosePreparing &&
+                                                            selectedAlbumId?.let(albumTransitionSources::get) == null
+                                                        if (needsCover) 1f else 0f
+                                                    }
+                                                    motion.mode == AlbumTransitionMode.Closing &&
+                                                        motion.source != null && motion.motion.fullyExpanded -> 0f
+                                                    else -> 1f
+                                                }
+                                            }
                                             else -> mainAlpha.value
                                         }
                                         translationX = mainOffset.value * size.width / 10f
@@ -3807,6 +3851,9 @@ fun GalleryApp(
                     }
                 )
 
+                if (settings.performanceMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    AlbumFrameRateRequest { albumClosePreparing || albumTransition != null }
+                }
                 AlbumTransitionHost(
                     current = { albumTransition },
                     committedKey = { albumTransitionCommittedKey },
@@ -3816,7 +3863,6 @@ fun GalleryApp(
                     rootBoundsInWindow = transitionRootBoundsInWindow,
                     transitionStyle = settings.folderTransitionStyle,
                     useClassicAnimation = settings.useClassicAlbumAnimation,
-                    highFrameRate = settings.performanceMode,
                     onCommitted = { committedTransition ->
                         if (albumTransition?.key == committedTransition.key) {
                             albumTransitionCommittedKey = committedTransition.key
@@ -5828,20 +5874,39 @@ internal fun AlbumTransitionHost(
     useClassicAnimation: Boolean,
     onCommitted: (AlbumTransitionSpec) -> Unit,
     onFinished: (AlbumTransitionSpec) -> Unit,
-    highFrameRate: Boolean = false,
     content: @Composable (Album, Boolean) -> Unit
 ) {
     val motion = current()
     val committed = motion != null && (motion.mode != AlbumTransitionMode.Opening || committedKey() == motion.key)
     PositionAwareAlbumTransitionOverlay(
         motion, settledAlbum, committed, rootWidthPx, rootHeightPx, rootBoundsInWindow,
-        transitionStyle, useClassicAnimation, onCommitted, onFinished, highFrameRate
+        transitionStyle, useClassicAnimation, onCommitted, onFinished
     ) { album ->
         // A normal return reuses the settled page, including its scroll effects.
         // Reversing before settlement must keep the lightweight opening rows.
         val settled = remember(album.id) { mutableStateOf(false) }
         if (motion == null) SideEffect { settled.value = true }
         content(album, motion != null && !settled.value)
+    }
+}
+
+// Request the high rate on Back as soon as preparation begins. Observe the
+// flags here so the entire pager doesn't recompose for a frame-rate change.
+@androidx.annotation.RequiresApi(35)
+@Composable
+private fun AlbumFrameRateRequest(active: () -> Boolean) {
+    if (!active()) return
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val previous = view.requestedFrameRate
+        val high = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        // Preserve the concrete panel rate already requested by the activity.
+        // Switching it to a category at tap time forces another traversal.
+        val request = previous == 0f || previous == android.view.View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        if (request) view.requestedFrameRate = high
+        onDispose {
+            if (request && view.requestedFrameRate == high) view.requestedFrameRate = previous
+        }
     }
 }
 
@@ -5857,7 +5922,6 @@ internal fun PositionAwareAlbumTransitionOverlay(
     useClassicAnimation: Boolean = false,
     onCommitted: (AlbumTransitionSpec) -> Unit,
     onFinished: (AlbumTransitionSpec) -> Unit,
-    highFrameRate: Boolean = false,
     content: @Composable (Album) -> Unit
 ) {
     val pageAlbum = transition?.album ?: settledAlbum ?: return
@@ -5876,19 +5940,6 @@ internal fun PositionAwareAlbumTransitionOverlay(
         clampToViewport = false
     ) ?: Rect(0f, 0f, rootWidthPx, rootHeightPx)
     val moving = transition != null && sourceBounds.isUsableTransitionBounds()
-    // A system Back event has no touch boost. Give the Compose view a scoped
-    // animation vote and leave the user's idle refresh policy intact.
-    if (moving && highFrameRate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            val previous = view.requestedFrameRate
-            val high = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            view.requestedFrameRate = high
-            onDispose {
-                if (view.requestedFrameRate == high) view.requestedFrameRate = previous
-            }
-        }
-    }
     if (transition != null && !moving) {
         LaunchedEffect(transition.key) {
             if (!committed) onCommitted(transition)
@@ -5898,7 +5949,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
     val pageReady by rememberAlbumPageReady(
         pageAlbum.id,
         deferNewPage = moving && transition?.mode == AlbumTransitionMode.Opening &&
-            (transition.source?.available == true || transition.previewBitmap != null)
+            (transition.source?.available == true || transition.previewBitmap != null),
+        stageBehindCover = smoothPacing && transitionStyle == FolderTransitionStyle.Normal
     )
     // If composing the first grid takes a frame longer, blend from the actual
     // captured cover rather than snapping to the current spatial fraction.
@@ -5921,7 +5973,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
 
     LaunchedEffect(transition?.key) {
         if (transition == null || !moving) return@LaunchedEffect
-        transition.motion.animateTo(
+        transition.motion.play(
             opening = transition.mode == AlbumTransitionMode.Opening,
             fast = transitionStyle == FolderTransitionStyle.Fast,
             bottomCover = sourceBounds.center.y >= rootHeightPx * .75f
@@ -5992,69 +6044,79 @@ internal fun PositionAwareAlbumTransitionOverlay(
             source = transition.source,
             preview = transition.previewBitmap
         )
-        if (transition != null && moving && !classic) Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
-                    val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
-                    alpha = if (sourceAtRest.value) 0f else lerp(1f, cover, pageReveal.value)
-                    if (alpha > 0f) {
-                        clip = true
-                        shape = MediaHeroShape(containerFrame().bounds,
-                            lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
-                    }
-                }
-        ) {
+        if (transition != null && moving && !classic) {
             val source = transition.source
             val capturedCover = source?.available == true
-            if (!capturedCover) GalleryImage(
-                imageRes = transition.album.coverRes,
-                imageUri = transition.album.coverUri.takeUnless { transition.previewBitmap != null },
-                contentDescription = transition.album.name,
+            val coverOpacity = {
+                val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
+                val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
+                if (sourceAtRest.value) 0f else lerp(1f, cover, pageReveal.value)
+            }
+            Box(
                 modifier = Modifier
-                    .then(if (transition.previewBitmap != null) Modifier.fillMaxSize() else Modifier
-                        .requiredWidth(with(density) { sourceBounds.width.toDp() })
-                        .requiredHeight(with(density) { sourceBounds.height.toDp() }))
+                    .fillMaxSize()
                     .graphicsLayer {
-                        if (transition.previewBitmap == null) {
-                            val crop = albumCoverTransform(sourceBounds.width, sourceBounds.height, containerFrame().bounds)
+                        val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
+                        // Keep the rounded crop in window space. Fade the card in
+                        // its own smaller layer to avoid a screen-sized saveLayer.
+                        val opacity = coverOpacity()
+                        alpha = if (capturedCover && opacity > 0f) 1f else opacity
+                        if (alpha > 0f) {
+                            clip = true
+                            shape = MediaHeroShape(containerFrame().bounds,
+                                lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
+                        }
+                    }
+            ) {
+                if (!capturedCover) GalleryImage(
+                    imageRes = transition.album.coverRes,
+                    imageUri = transition.album.coverUri.takeUnless { transition.previewBitmap != null },
+                    contentDescription = transition.album.name,
+                    modifier = Modifier
+                        .then(if (transition.previewBitmap != null) Modifier.fillMaxSize() else Modifier
+                            .requiredWidth(with(density) { sourceBounds.width.toDp() })
+                            .requiredHeight(with(density) { sourceBounds.height.toDp() }))
+                        .graphicsLayer {
+                            if (transition.previewBitmap == null) {
+                                val crop = albumCoverTransform(sourceBounds.width, sourceBounds.height, containerFrame().bounds)
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                translationX = crop.translation.x
+                                translationY = crop.translation.y
+                                scaleX = crop.scale
+                                scaleY = crop.scale
+                            }
+                        },
+                    cornerRadius = 0.dp,
+                    contentScale = ContentScale.Crop,
+                    thumbnailSize = 512,
+                    loadQuality = ImageLoadQuality.Thumbnail,
+                    backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
+                    cachedOnly = true,
+                    animatedPlaceholder = false,
+                    drawBounds = if (transition.previewBitmap != null) { { containerFrame().bounds } } else null,
+                    initialBitmap = transition.previewBitmap,
+                    isVideo = transition.album.hasVideoBadge,
+                    cacheRevision = transition.album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) }
+                )
+                if (source != null && source.available) {
+                    Box(Modifier
+                        .requiredWidth(with(density) { source.size.width.toDp() })
+                        .requiredHeight(with(density) { source.size.height.toDp() })
+                        .graphicsLayer {
+                            val crop = albumCoverTransform(source.size.width.toFloat(), source.size.height.toFloat(), containerFrame().bounds)
+                            alpha = coverOpacity()
                             transformOrigin = TransformOrigin(0f, 0f)
                             translationX = crop.translation.x
                             translationY = crop.translation.y
                             scaleX = crop.scale
                             scaleY = crop.scale
                         }
-                    },
-                cornerRadius = 0.dp,
-                contentScale = ContentScale.Crop,
-                thumbnailSize = 512,
-                loadQuality = ImageLoadQuality.Thumbnail,
-                backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
-                cachedOnly = true,
-                animatedPlaceholder = false,
-                drawBounds = if (transition.previewBitmap != null) { { containerFrame().bounds } } else null,
-                initialBitmap = transition.previewBitmap,
-                isVideo = transition.album.hasVideoBadge,
-                cacheRevision = transition.album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) }
-            )
-            if (source != null && source.available) {
-                Box(Modifier
-                    .requiredWidth(with(density) { source.size.width.toDp() })
-                    .requiredHeight(with(density) { source.size.height.toDp() })
-                    .graphicsLayer {
-                        val crop = albumCoverTransform(source.size.width.toFloat(), source.size.height.toFloat(), containerFrame().bounds)
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        translationX = crop.translation.x
-                        translationY = crop.translation.y
-                        scaleX = crop.scale
-                        scaleY = crop.scale
-                    }
-                    .drawBehind {
-                        if (source.available && source.size.width > 0 && source.size.height > 0) {
-                            drawLayer(source.layer)
-                        }
-                    })
+                        .drawBehind {
+                            if (source.available && source.size.width > 0 && source.size.height > 0) {
+                                drawLayer(source.layer)
+                            }
+                        })
+                }
             }
         }
     }

@@ -5,6 +5,8 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -25,6 +27,14 @@ internal object PhotoLaneIntroMotion {
     const val AssemblyMillis = 680L
     const val ApertureMillis = 565L
     const val TotalMillis = AssemblyMillis + ApertureMillis
+    private val revealEasing = androidx.compose.animation.core.CubicBezierEasing(0.20f, 0f, 0f, 1f)
+
+    // The iris and the original 420 ms dimmer share a clock.
+    fun revealColor(darkTheme: Boolean, aperture: Float): Int {
+        val fraction = (aperture * ApertureMillis / 420f).coerceIn(0f, 1f)
+        val alpha = (255f * .28f * (1f - revealEasing.transform(fraction))).roundToInt()
+        return if (alpha == 0) 0 else (alpha shl 24) or (if (darkTheme) 0x07080D else 0xF5F7FC)
+    }
 
     // A cold graphics pipeline can miss several vsyncs. Don't skip a whole
     // lettering cue on resume. Leave ordinary 30/60/120 Hz frame steps alone.
@@ -69,12 +79,10 @@ internal fun PhotoLaneIntro(
     darkTheme: Boolean = true,
     targetFrameRate: Float = 0f,
     onFirstFrame: () -> Unit,
-    onApertureStart: () -> Unit = {},
     onFinished: () -> Unit
 ) {
     val context = LocalContext.current
     val latestFirstFrame = rememberUpdatedState(onFirstFrame)
-    val latestApertureStart = rememberUpdatedState(onApertureStart)
     val latestFinished = rememberUpdatedState(onFinished)
     val reducedMotion = remember {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -93,7 +101,6 @@ internal fun PhotoLaneIntro(
                 reducedMotion = reducedMotion,
                 darkTheme = darkTheme,
                 onFirstFrame = { latestFirstFrame.value() },
-                onApertureStart = { latestApertureStart.value() },
                 onFinished = { latestFinished.value() },
                 targetFrameRate = targetFrameRate
             )
@@ -136,9 +143,14 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    private val coverPath = Path()
     private val aperturePath = Path()
-    private val seamPath = Path()
+    // Keep each stroked curve's raster bounds local to a single blade.
+    private val apertureEdges = Array(6) { Path() }
+    // The intro owns its translucent surface. Replace only the opening after
+    // drawing the blades, so the GPU doesn't need an inverse clip on every draw.
+    private val aperturePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    }
     private val bladePath = Path()
     private val badgePath = Path()
     private val clipPath = Path()
@@ -393,55 +405,51 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         val p = PhotoLaneIntroMotion.easeAperture(open)
         val midY = height * 0.5f
         val diag = hypot(width, height)
-        val outer = diag * 2f
+        // Stop 40% along the old ray to the 2-diagonal endpoint. The outer
+        // chord remains outside the screen while the visible seam stays put.
+        val outer = diag * .8f
         val inner = diag * 0.58f * p
         val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
 
         // Six gently curved edges match the actual blade lips, rather than a circular wipe.
-        aperturePath.reset()
+        aperturePath.rewind()
         for (i in 0 until 6) {
             val a = rotation + i * PI.toFloat() / 3f
             val b = a + PI.toFloat() / 3f
-            if (i == 0) aperturePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
-            aperturePath.quadTo(
-                cx + cos((a + b) * 0.5f) * inner * 1.02f,
-                midY + sin((a + b) * 0.5f) * inner * 1.02f,
-                cx + cos(b) * inner, midY + sin(b) * inner
-            )
+            val x0 = cx + cos(a) * inner
+            val y0 = midY + sin(a) * inner
+            val controlX = cx + cos((a + b) * 0.5f) * inner * 1.02f
+            val controlY = midY + sin((a + b) * 0.5f) * inner * 1.02f
+            val x1 = cx + cos(b) * inner
+            val y1 = midY + sin(b) * inner
+            if (i == 0) aperturePath.moveTo(x0, y0)
+            aperturePath.quadTo(controlX, controlY, x1, y1)
+            val edge = apertureEdges[i]
+            edge.rewind()
+            edge.moveTo(x0, y0)
+            edge.quadTo(controlX, controlY, x1, y1)
         }
         aperturePath.close()
-        coverPath.reset()
-        coverPath.fillType = Path.FillType.EVEN_ODD
-        coverPath.addRect(0f, 0f, width, height, Path.Direction.CW)
-        if (inner > 0.5f) {
-            coverPath.addPath(aperturePath)
-        }
-
-        fillPaint.shader = null
-        fillPaint.color = bgColor
-        fillPaint.alpha = 255
-        canvas.drawPath(coverPath, fillPaint)
 
         val bladeVis = (open * 8f).coerceIn(0f, 1f) * (1f - (open - 0.80f).coerceAtLeast(0f) / 0.16f).coerceIn(0f, 1f)
         if (bladeVis > 0f && inner > 1f) {
-            canvas.save()
-            canvas.clipPath(coverPath)
             shaderMatrix.setRotate(rotation * 180f / PI.toFloat(), cx, midY)
             for (i in 0 until 6) {
                 val a = rotation + i * PI.toFloat() / 3f
                 val tang = a + 0.55f
                 bladePath.reset()
-                bladePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
-                bladePath.lineTo(cx + cos(tang) * outer, midY + sin(tang) * outer)
+                val x0 = cx + cos(a) * inner
+                val y0 = midY + sin(a) * inner
+                val x1 = cx + cos(tang) * outer + (x0 - cx) * .6f
+                val y1 = midY + sin(tang) * outer + (y0 - midY) * .6f
+                bladePath.moveTo(x0, y0)
+                bladePath.lineTo(x1, y1)
                 val b = a + PI.toFloat() / 3f
                 val tangB = b + 0.55f
-                bladePath.lineTo(cx + cos(tangB) * outer, midY + sin(tangB) * outer)
+                bladePath.lineTo(cx + cos(tangB) * outer + cos(b) * inner * .6f,
+                    midY + sin(tangB) * outer + sin(b) * inner * .6f)
                 bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
-                bladePath.quadTo(
-                    cx + cos((a + b) * 0.5f) * inner * 1.02f,
-                    midY + sin((a + b) * 0.5f) * inner * 1.02f,
-                    cx + cos(a) * inner, midY + sin(a) * inner
-                )
+                // The curved opening cuts through this straight inside edge.
                 bladePath.close()
 
                 val finish = bladeFillShaders[i]
@@ -450,46 +458,43 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
                 fillPaint.alpha = (255f * bladeVis).toInt().coerceIn(0, 255)
                 canvas.drawPath(bladePath, fillPaint)
 
-                seamPath.reset()
-                seamPath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
-                seamPath.lineTo(cx + cos(tang) * outer, midY + sin(tang) * outer)
                 // A broad contact shadow and a fine highlight give the overlapping leaves depth.
                 strokePaint.shader = null
                 strokePaint.color = bladeShadowColor
                 strokePaint.strokeWidth = (unit * 0.007f).coerceAtLeast(2f)
                 strokePaint.alpha = (95f * bladeVis).toInt().coerceIn(0, 255)
-                canvas.drawPath(seamPath, strokePaint)
+                canvas.drawLine(x0, y0, x1, y1, strokePaint)
                 strokePaint.color = bladeStrokeColor
                 strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
                 strokePaint.alpha = (190f * bladeVis).toInt().coerceIn(0, 255)
-                canvas.drawPath(seamPath, strokePaint)
-                canvas.save()
-                canvas.translate(-sin(a) * unit * 0.0028f, cos(a) * unit * 0.0028f)
+                canvas.drawLine(x0, y0, x1, y1, strokePaint)
+                val dx = -sin(a) * unit * 0.0028f
+                val dy = cos(a) * unit * 0.0028f
                 strokePaint.color = bladeHighlightColor
                 strokePaint.strokeWidth = (unit * 0.001f).coerceAtLeast(0.8f)
                 strokePaint.alpha = (85f * bladeVis).toInt().coerceIn(0, 255)
-                canvas.drawPath(seamPath, strokePaint)
-                canvas.restore()
+                canvas.drawLine(x0 + dx, y0 + dy, x1 + dx, y1 + dy, strokePaint)
             }
             // Beveled inner lip and an inset machining line stay outside the revealed Gallery.
             strokePaint.color = bladeShadowColor
             strokePaint.strokeWidth = (unit * 0.010f).coerceAtLeast(3f)
             strokePaint.alpha = (125f * bladeVis).toInt().coerceIn(0, 255)
-            canvas.drawPath(aperturePath, strokePaint)
+            for (edge in apertureEdges) canvas.drawPath(edge, strokePaint)
             strokePaint.color = rimStrokeColor
             strokePaint.strokeWidth = (unit * 0.0024f).coerceAtLeast(1f)
             strokePaint.alpha = (225f * bladeVis).toInt().coerceIn(0, 255)
-            canvas.drawPath(aperturePath, strokePaint)
+            for (edge in apertureEdges) canvas.drawPath(edge, strokePaint)
             canvas.save()
             val rimScale = 1f + unit * 0.013f / inner
             canvas.scale(rimScale, rimScale, cx, midY)
             strokePaint.color = bladeHighlightColor
             strokePaint.strokeWidth = (unit * 0.001f).coerceAtLeast(0.8f)
             strokePaint.alpha = (65f * bladeVis).toInt().coerceIn(0, 255)
-            canvas.drawPath(aperturePath, strokePaint)
+            for (edge in apertureEdges) canvas.drawPath(edge, strokePaint)
             canvas.restore()
-            canvas.restore()
-
+        }
+        if (inner > .5f) canvas.drawPath(aperturePath, aperturePaint)
+        if (bladeVis > 0f && inner > 1f) {
             // Seamless circular vignette feather matching the circular aperture edge.
             val featherAlpha = (255f * bladeVis * (1f - p * 0.82f)).toInt().coerceIn(0, 255)
             if (featherAlpha > 0) {
@@ -502,11 +507,19 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
         }
     }
 
+    /** Fully defines one frame, including the alpha seen by the window underneath. */
     fun draw(canvas: Canvas, width: Float, height: Float, millis: Long, open: Float) {
+        if (open >= 1f) {
+            canvas.drawColor(0, PorterDuff.Mode.SRC)
+            return
+        }
         prepare(width, height)
-        if (open <= 0f) canvas.drawColor(bgColor)
-        else if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
-        else drawLightAperture(canvas, width, height, open)
+        canvas.drawColor(bgColor)
+        if (open > 0f) {
+            aperturePaint.color = PhotoLaneIntroMotion.revealColor(darkTheme, open)
+            if (darkTheme) drawOriginalDarkAperture(canvas, width, height, open)
+            else drawLightAperture(canvas, width, height, open)
+        }
 
         val exitT = (open / 0.34f).coerceIn(0f, 1f)
         val contentExitAlpha = 1f - PhotoLaneIntroMotion.easeInOutCubic(exitT)
@@ -536,31 +549,30 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
     private fun drawOriginalDarkAperture(canvas: Canvas, width: Float, height: Float, open: Float) {
         val p = PhotoLaneIntroMotion.easeAperture(open)
         val midY = height * 0.5f
-        val outer = hypot(width, height) * 2f
-        val inner = hypot(width, height) * 0.58f * p
+        val diag = hypot(width, height)
+        val outer = diag * .8f
+        val inner = diag * 0.58f * p
         val rotation = (-22f + 42f * p) * PI.toFloat() / 180f
-        coverPath.reset()
-        coverPath.fillType = Path.FillType.EVEN_ODD
-        coverPath.addRect(0f, 0f, width, height, Path.Direction.CW)
-        if (inner > 0.5f) coverPath.addCircle(cx, midY, inner, Path.Direction.CCW)
-        fillPaint.shader = null
-        fillPaint.color = bgColor
-        fillPaint.alpha = 255
-        canvas.drawPath(coverPath, fillPaint)
         val presence = (open * 8f).coerceIn(0f, 1f) * (1f - (open - 0.80f).coerceAtLeast(0f) / 0.16f).coerceIn(0f, 1f)
-        if (presence <= 0f || inner <= 1f) return
-        canvas.save()
-        canvas.clipPath(coverPath)
+        if (presence <= 0f || inner <= 1f) {
+            if (inner > .5f) canvas.drawCircle(cx, midY, inner, aperturePaint)
+            return
+        }
         for (i in 0 until 6) {
             val a = rotation + i * PI.toFloat() / 3f
             val b = a + PI.toFloat() / 3f
-            bladePath.reset()
-            bladePath.moveTo(cx + cos(a) * inner, midY + sin(a) * inner)
-            bladePath.lineTo(cx + cos(a + 0.55f) * outer, midY + sin(a + 0.55f) * outer)
-            bladePath.lineTo(cx + cos(b + 0.55f) * outer, midY + sin(b + 0.55f) * outer)
-            bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
-            bladePath.close()
+            val x0 = cx + cos(a) * inner
+            val y0 = midY + sin(a) * inner
+            val x1 = cx + cos(a + 0.55f) * outer + (x0 - cx) * .6f
+            val y1 = midY + sin(a + 0.55f) * outer + (y0 - midY) * .6f
             if (i % 2 == 1) {
+                bladePath.rewind()
+                bladePath.moveTo(x0, y0)
+                bladePath.lineTo(x1, y1)
+                bladePath.lineTo(cx + cos(b + 0.55f) * outer + cos(b) * inner * .6f,
+                    midY + sin(b + 0.55f) * outer + sin(b) * inner * .6f)
+                bladePath.lineTo(cx + cos(b) * inner, midY + sin(b) * inner)
+                bladePath.close()
                 fillPaint.shader = originalBladeShader
                 fillPaint.alpha = (225f * presence).toInt()
                 canvas.drawPath(bladePath, fillPaint)
@@ -569,14 +581,13 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
             strokePaint.color = 0xFF394260.toInt()
             strokePaint.strokeWidth = (unit * 0.0014f).coerceAtLeast(1f)
             strokePaint.alpha = (175f * presence * (1f - p * 0.55f)).toInt()
-            canvas.drawLine(cx + cos(a) * inner, midY + sin(a) * inner,
-                cx + cos(a + 0.55f) * outer, midY + sin(a + 0.55f) * outer, strokePaint)
+            canvas.drawLine(x0, y0, x1, y1, strokePaint)
         }
         strokePaint.color = 0xFF3B4566.toInt()
         strokePaint.strokeWidth = (unit * 0.0018f).coerceAtLeast(1f)
         strokePaint.alpha = (160f * presence * (1f - p * 0.65f)).toInt()
         canvas.drawCircle(cx, midY, inner, strokePaint)
-        canvas.restore()
+        canvas.drawCircle(cx, midY, inner, aperturePaint)
         val featherAlpha = (255f * presence * (1f - p * 0.82f)).toInt().coerceIn(0, 255)
         if (featherAlpha > 0) {
             shaderMatrix.setScale(inner, inner, cx, midY)

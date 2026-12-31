@@ -1,9 +1,7 @@
 package com.example.nativegallery.ui
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -25,7 +23,6 @@ internal class PhotoLaneIntroSurfaceView(
     private val onFirstFrame: () -> Unit,
     private val onFinished: () -> Unit,
     private val darkTheme: Boolean = true,
-    private val onApertureStart: () -> Unit = {},
     private val targetFrameRate: Float = 0f
 ) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile var galleryReady = false
@@ -35,7 +32,6 @@ internal class PhotoLaneIntroSurfaceView(
     private var renderThread: HandlerThread? = null
     private var firstFrameSent = false
     private val firstFrameDelivered = AtomicBoolean(false)
-    private val apertureStartDelivered = AtomicBoolean(false)
     private var finished = false
     private var assemblyNanos = 0L
     private var apertureNanos = 0L
@@ -84,9 +80,6 @@ internal class PhotoLaneIntroSurfaceView(
                         if (reducedMotion) assemblyNanos = PhotoLaneIntroMotion.AssemblyMillis * 1_000_000
                         else assemblyNanos = (assemblyNanos + delta).coerceAtMost(PhotoLaneIntroMotion.AssemblyMillis * 1_000_000)
                         if (assemblyNanos >= PhotoLaneIntroMotion.AssemblyMillis * 1_000_000 && galleryReady) {
-                            if (!opening && apertureStartDelivered.compareAndSet(false, true)) {
-                                mainHandler.post(onApertureStart)
-                            }
                             if (reducedMotion) apertureNanos = PhotoLaneIntroMotion.ApertureMillis * 1_000_000
                             else if (opening) apertureNanos += delta
                             opening = true
@@ -97,8 +90,6 @@ internal class PhotoLaneIntroSurfaceView(
                             if (surface.isValid) {
                                 val canvas = surface.lockHardwareCanvas()
                                 try {
-                                    // The assembly fills the entire surface with an opaque color.
-                                    if (aperture > 0f) canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                                     painter.draw(canvas, canvas.width.toFloat(), canvas.height.toFloat(), assemblyNanos / 1_000_000, aperture)
                                 } finally { surface.unlockCanvasAndPost(canvas) }
                                 val posted = System.nanoTime()

@@ -36,8 +36,8 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 88
-        versionName = "0.9.85"
+        versionCode = 90
+        versionName = "0.9.87"
         testInstrumentationRunner = when {
             providers.gradleProperty("galleryLaunchSmoke").orNull == "true" ->
                 "com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation"
@@ -64,6 +64,12 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            // Run instrumentation beside an installed optimized build, with separate data.
+            if (providers.gradleProperty("galleryIsolatedDebug").orNull == "true") {
+                applicationIdSuffix = ".uitest"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

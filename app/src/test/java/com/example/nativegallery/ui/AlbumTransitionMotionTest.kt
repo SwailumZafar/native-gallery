@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Rect
 import com.example.nativegallery.ui.components.MotionSpecs
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -61,6 +62,37 @@ class AlbumTransitionMotionTest {
     }
 
     private val heroSource = Rect(54f, 802f, 1210f, 1326f)
+
+    @Test fun capturedCoverStartsAtInputAndLayoutDoesNotRestartItsClock(): Unit = runBlocking {
+        for (opening in listOf(true, false)) {
+            val frames = Frames()
+            val scope = CoroutineScope(coroutineContext + frames)
+            val motion = AlbumTransitionMotion(opening)
+            motion.startWithInput(scope, fast = false)
+            frames.tick()
+            val overlay = scope.launch { motion.play(opening, fast = false, bottomCover = false) }
+            yield()
+            frames.tick()
+            assertTrue(motion.progress.value in 0.001f..0.999f)
+            repeat(if (opening) 22 else 15) { frames.tick() }
+            assertTrue(overlay.isActive)
+            frames.tick()
+            withTimeout(1000) { overlay.join() }
+            assertEquals(if (opening) 1f else 0f, motion.progress.value, 0f)
+        }
+    }
+
+    @Test fun backBeforeOverlayCancelsPendingOpening(): Unit = runBlocking {
+        val frames = Frames()
+        val scope = CoroutineScope(coroutineContext + frames)
+        val motion = AlbumTransitionMotion(true)
+        motion.startWithInput(scope, fast = false)
+        val reverse = scope.launch { motion.play(opening = false, fast = false, bottomCover = false) }
+        yield()
+        repeat(10) { frames.tick() }
+        withTimeout(1000) { reverse.join() }
+        assertEquals(0f, motion.progress.value, 0f)
+    }
 
     private fun heroExpansion(motion: AlbumTransitionMotion): Float =
         (albumContainerFrame(heroSource, 1264f, 2780f, motion.progress.value, smoothPacing = true).bounds.height - heroSource.height) /

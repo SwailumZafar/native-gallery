@@ -3,7 +3,6 @@ package com.example.nativegallery
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
-import android.provider.Settings
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
@@ -15,12 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -32,7 +29,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -79,7 +75,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             var introVisible by remember { mutableStateOf(playIntro) }
             var galleryStarted by remember { mutableStateOf(!playIntro) }
-            var introApertureOpening by remember { mutableStateOf(!playIntro) }
             var initialGalleryReady by remember { mutableStateOf(false) }
             BackHandler(enabled = introVisible) { }
             var gallerySettings by remember { mutableStateOf(initialSettingsSnapshot) }
@@ -88,9 +83,6 @@ class MainActivity : ComponentActivity() {
                 GalleryThemeMode.System -> systemInDarkTheme
                 GalleryThemeMode.Light -> false
                 GalleryThemeMode.Dark -> true
-            }
-            val reducedMotion = remember {
-                Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
             }
             var renderedDarkTheme by remember { mutableStateOf(darkTheme) }
             var renderedPalette by remember { mutableStateOf(gallerySettings.palette) }
@@ -159,12 +151,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val albumsRevealAlpha by animateFloatAsState(
-                targetValue = if (!playIntro || reducedMotion || introApertureOpening) 1f else 0.72f,
-                animationSpec = tween(durationMillis = 420, easing = ThemeCrossfadeEasing),
-                label = "intro-albums-reveal-alpha"
-            )
-
             val launchBackground = if (renderedDarkTheme) Color(0xFF07080D) else Color(0xFFF5F7FC)
             Box(
                 modifier = Modifier
@@ -209,20 +195,13 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 if (introVisible) {
-                    // This layer has just one solid rectangle, so no offscreen blend is needed.
-                    Spacer(Modifier.fillMaxSize().graphicsLayer {
-                        alpha = 1f - albumsRevealAlpha
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                    }.background(launchBackground))
                     PhotoLaneIntro(
                         ready = initialGalleryReady,
                         darkTheme = renderedDarkTheme,
                         targetFrameRate = if (gallerySettings.performanceMode) window.attributes.preferredRefreshRate else 0f,
                         onFirstFrame = { galleryStarted = true },
-                        onApertureStart = { introApertureOpening = true },
                         onFinished = {
                             introActive = false
-                            introApertureOpening = true
                             introVisible = false
                         }
                     )

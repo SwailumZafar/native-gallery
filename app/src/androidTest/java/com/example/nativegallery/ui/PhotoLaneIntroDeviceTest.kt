@@ -9,6 +9,42 @@ import org.junit.Test
 import java.io.File
 
 class PhotoLaneIntroDeviceTest {
+    // Mirror SurfaceFlinger: paint into a translucent surface, then place
+    // that surface above the fixture background. Reuse a nonempty buffer.
+    private fun renderOver(bitmap: Bitmap, painter: IntroPainter, time: Long, open: Float, dark: Boolean, background: Int) {
+        painter.draw(Canvas(bitmap), bitmap.width.toFloat(), bitmap.height.toFloat(), time, open)
+        val tint = PhotoLaneIntroMotion.revealColor(dark, open)
+        if (open >= .4f) {
+            val alpha = Color.alpha(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+            assertEquals(Color.alpha(tint), alpha)
+        }
+        Canvas(bitmap).drawColor(background, android.graphics.PorterDuff.Mode.DST_OVER)
+        if (open >= .4f) {
+            val expected = androidx.core.graphics.ColorUtils.compositeColors(tint, background)
+            val actual = bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+            assertEquals(255, Color.alpha(actual))
+            for (shift in listOf(0, 8, 16)) {
+                val delta = ((actual shr shift) and 255) - ((expected shr shift) and 255)
+                assertTrue("Unexpected channel tint at $open", kotlin.math.abs(delta) <= 1)
+            }
+        }
+    }
+
+    @Test fun apertureTintFadesOnTheSurfaceClockAndEndsFullyTransparent() {
+        for (dark in listOf(false, true)) {
+            val start = PhotoLaneIntroMotion.revealColor(dark, 0f)
+            assertEquals(71, Color.alpha(start))
+            assertEquals(if (dark) 0x07080D else 0xF5F7FC, start and 0xffffff)
+            var last = Color.alpha(start)
+            for (ms in 1..PhotoLaneIntroMotion.ApertureMillis.toInt()) {
+                val color = PhotoLaneIntroMotion.revealColor(dark, ms.toFloat() / PhotoLaneIntroMotion.ApertureMillis)
+                assertTrue(Color.alpha(color) <= last)
+                if (ms >= 420) assertEquals(0, color)
+                last = Color.alpha(color)
+            }
+        }
+    }
+
     @Test fun apertureLeavesHaveVisibleDepthInBothThemesAndClearEveryPixelAtTheEnd() {
         val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "intro-verification").apply { mkdirs() }
         for (dark in listOf(true, false)) {
@@ -18,8 +54,7 @@ class PhotoLaneIntroDeviceTest {
                 val background = if (dark) Color.rgb(16, 17, 22) else Color.rgb(248, 249, 253)
                 try {
                     bitmap.eraseColor(background)
-                    painter.draw(Canvas(bitmap), width.toFloat(), height.toFloat(), PhotoLaneIntroMotion.AssemblyMillis, 0.45f)
-                    assertEquals("The center reveals Gallery without a theme tint", background, bitmap.getPixel(width / 2, height / 2))
+                    renderOver(bitmap, painter, PhotoLaneIntroMotion.AssemblyMillis, 0.45f, dark, background)
                     val cover = if (dark) Color.rgb(7, 8, 13) else Color.rgb(245, 247, 252)
                     var visibleDetail = 0
                     for (y in 4 until height step 4) for (x in 4 until width step 4) {
@@ -31,7 +66,7 @@ class PhotoLaneIntroDeviceTest {
                     }
                     if (!dark) assertTrue("Light-mode blade shading and bevels must remain visible ($visibleDetail samples)", visibleDetail > width * height / 400)
                     bitmap.eraseColor(background)
-                    painter.draw(Canvas(bitmap), width.toFloat(), height.toFloat(), PhotoLaneIntroMotion.AssemblyMillis, 1f)
+                    renderOver(bitmap, painter, PhotoLaneIntroMotion.AssemblyMillis, 1f, dark, background)
                     for (y in 0 until height step 7) for (x in 0 until width step 7) {
                         assertEquals("No opaque final frame or corner sliver", background, bitmap.getPixel(x, y))
                     }
@@ -55,7 +90,7 @@ class PhotoLaneIntroDeviceTest {
             val bitmap = Bitmap.createBitmap(720, 1440, Bitmap.Config.ARGB_8888)
             try {
                 bitmap.eraseColor(Color.GREEN)
-                painter.draw(Canvas(bitmap), 720f, 1440f, time, aperture)
+                renderOver(bitmap, painter, time, aperture, true, Color.GREEN)
                 when (name) {
                     "early" -> {
                         var nonBg = 0
@@ -89,7 +124,7 @@ class PhotoLaneIntroDeviceTest {
                         assertTrue("Expected sculpted colored glass emblem above the wordmark", badgeColorPixels > 100)
                     }
                     "aperture" -> {
-                        assertEquals(Color.GREEN, bitmap.getPixel(360, 720))
+                        assertTrue("The green fixture must be visible through the dimmer", Color.green(bitmap.getPixel(360, 720)) > 220)
                         assertNotEquals(Color.GREEN, bitmap.getPixel(1, 1))
                         assertNotEquals(Color.GREEN, bitmap.getPixel(718, 1438))
                     }

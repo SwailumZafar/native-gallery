@@ -13,6 +13,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import com.example.nativegallery.ui.components.GalleryMotion
 import com.example.nativegallery.ui.components.MotionSpecs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -63,6 +67,40 @@ internal class BottomAlbumReturnSpring(fast: Boolean) : FloatAnimationSpec {
 /** Shared across direction changes; new albums get independent motion. */
 internal class AlbumTransitionMotion(opening: Boolean, val classic: Boolean = false) {
     val progress = Animatable(if (opening) 0f else 1f)
+    private val expanded = androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+        progress.value >= 1f
+    }
+    val fullyExpanded: Boolean get() = expanded.value
+
+    // A new, captured tile can subscribe to the frame clock in the input
+    // callback. Its origin then coincides with the overlay's first layout,
+    // instead of spending the following vsync drawing that same endpoint.
+    private var initialRun: Deferred<Unit>? = null
+    private val initialOpening = opening
+
+    fun startWithInput(scope: CoroutineScope, fast: Boolean) {
+        if (classic || initialRun != null) return
+        initialRun = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            animateTo(initialOpening, fast)
+        }
+    }
+
+    suspend fun play(opening: Boolean, fast: Boolean, bottomCover: Boolean) {
+        val run = initialRun
+        initialRun = null
+        if (run == null || opening != initialOpening || run.isCancelled) {
+            // Back may arrive even before the first layout. A reversal always
+            // animates from the live position using the usual velocity.
+            run?.cancel()
+            animateTo(opening, fast, bottomCover)
+        } else {
+            try {
+                run.await()
+            } finally {
+                run.cancel()
+            }
+        }
+    }
 
     suspend fun animateTo(opening: Boolean, fast: Boolean, bottomCover: Boolean = false) {
         val target = if (opening) 1f else 0f
