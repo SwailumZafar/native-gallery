@@ -421,9 +421,14 @@ fun GalleryApp(
     // content method D8 reused a live register across the saveable-state lookup.
     val mediaViewModel = viewModel(GalleryMediaViewModel::class,
         factory = remember(context, initialMediaAccess) {
-            GalleryMediaViewModelFactory(MediaStoreGalleryRepository(context), initialMediaAccess)
+            GalleryMediaViewModelFactory(MediaStoreGalleryRepository(context), initialMediaAccess, launchIntroVisible)
         }
     )
+    DisposableEffect(mediaViewModel, launchIntroVisible) {
+        if (!launchIntroVisible) mediaViewModel.finishLaunchIntro()
+        // Release a retained view model even if rotation interrupts the intro.
+        onDispose { mediaViewModel.finishLaunchIntro() }
+    }
     val navigationViewModel = viewModel(GalleryNavigationViewModel::class,
         factory = remember(context, startInAlbums) {
             GalleryNavigationViewModelFactory(GalleryNavigationRepository(context), startInAlbums)
@@ -991,20 +996,21 @@ private fun GalleryContent(
     // Give the first viewport, foreground gestures and video playback priority.
     // Avoid scanning large libraries on the composition thread.
     val recoveryComplete = remember(rawVisibleMedia) { mutableSetOf<String>() }
+    val pendingPosters = remember(rawVisibleMedia) {
+        lazy { com.example.nativegallery.ui.components.recoveryCandidates(rawVisibleMedia) }
+    }
     LaunchedEffect(rawVisibleMedia, areAlbumsLoading, navigationPagesWarmed, analysisLifecycleState, destination) {
         if (!navigationPagesWarmed || areAlbumsLoading || destination != GalleryDestination.Main ||
             !analysisLifecycleState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        val candidates = withContext(Dispatchers.Default) {
-            com.example.nativegallery.ui.components.recoveryCandidates(rawVisibleMedia)
-        }
-        if (candidates.isEmpty()) return@LaunchedEffect
         snapshotFlow { gridScrolling.value }.collectLatest { busy ->
-            if (!busy && recoveryComplete.size < candidates.size) {
-                delay(600)
-                com.example.nativegallery.ui.components.prepareRecoveryPosters(
-                    context.applicationContext, candidates, recoveryComplete
-                )
-            }
+            if (busy || (pendingPosters.isInitialized() && recoveryComplete.size >= pendingPosters.value.size))
+                return@collectLatest
+            // Navigating back to the same library shouldn't re-scan it on the landing frame.
+            delay(600)
+            val candidates = withContext(Dispatchers.Default) { pendingPosters.value }
+            com.example.nativegallery.ui.components.prepareRecoveryPosters(
+                context.applicationContext, candidates, recoveryComplete
+            )
         }
     }
     val galleryFrontWarmupKey = remember(visibleMedia) {
@@ -3000,8 +3006,12 @@ private fun GalleryContent(
         }
 
         androidx.compose.runtime.CompositionLocalProvider(
-            LocalDepartingMediaIds provides (animatedVisibleMedia.departing + animatedAlbumMedia.departing),
-            LocalArrivingMediaIds provides (animatedVisibleMedia.arriving + animatedAlbumMedia.arriving),
+            LocalDepartingMediaIds provides remember(animatedVisibleMedia.departing, animatedAlbumMedia.departing) {
+                animatedVisibleMedia.departing + animatedAlbumMedia.departing
+            },
+            LocalArrivingMediaIds provides remember(animatedVisibleMedia.arriving, animatedAlbumMedia.arriving) {
+                animatedVisibleMedia.arriving + animatedAlbumMedia.arriving
+            },
             LocalMediaRefreshMotion provides remember { MediaRefreshMotion() },
             LocalAlbumTransitionSources provides albumTransitionSources,
             com.example.nativegallery.ui.components.LocalGridScrolling provides gridScrolling
@@ -3879,20 +3889,11 @@ private fun GalleryContent(
                                 // The opening pass already pinned the viewport. PrefetchMediaGrid
                                 // follows it as the user scrolls, including MKVs of either kind.
                             } else {
+                                // The overlay has already released the grid. Publish the pager
+                                // and selection together, without an intermediate selected tab pass.
+                                navigationViewModel.finishAlbumReturn(finishedTransition.album.id)
                                 albumTransition = null
                                 albumTransitionCommittedKey = -1
-                                // Dispose the overlay first. A job avoids another observable
-                                // state change and a root recomposition just to schedule cleanup.
-                                val albumId = finishedTransition.album.id
-                                val closingKey = finishedTransition.key
-                                prefetchScope.launch {
-                                    withFrameNanos { }
-                                    val current = navigationViewModel.uiState.value
-                                    if (albumTransitionKey == closingKey && albumTransition == null &&
-                                        current.destination == GalleryDestination.Main && current.selectedAlbumId == albumId) {
-                                        navigationViewModel.clearSelectedAlbum()
-                                    }
-                                }
                             }
                         }
                     }
@@ -5976,6 +5977,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
         onDispose { if (source != null && source.atTile === sourceAtRest) source.atTile = null }
     }
 
+    var landed by remember(transition?.key) { mutableStateOf(false) }
     LaunchedEffect(transition?.key) {
         if (transition == null || !moving) return@LaunchedEffect
         transition.motion.play(
@@ -5983,7 +5985,22 @@ internal fun PositionAwareAlbumTransitionOverlay(
             fast = transitionStyle == FolderTransitionStyle.Fast,
             bottomCover = sourceBounds.center.y >= rootHeightPx * .75f
         )
-        onFinished(transition)
+        if (transition.mode == AlbumTransitionMode.Closing && sourceAtRest.value) {
+            landed = true
+        } else {
+            onFinished(transition)
+        }
+    }
+    if (landed && transition != null) {
+        // The source is already drawing the cover at progress zero. Forget the
+        // detail rows here while keeping the source binding and the pager visible.
+        // Launch only after this composition applied, so navigation is on a
+        // separate frame. Reversing or replacing the motion cancels the handoff.
+        LaunchedEffect(transition.key) {
+            withFrameNanos { }
+            onFinished(transition)
+        }
+        return
     }
 
     val density = LocalDensity.current

@@ -18,10 +18,33 @@ class GalleryNavigationViewModelTest {
         assertEquals(grid, grid.duringAlbumReturn(null))
         val locked = grid.copy(destination = GalleryDestination.LockedMedia)
         assertEquals(locked, locked.duringAlbumReturn("camera"))
-        vm.clearSelectedAlbum()
+        vm.finishAlbumReturn("camera")
         val landed = vm.uiState.value
         assertEquals(landed, landed.duringAlbumReturn("camera"))
         assertNull(landed.selectedAlbumId)
+    }
+
+    @Test fun staleLandingDoesNotClearAnotherAlbumOrAReopenedPage() {
+        val vm = GalleryNavigationViewModel()
+        vm.openAlbumDetail("camera")
+        vm.closeAlbumDetail()
+        vm.selectAlbumForOpening("videos")
+        vm.finishAlbumReturn("camera")
+        assertEquals("videos", vm.uiState.value.selectedAlbumId)
+        vm.openAlbumDetail("camera")
+        vm.finishAlbumReturn("camera")
+        assertEquals(GalleryDestination.AlbumDetail, vm.uiState.value.destination)
+        assertEquals("camera", vm.uiState.value.selectedAlbumId)
+    }
+
+    @Test fun returningTwiceOnlyPersistsOneClear() {
+        val writes = mutableListOf<GalleryLocation>()
+        val vm = GalleryNavigationViewModel(persistLocation = { writes += it })
+        vm.openAlbumDetail("camera")
+        vm.closeAlbumDetail()
+        writes.clear()
+        repeat(2) { vm.finishAlbumReturn("camera") }
+        assertEquals(listOf(GalleryLocation(GalleryDestination.Main, GalleryTab.Albums, null)), writes)
     }
 
     @Test fun timedOutCoverRestoresTappedAlbumAndDoesNotWriteTwice() {

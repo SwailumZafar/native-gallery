@@ -51,7 +51,8 @@ internal fun rememberAlbumOpeningRowLimit(
     }
     LaunchedEffect(Unit) {
         if (budget.intValue == Int.MAX_VALUE) return@LaunchedEffect
-        for (rows in intArrayOf(3, 6, Int.MAX_VALUE)) {
+        // The first row shares a frame with the header.
+        for (rows in intArrayOf(1, 4, 7, Int.MAX_VALUE)) {
             withFrameNanos { }
             budget.intValue = rows
         }

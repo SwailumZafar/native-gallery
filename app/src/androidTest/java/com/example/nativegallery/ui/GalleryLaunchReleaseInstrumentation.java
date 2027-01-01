@@ -29,6 +29,7 @@ public final class GalleryLaunchReleaseInstrumentation extends Instrumentation {
     private String inspectAlbum;
     private String inspectTitle;
     private boolean capture=true;
+    private boolean direct;
     private Activity activity;
     private final CopyOnWriteArrayList<Double> frames = new CopyOnWriteArrayList<>();
     @Override public void onCreate(Bundle args) {
@@ -37,6 +38,7 @@ public final class GalleryLaunchReleaseInstrumentation extends Instrumentation {
         inspectAlbum = args.getString("inspectAlbum", "");
         inspectTitle = args.getString("inspectTitle", "");
         capture = !"false".equals(args.getString("capture", "true"));
+        direct = "true".equals(args.getString("directLaunch"));
         start();
     }
     private static void check(boolean valid, String message) { if (!valid) throw new AssertionError(message); }
@@ -119,6 +121,38 @@ public final class GalleryLaunchReleaseInstrumentation extends Instrumentation {
         try {
             Context app=getTargetContext();
             check(version.equals(app.getPackageManager().getPackageInfo(app.getPackageName(),0).versionName),"Wrong installed app version");
+            if (direct) {
+                // Opt-in smoke test. Restore even an absent preference immediately
+                // after onCreate reads it, before waiting for any UI assertions.
+                android.content.SharedPreferences settings =
+                    app.getSharedPreferences("native_gallery_settings", Context.MODE_PRIVATE);
+                String key = "show_launch_intro";
+                boolean existed = settings.contains(key);
+                boolean previous = settings.getBoolean(key, true);
+                Intent launch = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
+                try {
+                    if (previous) check(settings.edit().putBoolean(key, false).commit(), "Cannot set direct launch");
+                    activity = startActivitySync(launch);
+                } finally {
+                    if (previous) {
+                        android.content.SharedPreferences.Editor edit = settings.edit();
+                        check((existed ? edit.putBoolean(key, true) : edit.remove(key)).commit(), "Cannot restore intro preference");
+                    }
+                }
+                check(settings.contains(key) == existed && settings.getBoolean(key, true) == previous,
+                    "Intro preference changed");
+                runOnMainSync(() -> activity.getWindow().addOnFrameMetricsAvailableListener(listener, new Handler(metricsThread.getLooper())));
+                SystemClock.sleep(400);
+                int id = app.getResources().getIdentifier("photo_lane_intro_timing", "id", app.getPackageName());
+                Object[] tag = new Object[1];
+                runOnMainSync(() -> tag[0] = activity.getWindow().getDecorView().getTag(id));
+                check(tag[0] == null, "Direct launch replayed the wordmark");
+                int count = frames.size();
+                waitFor("Search albums");
+                report.putString("stream", "OK (direct launch) Albums visible, preference restored, windowFrames=" + count + "\n");
+                result = Activity.RESULT_OK;
+                return;
+            }
             File folder=new File(app.getExternalFilesDir(null),"launch-verification");check(folder.isDirectory()||folder.mkdirs(),"No evidence directory");
             if(capture)getUiAutomation(); // Connect before launch, never midway through the lettering.
             Intent launch=app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());

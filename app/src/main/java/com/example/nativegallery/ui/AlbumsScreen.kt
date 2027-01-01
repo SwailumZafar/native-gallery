@@ -1722,7 +1722,13 @@ fun AlbumDetailScreen(
             }
         }
 
-        Surface(
+        // A zero row budget means the captured cover is still opaque. Split
+        // the header and list setup across vsyncs, without delaying an exposed
+        // page, restoring a scrolled album, or hiding the header on reversal.
+        val headerReady by remember(openingRowLimit) {
+            derivedStateOf { openingRowLimit == null || openingRowLimit.value > 0 }
+        }
+        if (headerReady) Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)

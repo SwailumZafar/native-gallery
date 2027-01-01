@@ -16,6 +16,7 @@ import com.example.nativegallery.data.MediaStoreGalleryRepository
 import com.example.nativegallery.model.RecentlyDeletedMedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,8 +40,10 @@ internal data class GalleryMediaUiState(
 
 internal class GalleryMediaViewModel(
     private val repository: GalleryMediaSource,
-    initialAccess: MediaAccessState
+    initialAccess: MediaAccessState,
+    launchIntroVisible: Boolean = false
 ) : ViewModel() {
+    private val introFinished = if (launchIntroVisible) CompletableDeferred<Unit>() else null
     private val refreshMutex = Mutex()
     private var scheduledRefresh: Job? = null
     private var quickRefresh: Job? = null
@@ -68,6 +71,10 @@ internal class GalleryMediaViewModel(
 
     init {
         requestFullRefresh()
+    }
+
+    fun finishLaunchIntro() {
+        introFinished?.complete(Unit)
     }
 
     fun updateAccess(access: MediaAccessState) {
@@ -135,7 +142,14 @@ internal class GalleryMediaViewModel(
                     }
                 }
                 val presentingFromCache = _uiState.value.snapshot != null
-                if (presentingFromCache) delay(80L)
+                if (presentingFromCache) {
+                    delay(80L)
+                    // Only a complete library can reveal without another query.
+                    // Cold, partial and permission-limited starts must progress independently.
+                    if (!access.isLimited && _uiState.value.initialSyncComplete) {
+                        introFinished?.await()
+                    }
+                }
                 refreshSafely {
                     val force = forceReconciliation
                     forceReconciliation = false
@@ -374,11 +388,12 @@ internal class GalleryMediaViewModel(
 
 internal class GalleryMediaViewModelFactory(
     private val repository: MediaStoreGalleryRepository,
-    private val initialAccess: MediaAccessState
+    private val initialAccess: MediaAccessState,
+    private val launchIntroVisible: Boolean
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(GalleryMediaViewModel::class.java))
-        return GalleryMediaViewModel(repository, initialAccess) as T
+        return GalleryMediaViewModel(repository, initialAccess, launchIntroVisible) as T
     }
 }

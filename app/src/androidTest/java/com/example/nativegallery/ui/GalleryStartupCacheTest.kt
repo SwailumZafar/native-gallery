@@ -14,6 +14,25 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class GalleryStartupCacheTest {
+    @Test fun cachedLibraryRevealsBeforeIntroReleasesTheBackgroundRefresh(): Unit = runBlocking {
+        val source = SlowSource()
+        val access = MediaAccessState(setOf(MediaKind.Images), false)
+        val model = withContext(Dispatchers.Main) { GalleryMediaViewModel(source, access, launchIntroVisible = true) }
+        try {
+            withTimeout(3000) { while (!model.uiState.value.initialSyncComplete) delay(10) }
+            assertSame(source.saved, model.uiState.value.snapshot)
+            assertFalse(source.started.await(220, TimeUnit.MILLISECONDS))
+            assertEquals(0, source.pages.get())
+            withContext(Dispatchers.Main) { repeat(2) { model.finishLaunchIntro() } }
+            assertTrue(source.started.await(2, TimeUnit.SECONDS))
+            source.release.countDown()
+            withTimeout(3000) { while (model.uiState.value.snapshot !== source.fresh) delay(10) }
+        } finally {
+            source.release.countDown()
+            withContext(Dispatchers.Main) { model.viewModelScope.cancel() }
+        }
+    }
+
     @Test fun savedAlbumsBecomeUsableBeforeASlowFullScanCompletes(): Unit = runBlocking {
         val source = SlowSource()
         val access = MediaAccessState(setOf(MediaKind.Images), false)

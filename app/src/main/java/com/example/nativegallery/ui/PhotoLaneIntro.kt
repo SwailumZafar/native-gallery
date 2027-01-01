@@ -534,6 +534,17 @@ internal class IntroPainter(private val darkTheme: Boolean = true) {
             val checkpoint = canvas.save()
             canvas.clipRect(x - 64, y - 64, x + 64, y + 64)
             drawAperture(canvas, width, height, .07f)
+            // The sun and first glyphs otherwise bring in new shaders and
+            // fonts during the moving badge. Use the same hidden patch and
+            // real paint sizes, then restore the integer clip before clearing.
+            if (canvas.isHardwareAccelerated) {
+                val patch = canvas.save()
+                canvas.translate(0f, y - badgeCenterY)
+                drawGlassBadge(canvas, 230L, .85f)
+                canvas.translate(0f, badgeCenterY - wordBaseline)
+                drawWordmarkAndAccent(canvas, 520L, .85f)
+                canvas.restoreToCount(patch)
+            }
             canvas.drawColor(bgColor, PorterDuff.Mode.SRC)
             canvas.restoreToCount(checkpoint)
         }

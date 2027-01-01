@@ -73,18 +73,30 @@ class AlbumPreviewTimingTest {
                 } }
                 val results = times.awaitAll()
                 val ready = results.filterNotNull().sorted()
-                val recovery = items.indices.filter { preferMedia3Poster(items[it]) }
+                val (recovery, regular) = items.indices.partition { preferMedia3Poster(items[it]) }
                 val recoveryReady = recovery.count { results[it] != null }
                 val labels = durations.awaitAll().count { it }
+                val labelsCheckedMs = SystemClock.elapsedRealtime() - start
                 val warmStart = SystemClock.elapsedRealtime()
                 val warm = items.count {
                     ThumbnailMemoryCache.getNearest(requireNotNull(mediaThumbnailCacheUri(it)), 384) != null
                 }
                 val warmMs = SystemClock.elapsedRealtime() - warmStart
+                // Exercise the same entry loader a second time. A memory lookup
+                // alone omits dispatch and thumbnail-size selection on a reopen.
+                val reopenStart = SystemClock.elapsedRealtime()
+                val reopenedCount = items.map { item ->
+                    async { loadAlbumEntryThumbnail(context, item) != null }
+                }.awaitAll().count { it }
+                val reopenMs = SystemClock.elapsedRealtime() - reopenStart
+                fun lastReady(indices: List<Int>) = indices.mapNotNull { results[it] }.maxOrNull()
                 android.util.Log.i("AlbumPreviewTiming", "bypass=$bypass sample=${items.size} ready=${ready.size} " +
                     "by100ms=${ready.count { it <= 100 }} by280ms=${ready.count { it <= 280 }} " +
                     "by400ms=${ready.count { it <= 400 }} lastMs=${ready.lastOrNull()} " +
-                    "labels=$labels warm=$warm warmMs=$warmMs recovery=$recoveryReady/${recovery.size}")
+                    "labels=$labels warm=$warm warmMs=$warmMs recovery=$recoveryReady/${recovery.size} " +
+                    "firstMs=${ready.firstOrNull()} medianMs=${ready.getOrNull((ready.size - 1) / 2)} " +
+                    "regularLastMs=${lastReady(regular)} recoveryLastMs=${lastReady(recovery)} " +
+                    "labelsCheckedMs=$labelsCheckedMs reopened=$reopenedCount reopenMs=$reopenMs")
                 assertTrue("At least one poster should resolve before handoff", ready.isNotEmpty())
                 assertTrue("Opening previews must survive handoff", warm >= ready.size)
                 if (!bypass) {

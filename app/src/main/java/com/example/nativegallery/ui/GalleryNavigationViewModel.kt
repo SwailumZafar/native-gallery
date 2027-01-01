@@ -150,6 +150,14 @@ internal class GalleryNavigationViewModel(
         updateState { it.copy(selectedAlbumId = null) }
     }
 
+    fun finishAlbumReturn(albumId: String) {
+        val current = _uiState.value
+        if (current.destination == GalleryDestination.Main && current.selectedTab == GalleryTab.Albums &&
+            current.selectedAlbumId == albumId) {
+            clearSelectedAlbum()
+        }
+    }
+
     fun cancelAlbumOpen() {
         updateState { GalleryNavigationUiState(
             destination = GalleryDestination.Main,

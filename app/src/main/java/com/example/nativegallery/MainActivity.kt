@@ -42,6 +42,7 @@ import com.example.nativegallery.data.GallerySettings
 import com.example.nativegallery.data.GallerySettingsRepository
 import com.example.nativegallery.data.GalleryThemeMode
 import com.example.nativegallery.ui.GalleryApp
+import com.example.nativegallery.ui.DirectGalleryReveal
 import com.example.nativegallery.ui.PhotoLaneIntro
 import com.example.nativegallery.ui.components.VideoThumbnailDecoderHost
 import com.example.nativegallery.ui.theme.GalleryTheme
@@ -205,6 +206,8 @@ class MainActivity : ComponentActivity() {
                             introVisible = false
                         }
                     )
+                } else if (freshLauncher && !playIntro) {
+                    DirectGalleryReveal(launchBackground)
                 }
             }
         }
