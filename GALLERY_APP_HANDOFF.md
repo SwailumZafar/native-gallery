@@ -1,8 +1,27 @@
 # Aster App Handoff
 
-Last updated: 2026-11-10
+Last updated: 2027-01-01
 
 This file is the source-of-truth handoff for the native Android gallery app. Read it before continuing work in this repo.
+
+## 0.9.90 follow-up and physical device verification
+
+- Album cover and media tile shape pickers now offer Original, Rounded, Circle, Square, and Octagon. Removed saved shapes fall back to Original.
+- The photo editor uses a single tool row and a fixed control panel with no vertical scrolling. Crop and Portrait have small animated subpanels. The Repair actions stay at a fixed height when switching between Brush and Tap object.
+- Thumbnail cache clearing discards queued writes from before the clear. Cold thumbnail tests use their own private directory and sample the newest and oldest NightCore items separately.
+- On the RMX3852, 95 final regression tests passed along with 382 JVM tests. The isolated vault test completed six lock and restore cycles with generated files. A separate test decoded and played 13 NightCore videos. The signed optimized APK was installed, verified, precompiled, and passed five NightCore open and return cycles.
+- See [phone checks](Testing/0.9.90/phone-checks.md) for the task-by-task verification and timing data.
+
+## Gallery refinement and device testing (2027-01-01)
+
+- The viewer's bottom actions enter with a short fade and lift. The overflow close icon keeps the viewer's translucent surface. Video seek controls follow playback intent during decoder buffering and retain the requested position while it is acknowledged.
+- Photo editor tools use labeled tap targets in a responsive toolbar. The active controls use a fixed panel so the preview holds its position when switching tools.
+- Settings can launch into Photos, Albums, or one visible album. The selected album uses its saved ID and falls back to Albums when it is unavailable. Appearance includes independently animated album cover and media shapes. Viewer filmstrip, grid durations, and the Favorites album have separate switches.
+- Recently Deleted warms the trash query ahead of entry and retains the last valid snapshot during refresh. Its Select all action is labeled. Grid prefetch warms the visible range first and releases video decoding to visible cells during scrolling.
+- The album detail overflow grid control animates its changes. Reordering uses the existing settle motion without the rectangular elevation layer. Photos, album contents, album lists, and Places offer additional sorts. Smart albums explain the filter behavior and provide presets.
+- Storage settings can preload thumbnail previews into `.gallery_thumbnails` under the app's private, backup-excluded files directory. Existing disk thumbnails migrate on access. Deep cleanup reviews files selected through Android's picker, supports explicit file deletion and preview cache clearing, and opens Android's device storage tools.
+- The isolated tester and instrumentation packages remain installed on the physical phone. Its USB connection was available through the existing ADB server on port 5038. Vault tests used generated MediaStore items and isolated credential preferences. Keep the tester installed for future checks.
+- Verification included 382 JVM tests, Android lint with zero errors, and an isolated debug APK build. The final APK passed 11 phone tests for customization, storage review, settings, and a cold jump into the video grid. Earlier phone batches passed the editor, viewer seek, trash, and album checks. Both generated-media vault tests completed in the earlier batch. Later vault reruns stalled in the tester and were interrupted. The final tester launched to Android's photo and video permission prompt.
 
 ## Standing Working Agreement
 

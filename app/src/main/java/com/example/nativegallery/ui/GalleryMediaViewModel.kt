@@ -35,7 +35,8 @@ internal data class GalleryMediaUiState(
     val trashedMedia: List<RecentlyDeletedMedia>,
     val initialSyncComplete: Boolean,
     val trashLoading: Boolean = false,
-    val trashLoadFailed: Boolean = false
+    val trashLoadFailed: Boolean = false,
+    val hasTrashSnapshot: Boolean = false
 )
 
 internal class GalleryMediaViewModel(
@@ -49,7 +50,6 @@ internal class GalleryMediaViewModel(
     private var quickRefresh: Job? = null
     private var trashedRefresh: Job? = null
     private var lastFullRefreshElapsedMillis = -1L
-    private var recentlyDeletedVisible = false
     private val mutationGate = GalleryMutationGate()
     private var observerRefresh: Job? = null
     private var arrivalRefreshPending = false
@@ -64,6 +64,7 @@ internal class GalleryMediaViewModel(
             snapshot = initialAccess.takeIf { it.hasAccess && !it.isLimited }
                 ?.let { repository.cachedGallery(it.mediaKinds) },
             trashedMedia = emptyList(),
+            trashLoading = initialAccess.hasAccess,
             initialSyncComplete = !initialAccess.hasAccess || (!initialAccess.isLimited && repository.hasCompleteCachedGallery(initialAccess.mediaKinds))
         )
     )
@@ -71,6 +72,13 @@ internal class GalleryMediaViewModel(
 
     init {
         requestFullRefresh()
+        viewModelScope.launch {
+            introFinished?.await()
+            delay(ColdStartFullRefreshYieldMillis)
+            if (!_uiState.value.hasTrashSnapshot && trashedRefresh?.isActive != true) {
+                requestTrashedRefresh()
+            }
+        }
     }
 
     fun finishLaunchIntro() {
@@ -89,6 +97,7 @@ internal class GalleryMediaViewModel(
             snapshot = access.takeIf { it.hasAccess && !it.isLimited }
                 ?.let { repository.cachedGallery(it.mediaKinds) },
             trashedMedia = emptyList(),
+            trashLoading = access.hasAccess,
             initialSyncComplete = !access.hasAccess || (!access.isLimited && repository.hasCompleteCachedGallery(access.mediaKinds))
         )
         requestFullRefresh()
@@ -260,14 +269,9 @@ internal class GalleryMediaViewModel(
         return try { block() } finally { finishAppMediaStoreWrite() }
     }
 
-    fun setRecentlyDeletedVisible(visible: Boolean) {
-        if (recentlyDeletedVisible == visible) return
-        recentlyDeletedVisible = visible
-        if (visible) {
+    fun onRecentlyDeletedOpened() {
+        if (trashedRefresh?.isActive != true) {
             requestTrashedRefresh()
-        } else {
-            trashedRefresh?.cancel()
-            _uiState.update { it.copy(trashLoading = false) }
         }
     }
 
@@ -344,7 +348,7 @@ internal class GalleryMediaViewModel(
     // those operations reads Android's trash, so a trash request must run independently.
     fun requestTrashedRefresh() {
         val access = _uiState.value.mediaAccess
-        if (!recentlyDeletedVisible || !access.hasAccess) return
+        if (!access.hasAccess) return
         _uiState.update { it.copy(trashLoading = true, trashLoadFailed = false) }
         // finishAppMediaStoreWrite restarts this lookup after the last write.
         if (mutationGate.isWriting) return
@@ -355,12 +359,13 @@ internal class GalleryMediaViewModel(
             refreshSafely {
                 result = withContext(Dispatchers.IO) { repository.loadTrashedMedia(access.mediaKinds) }
             }
-            if (!recentlyDeletedVisible || !isCurrentAccess(access) || !mutationGate.canPublish(revision)) return@launch
+            if (!isCurrentAccess(access) || !mutationGate.canPublish(revision)) return@launch
             _uiState.update { current ->
                 current.copy(
                     trashedMedia = result ?: current.trashedMedia,
                     trashLoading = false,
-                    trashLoadFailed = result == null
+                    trashLoadFailed = result == null,
+                    hasTrashSnapshot = current.hasTrashSnapshot || result != null
                 )
             }
         }

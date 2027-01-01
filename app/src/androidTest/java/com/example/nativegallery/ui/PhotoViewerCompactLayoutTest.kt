@@ -35,6 +35,7 @@ class PhotoViewerCompactLayoutTest {
             title = "Compact landscape fixture",
             dateLabel = "Test"
         )
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             GalleryTheme(darkTheme = true) {
                 Box(
@@ -53,9 +54,15 @@ class PhotoViewerCompactLayoutTest {
             }
         }
 
+        val actionBar = composeRule.onNodeWithTag(ViewerActionSectionTestTag)
+        composeRule.mainClock.advanceTimeBy(64L)
+        val actionBarEnteringTop = actionBar.fetchSemanticsNode().boundsInRoot.top
+        composeRule.mainClock.autoAdvance = true
+
         val viewport = composeRule.onNodeWithTag(ViewportTag).fetchSemanticsNode().boundsInRoot
         val mediaStage = composeRule.onNodeWithTag(ViewerMediaStageTestTag).fetchSemanticsNode().boundsInRoot
-        val actionSection = composeRule.onNodeWithTag(ViewerActionSectionTestTag).fetchSemanticsNode().boundsInRoot
+        val actionSection = actionBar.fetchSemanticsNode().boundsInRoot
+        assertTrue("The action bar should glide in on the first open", actionBarEnteringTop > actionSection.top)
         assertTrue("The media stage should keep the opening hero's full-screen top", mediaStage.top <= viewport.top + 1f)
         assertTrue(
             "The media stage should remain full-screen beneath the unified bottom chrome",

@@ -22,8 +22,24 @@ data class GallerySettings(
     val viewerMaxBrightness: Boolean = false,
     val confirmBeforeTrash: Boolean = true,
     val hideAppPreviewInRecents: Boolean = false,
-    val matchLauncherIconToTheme: Boolean = false
+    val matchLauncherIconToTheme: Boolean = false,
+    val launchDestination: GalleryLaunchDestination = GalleryLaunchDestination.Albums,
+    val albumTileShape: GalleryTileShape = GalleryTileShape.Original,
+    val mediaTileShape: GalleryTileShape = GalleryTileShape.Original,
+    val showViewerFilmstrip: Boolean = true,
+    val showVideoDurations: Boolean = true,
+    val showFavoritesAlbum: Boolean = true
 )
+
+enum class GalleryTileShape(val label: String) {
+    Original("Original"), Rounded("Rounded"), Circle("Circle"), Square("Square"), Octagon("Octagon")
+}
+
+sealed interface GalleryLaunchDestination {
+    data object Photos : GalleryLaunchDestination
+    data object Albums : GalleryLaunchDestination
+    data class Album(val id: String) : GalleryLaunchDestination
+}
 
 enum class GalleryThemeMode {
     System,
@@ -92,11 +108,24 @@ class GallerySettingsRepository(context: Context) {
             viewerMaxBrightness = preferences.getBoolean(VIEWER_MAX_BRIGHTNESS_KEY, false),
             confirmBeforeTrash = preferences.getBoolean(CONFIRM_BEFORE_TRASH_KEY, true),
             hideAppPreviewInRecents = preferences.getBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, false),
-            matchLauncherIconToTheme = preferences.getBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, false)
+            matchLauncherIconToTheme = preferences.getBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, false),
+            albumTileShape = enumPreference(ALBUM_TILE_SHAPE_KEY, GalleryTileShape.Original),
+            mediaTileShape = enumPreference(MEDIA_TILE_SHAPE_KEY, GalleryTileShape.Original),
+            showViewerFilmstrip = preferences.getBoolean(VIEWER_FILMSTRIP_KEY, true),
+            showVideoDurations = preferences.getBoolean(VIDEO_DURATIONS_KEY, true),
+            showFavoritesAlbum = preferences.getBoolean(FAVORITES_ALBUM_KEY, true),
+            launchDestination = when (preferences.getString(LAUNCH_DESTINATION_KEY, null)) {
+                "photos" -> GalleryLaunchDestination.Photos
+                "album" -> preferences.getString(LAUNCH_ALBUM_KEY, null)
+                    ?.takeIf(String::isNotBlank)?.let { GalleryLaunchDestination.Album(it) }
+                    ?: GalleryLaunchDestination.Albums
+                else -> GalleryLaunchDestination.Albums
+            }
         )
     }
 
     fun save(settings: GallerySettings): GallerySettings {
+        val destination = settings.launchDestination
         preferences.edit()
             .putString(THEME_MODE_KEY, settings.themeMode.name)
             .putString(PALETTE_KEY, settings.palette.name)
@@ -117,6 +146,17 @@ class GallerySettingsRepository(context: Context) {
             .putBoolean(CONFIRM_BEFORE_TRASH_KEY, settings.confirmBeforeTrash)
             .putBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, settings.hideAppPreviewInRecents)
             .putBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, settings.matchLauncherIconToTheme)
+            .putString(LAUNCH_DESTINATION_KEY, when (destination) {
+                GalleryLaunchDestination.Photos -> "photos"
+                GalleryLaunchDestination.Albums -> "albums"
+                is GalleryLaunchDestination.Album -> "album"
+            })
+            .putString(LAUNCH_ALBUM_KEY, (destination as? GalleryLaunchDestination.Album)?.id)
+            .putString(ALBUM_TILE_SHAPE_KEY, settings.albumTileShape.name)
+            .putString(MEDIA_TILE_SHAPE_KEY, settings.mediaTileShape.name)
+            .putBoolean(VIEWER_FILMSTRIP_KEY, settings.showViewerFilmstrip)
+            .putBoolean(VIDEO_DURATIONS_KEY, settings.showVideoDurations)
+            .putBoolean(FAVORITES_ALBUM_KEY, settings.showFavoritesAlbum)
             .apply()
         return settings
     }
@@ -146,5 +186,12 @@ class GallerySettingsRepository(context: Context) {
         const val CONFIRM_BEFORE_TRASH_KEY = "confirm_before_trash"
         const val HIDE_APP_PREVIEW_IN_RECENTS_KEY = "hide_app_preview_in_recents"
         const val MATCH_LAUNCHER_ICON_TO_THEME_KEY = "match_launcher_icon_to_theme"
+        const val LAUNCH_DESTINATION_KEY = "launch_destination"
+        const val LAUNCH_ALBUM_KEY = "launch_album"
+        const val ALBUM_TILE_SHAPE_KEY = "album_tile_shape"
+        const val MEDIA_TILE_SHAPE_KEY = "media_tile_shape"
+        const val VIEWER_FILMSTRIP_KEY = "show_viewer_filmstrip"
+        const val VIDEO_DURATIONS_KEY = "show_video_durations"
+        const val FAVORITES_ALBUM_KEY = "show_favorites_album"
     }
 }

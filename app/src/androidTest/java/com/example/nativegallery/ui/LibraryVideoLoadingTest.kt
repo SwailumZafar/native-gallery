@@ -98,6 +98,7 @@ class LibraryVideoLoadingTest {
         val context = object : ContextWrapper(base) {
             override fun getApplicationContext(): Context = this
             override fun getCacheDir(): File = root
+            override fun getNoBackupFilesDir(): File = root
         }
         var selected by mutableStateOf<Sample?>(null)
         var texture: TextureView? = null

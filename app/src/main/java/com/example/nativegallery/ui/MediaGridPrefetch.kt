@@ -46,6 +46,24 @@ internal fun mediaPrefetchRange(anchorIndex: Int, itemCount: Int, columns: Int,
         (anchor + safeColumns * 20 - 1).coerceAtMost(itemCount - 1)
 }
 
+internal fun mediaPrefetchOrder(range: IntRange, visibleStart: Int, visibleEnd: Int, forward: Boolean): List<Int> {
+    if (range.isEmpty()) return emptyList()
+    val start = visibleStart.coerceIn(range)
+    val end = visibleEnd.coerceIn(start, range.last)
+    val ahead = (end + 1)..range.last
+    val behind = (start - 1) downTo range.first
+    return buildList(range.count()) {
+        addAll(start..end)
+        if (forward) {
+            addAll(ahead)
+            addAll(behind)
+        } else {
+            addAll(behind)
+            addAll(ahead)
+        }
+    }
+}
+
 @Composable
 internal fun PrefetchMediaGrid(
     mediaItems: List<MediaItem>,
@@ -59,19 +77,27 @@ internal fun PrefetchMediaGrid(
         if (!enabled) return@LaunchedEffect
         var previousRow = listState.firstVisibleItemIndex
         var forward = true
+        fun mediaIndexForRow(row: Int): Int = rowStarts?.getOrNull(row) ?: (row * columns)
         snapshotFlow {
             val row = listState.firstVisibleItemIndex
             row to listState.isScrollInProgress
         }.map { (row, scrolling) ->
             if (row != previousRow) forward = row > previousRow
             previousRow = row
-            val mediaIndex = rowStarts?.getOrNull(row) ?: (row * columns)
+            val mediaIndex = mediaIndexForRow(row)
             mediaPrefetchRange(mediaIndex, mediaItems.size, columns, scrolling, forward) to scrolling
         }.distinctUntilChanged().collectLatest { (range, scrolling) ->
             if (!range.isEmpty()) {
                 if (!scrolling) delay(120L)
-                prefetchMediaThumbnails(context, mediaItems.subList(range.first, range.last + 1),
-                    thumbnailSizes = listOf(384), maxItems = range.count())
+                val firstRow = listState.firstVisibleItemIndex
+                val lastRow = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: firstRow
+                val order = mediaPrefetchOrder(range, mediaIndexForRow(firstRow),
+                    mediaIndexForRow(lastRow) + columns - 1, forward)
+                prefetchMediaThumbnails(context, order.map(mediaItems::get),
+                    thumbnailSizes = listOf(384), maxItems = order.size,
+                    // Offscreen work can use saved posters during a fling. Let the visible
+                    // tiles have the native video decoders until scrolling settles.
+                    videoCacheOnly = scrolling)
             }
         }
     }

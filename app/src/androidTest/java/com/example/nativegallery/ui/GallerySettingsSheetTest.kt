@@ -28,11 +28,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import com.example.nativegallery.data.GallerySettings
 import com.example.nativegallery.data.GallerySettingsRepository
+import com.example.nativegallery.data.GalleryLaunchDestination
 import com.example.nativegallery.data.FolderTransitionStyle
 import com.example.nativegallery.data.GalleryThemeMode
 import com.example.nativegallery.data.GalleryPalette
 import com.example.nativegallery.data.MediaManagementAccessState
 import com.example.nativegallery.data.MediaManagementAccessStatus
+import com.example.nativegallery.model.Album
 import com.example.nativegallery.ui.theme.GalleryTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +47,42 @@ import org.junit.runner.RunWith
 class GallerySettingsSheetTest {
     @org.junit.Before fun keepTestWindowAwake() = TestScreenAwake.enable()
     @get:Rule val composeRule = createComposeRule()
+
+    @Test fun launchSettingsRememberTheSelectedAlbumAndCanSwitchBackToPhotos() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferencesName = "launch-destination-${System.nanoTime()}"
+        val context = object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = base.getSharedPreferences(preferencesName, mode)
+        }
+        val repository = GallerySettingsRepository(context)
+        var settings by mutableStateOf(repository.initialSettings())
+        try {
+            composeRule.setContent {
+                GalleryTheme(darkTheme = true) {
+                    GallerySettingsSheet(
+                        settings = settings,
+                        mediaManagementAccessStatus = MediaManagementAccessStatus(MediaManagementAccessState.UnsupportedAndroidVersion),
+                        onRequestMediaManagementAccess = {},
+                        onSettingsChange = { settings = repository.save(it) },
+                        onDismiss = {},
+                        launchAlbums = listOf(Album("fixture-camera", "Camera fixture", 12, emptyList()))
+                    )
+                }
+            }
+            composeRule.onNodeWithText("Open on launch").performClick()
+            composeRule.onNodeWithText("Camera fixture").performClick()
+            composeRule.runOnIdle {
+                assertEquals(GalleryLaunchDestination.Album("fixture-camera"), repository.initialSettings().launchDestination)
+            }
+            composeRule.onNodeWithText("Photos").performClick()
+            composeRule.runOnIdle {
+                assertEquals(GalleryLaunchDestination.Photos, repository.initialSettings().launchDestination)
+            }
+        } finally {
+            base.deleteSharedPreferences(preferencesName)
+        }
+    }
 
     @Test fun systemBackReturnsToOverviewBeforeClosingTheSheet() {
         var visible by mutableStateOf(true)

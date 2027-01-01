@@ -649,6 +649,7 @@ fun MediaThumbnail(
     }
     val imageModifier = Modifier
         .fillMaxSize()
+        .clipGalleryTile(cornerRadius)
 
     val visibleContainerModifier = if (isSharedElementSourceHidden) {
         containerModifier.graphicsLayer { alpha = 0f }
@@ -679,7 +680,7 @@ fun MediaThumbnail(
             imageUri = mediaItem.contentUri,
             contentDescription = mediaItem.title,
             modifier = imageModifier,
-            cornerRadius = cornerRadius,
+            cornerRadius = 0.dp,
             thumbnailSize = remember(mediaItem) {
                 if (mediaItem.isVideo) gridPreviewSize(mediaItem, mediaThumbnailCacheUri(mediaItem)) else 384
             },
@@ -696,6 +697,7 @@ fun MediaThumbnail(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipGalleryTile(cornerRadius)
                     .background(Color.Black.copy(alpha = 0.32f))
             )
         }
@@ -715,9 +717,8 @@ fun MediaThumbnail(
             )
         }
         if (mediaItem.isVideo && mediaItem.contentUri != null) {
-            val durationMillis = rememberVideoDurationMillis(mediaItem)
             VideoBadge(
-                duration = videoDurationLabel(mediaItem, durationMillis),
+                duration = gridVideoDurationLabel(mediaItem),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
             )
@@ -1113,7 +1114,8 @@ suspend fun prefetchMediaThumbnails(
     thumbnailSizes: List<Int> = listOf(384, 512),
     maxItems: Int = 96,
     pinInMemory: Boolean = false,
-    videoCacheOnly: Boolean = false
+    videoCacheOnly: Boolean = false,
+    persistMemoryHits: Boolean = false
 ): Unit = withContext(Dispatchers.Default) {
     // Request construction, RAM hits and pinning must also stay off the frame
     // thread. Switching only for disk reads left a warm viewport on Main.
@@ -1148,6 +1150,9 @@ suspend fun prefetchMediaThumbnails(
             if (cached == null || cached.isRecycled || cached.width <= 0 || cached.height <= 0) true
             else {
                 if (pinInMemory) ThumbnailMemoryCache.pin(request.key, cached)
+                if (persistMemoryHits && request.uri.authority?.endsWith(".vault") != true) {
+                    ThumbnailDiskCache.put(appContext, request.key, cached)
+                }
                 false
             }
         }

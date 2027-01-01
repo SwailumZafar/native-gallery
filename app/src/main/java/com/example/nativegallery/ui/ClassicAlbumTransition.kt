@@ -63,7 +63,8 @@ internal fun Modifier.classicAlbumPageLayer(
     width: Float,
     height: Float,
     sourceRadius: Float,
-    progress: () -> Float
+    progress: () -> Float,
+    tileShape: ((Rect, androidx.compose.ui.unit.Dp, Float) -> Shape?)? = null
 ): Modifier = graphicsLayer {
     val fraction = progress().coerceIn(0f, 1f)
     val bounds = classicAlbumBounds(source, width, height, fraction)
@@ -81,8 +82,11 @@ internal fun Modifier.classicAlbumPageLayer(
     val clipLeft = (width - bounds.width) / 2f
     val clipTop = (height - bounds.height) / 2f
     clip = fraction < 1f
-    if (clip) shape = ClassicAlbumClip(Rect(clipLeft, clipTop, clipLeft + bounds.width, clipTop + bounds.height),
-        sourceRadius * (1f - fraction))
+    if (clip) {
+        val maskBounds = Rect(clipLeft, clipTop, clipLeft + bounds.width, clipTop + bounds.height)
+        val radius = sourceRadius * (1f - fraction)
+        shape = tileShape?.invoke(maskBounds, radius.toDp(), 1f - fraction) ?: ClassicAlbumClip(maskBounds, radius)
+    }
 }
 
 @Composable
@@ -94,7 +98,8 @@ internal fun ClassicAlbumTransitionCover(
     sourceRadius: Float,
     progress: () -> Float,
     source: AlbumTransitionSource<GraphicsLayer>?,
-    preview: Bitmap?
+    preview: Bitmap?,
+    tileShape: ((Rect, androidx.compose.ui.unit.Dp, Float) -> Shape?)? = null
 ) {
     val density = LocalDensity.current
     val faceSource = album.id.startsWith("person:") && source?.available == true
@@ -117,7 +122,8 @@ internal fun ClassicAlbumTransitionCover(
             alpha = if (source?.atTile?.value == true) 0f else 1f
             shadowElevation = 18.dp.toPx() * lift * coverAlpha
             cameraDistance = 16f * density.density
-            shape = RoundedCornerShape((sourceRadius * (1f - fraction)).dp)
+            val radius = (sourceRadius * (1f - fraction)).dp
+            shape = tileShape?.invoke(Rect(Offset.Zero, size), radius, 1f - fraction) ?: RoundedCornerShape(radius)
             clip = true
         }) {
         if (!faceSource) GalleryImage(

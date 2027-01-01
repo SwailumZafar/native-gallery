@@ -33,11 +33,12 @@ class GalleryMutationRefreshTest {
         val source = Source(snapshot("one", "two")).apply { cacheCurrent = true }
         val entry = RecentlyDeletedMedia(source.next.mediaItems.first(), System.currentTimeMillis())
         source.trash = listOf(entry)
-        val model = withContext(Dispatchers.Main) {
-            GalleryMediaViewModel(source, access).apply { setRecentlyDeletedVisible(true) }
-        }
+        val model = withContext(Dispatchers.Main) { GalleryMediaViewModel(source, access) }
         try {
             eventually { model.uiState.value.trashedMedia == listOf(entry) }
+            assertTrue(model.uiState.value.hasTrashSnapshot)
+            withContext(Dispatchers.Main) { model.onRecentlyDeletedOpened() }
+            assertEquals(listOf(entry), model.uiState.value.trashedMedia)
             source.failTrash = true
             withContext(Dispatchers.Main) { model.requestTrashedRefresh() }
             eventually { model.uiState.value.trashLoadFailed }

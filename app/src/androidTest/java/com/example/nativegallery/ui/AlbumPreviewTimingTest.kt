@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import android.content.ContentUris
+import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -29,24 +30,28 @@ import org.junit.Test
 import java.io.File
 
 /** Opt-in device probe (-e previewAlbum <bucket>). Report only counts and latency.
- * Never clear the user's caches, display media or write to MediaStore. */
+ * Keep private probe files separate from Gallery's caches. Never display
+ * media or write to MediaStore. */
 class AlbumPreviewTimingTest {
     @Test fun firstViewportBeforeTheMotionGateOpens() {
         val album = InstrumentationRegistry.getArguments().getString("previewAlbum").orEmpty()
         assumeTrue(album.isNotBlank())
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val bypass = InstrumentationRegistry.getArguments().getString("skipPosterReads") == "true"
-        // Run in a fresh instrumentation process. Point reads at an absent
-        // directory while leaving Android's provider and normal cache writes intact.
+        val oldest = InstrumentationRegistry.getArguments().getString("previewOldest") == "true"
+        val isolatedCache = File(target.cacheDir, "album-preview-probe-${System.nanoTime()}")
+        // Android's own provider can still supply an existing poster.
         val context = if (bypass) object : ContextWrapper(target) {
-            private val emptyDirectory = File(target.cacheDir, "probe-${System.nanoTime()}")
-            override fun getCacheDir(): File = emptyDirectory
+            override fun getApplicationContext(): Context = this
+            override fun getCacheDir(): File = isolatedCache
+            override fun getNoBackupFilesDir(): File = isolatedCache
         } else target
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val items = mutableListOf<MediaItem>()
         context.contentResolver.query(collection,
             arrayOf("_id", "_size", "date_modified", "duration", "width", "height", "mime_type"),
-            "bucket_display_name = ? COLLATE NOCASE", arrayOf(album), "date_modified DESC")?.use { rows ->
+            "bucket_display_name = ? COLLATE NOCASE", arrayOf(album),
+            if (oldest) "date_modified ASC" else "date_modified DESC")?.use { rows ->
             while (items.size < 36 && rows.moveToNext()) {
                 val id = rows.getLong(0)
                 items += MediaItem("video-$id", "probe", MediaType.Video, "", "",
@@ -96,7 +101,7 @@ class AlbumPreviewTimingTest {
                     "labels=$labels warm=$warm warmMs=$warmMs recovery=$recoveryReady/${recovery.size} " +
                     "firstMs=${ready.firstOrNull()} medianMs=${ready.getOrNull((ready.size - 1) / 2)} " +
                     "regularLastMs=${lastReady(regular)} recoveryLastMs=${lastReady(recovery)} " +
-                    "labelsCheckedMs=$labelsCheckedMs reopened=$reopenedCount reopenMs=$reopenMs")
+                    "labelsCheckedMs=$labelsCheckedMs reopened=$reopenedCount reopenMs=$reopenMs oldest=$oldest")
                 assertTrue("At least one poster should resolve before handoff", ready.isNotEmpty())
                 assertTrue("Opening previews must survive handoff", warm >= ready.size)
                 if (!bypass) {
@@ -126,6 +131,10 @@ class AlbumPreviewTimingTest {
             }
         } finally {
             GalleryImageWorkScheduler.setNavigationMoving(false)
+            if (bypass) runBlocking {
+                com.example.nativegallery.ui.components.ThumbnailDiskCache.awaitPendingWrites()
+                isolatedCache.deleteRecursively()
+            }
         }
     }
 }

@@ -172,9 +172,13 @@ internal fun resolveGalleryBackAction(
 internal fun galleryPhotoListIndex(
     mediaItems: List<MediaItem>,
     mediaId: String,
-    columns: Int
+    columns: Int,
+    groupByDate: Boolean = true
 ): Int? {
     val safeColumns = columns.coerceAtLeast(1)
+    if (!groupByDate) {
+        return mediaItems.indexOfFirst { it.id == mediaId }.takeIf { it >= 0 }?.let { 2 + it / safeColumns }
+    }
     var lazyListIndex = 1 // The screen header is item 0.
     mediaItems.groupBy { it.dateLabel }.values.forEach { sectionItems ->
         val mediaIndex = sectionItems.indexOfFirst { it.id == mediaId }

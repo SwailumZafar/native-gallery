@@ -7,13 +7,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -113,6 +117,23 @@ class RepeatedVideoPlaybackTest {
                 composeRule.waitUntil(5_000) {
                     composeRule.mainClock.advanceTimeBy(32)
                     composeRule.onAllNodesWithText("0:01").fetchSemanticsNodes().isNotEmpty()
+                }
+                if (cycle == 0) {
+                    val seek = composeRule.onNodeWithContentDescription("Video seek")
+                    val target = seek.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+                        .range.endInclusive * 0.65f
+                    seek.performSemanticsAction(SemanticsActions.SetProgress) { it(target) }
+                    repeat(12) {
+                        composeRule.mainClock.advanceTimeByFrame()
+                        assertTrue(
+                            "Seeking during playback must keep the pause control visible",
+                            composeRule.onAllNodesWithContentDescription("Pause video").fetchSemanticsNodes().isNotEmpty()
+                        )
+                    }
+                    composeRule.waitUntil(5_000) {
+                        composeRule.mainClock.advanceTimeBy(32)
+                        seek.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current > target
+                    }
                 }
                 composeRule.runOnUiThread { visible = false }
                 composeRule.mainClock.advanceTimeBy(32)

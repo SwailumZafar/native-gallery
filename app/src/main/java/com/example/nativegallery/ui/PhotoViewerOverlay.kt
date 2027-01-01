@@ -303,7 +303,8 @@ fun PhotoViewerOverlay(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedBoundsTransform: BoundsTransform? = null,
     sharedElementKeyPrefix: String? = null,
-    initialPreview: Bitmap? = null
+    initialPreview: Bitmap? = null,
+    filmstripEnabled: Boolean = true
 ) {
     if (!visible || mediaItem == null) {
         return
@@ -393,7 +394,7 @@ fun PhotoViewerOverlay(
             screenHeightDp = configuration.screenHeightDp
         )
     }
-    val showViewerFilmstrip = shouldShowViewerFilmstrip(
+    val showViewerFilmstrip = filmstripEnabled && shouldShowViewerFilmstrip(
         itemCount = viewerItems.size,
         isVideo = currentItem.isVideo,
         compactLandscape = compactLandscape
@@ -1009,13 +1010,28 @@ fun PhotoViewerOverlay(
             )
         }
 
+        val bottomChromeVisibility = remember { MutableTransitionState(false) }
+        bottomChromeVisibility.targetState = controlsVisible && !isViewerDragging &&
+            !(compactLandscape && currentItem.isVideo)
+        val bottomChromeTravel = with(density) { 16.dp.roundToPx() }
         AnimatedVisibility(
-            visible = controlsVisible && !isViewerDragging && !(compactLandscape && currentItem.isVideo),
+            visibleState = bottomChromeVisibility,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .zIndex(3f),
-            enter = fadeIn(animationSpec = tween(100)),
-            exit = fadeOut(animationSpec = tween(90))
+            enter = fadeIn(tween(200)) + slideInVertically(
+                initialOffsetY = { bottomChromeTravel },
+                animationSpec = tween(260, easing = ViewerEnterEasing)
+            ),
+            exit = if (closeRequested) {
+                fadeOut(tween(GalleryMotion.ViewerChromeCloseDelayMillis.toInt()))
+            } else {
+                fadeOut(tween(140)) + slideOutVertically(
+                    targetOffsetY = { bottomChromeTravel },
+                    animationSpec = tween(180, easing = ViewerExitEasing)
+                )
+            },
+            label = "viewer bottom controls"
         ) {
             Column(
                 modifier = Modifier
@@ -2466,6 +2482,7 @@ private fun ViewerVideoPlayer(
     val uri = mediaItem.contentUri ?: return
     var isPrepared by remember(uri) { mutableStateOf(false) }
     var isPlaying by remember(uri) { mutableStateOf(false) }
+    var playWhenReady by remember(uri) { mutableStateOf(false) }
     var videoFillFrame by remember(uri) { mutableStateOf(false) }
     var hasPlaybackError by remember(uri) { mutableStateOf(false) }
     var hasRenderedFirstFrame by remember(uri) { mutableStateOf(false) }
@@ -2494,6 +2511,7 @@ private fun ViewerVideoPlayer(
         mutableIntStateOf(known.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }
     var positionMs by rememberSaveable(mediaItem.id) { mutableIntStateOf(0) }
+    val smoothPosition = remember(uri) { mutableFloatStateOf(positionMs.toFloat()) }
     var isScrubbing by remember(uri) { mutableStateOf(false) }
     var pendingSeekPositionMs by remember(uri) { mutableStateOf<Int?>(null) }
     var pendingSeekRetryCount by remember(uri) { mutableIntStateOf(0) }
@@ -2599,11 +2617,24 @@ private fun ViewerVideoPlayer(
         pendingSeekStartedAt = SystemClock.elapsedRealtime()
         pendingSeekRetryCount = 0
         positionMs = boundedTarget
+        smoothPosition.floatValue = boundedTarget.toFloat()
         player.seekTo(boundedTarget.toLong())
     }
 
     fun seekBy(deltaMs: Int) {
         seekToPosition(positionMs + deltaMs)
+    }
+
+    fun togglePlayback() {
+        if (player.playWhenReady) {
+            playbackRequested = false
+            foregroundPlaybackAllowed = false
+            player.pause()
+        } else if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            playbackRequested = true
+            foregroundPlaybackAllowed = true
+            player.play()
+        }
     }
 
     DisposableEffect(player, uri) {
@@ -2652,6 +2683,10 @@ private fun ViewerVideoPlayer(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+
+            override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) {
+                playWhenReady = ready
             }
 
             override fun onRenderedFirstFrame() {
@@ -2847,11 +2882,11 @@ private fun ViewerVideoPlayer(
             foregroundPlaybackAllowed = foregroundPlaybackAllowed,
             lifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         )
-        if (shouldPlay && !player.isPlaying) {
+        if (shouldPlay && !player.playWhenReady) {
             // The active surface already has a frame. Let playback begin during
             // the geometry handoff instead of waiting for unrelated grid work.
             player.play()
-        } else if (!shouldPlay && player.isPlaying) {
+        } else if (!shouldPlay && player.playWhenReady) {
             player.pause()
         }
     }
@@ -2886,7 +2921,6 @@ private fun ViewerVideoPlayer(
     }
 
     // Draw progress at the display cadence without recomposing the player and controls each frame.
-    val smoothPosition = remember(uri) { mutableFloatStateOf(positionMs.toFloat()) }
     LaunchedEffect(isActive, isPrepared, isPlaying, controlsVisible, player) {
         if (!isActive || !isPrepared || !controlsVisible) return@LaunchedEffect
         if (!isPlaying) {
@@ -3220,18 +3254,8 @@ private fun ViewerVideoPlayer(
                                 updatePlaybackVolume(0f)
                             }
                         },
-                        isPlaying = isPlaying,
-                        onPlayPause = {
-                            if (player.isPlaying) {
-                                playbackRequested = false
-                                foregroundPlaybackAllowed = false
-                                player.pause()
-                            } else if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                playbackRequested = true
-                                foregroundPlaybackAllowed = true
-                                player.play()
-                            }
-                        },
+                        isPlaying = playWhenReady,
+                        onPlayPause = ::togglePlayback,
                         onRewind = { seekBy(-10_000) },
                         onForward = { seekBy(10_000) },
                         videoFillFrame = videoFillFrame,
@@ -3297,27 +3321,12 @@ private fun ViewerVideoPlayer(
                         onClick = { seekBy(-10_000) }
                     )
                     VideoControlButton(
-                        icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause video" else "Play video",
+                        icon = if (playWhenReady) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playWhenReady) "Pause video" else "Play video",
                         size = 54.dp,
                         iconSize = 30.dp,
                         containerAlpha = 0.48f,
-                        onClick = {
-                            if (player.isPlaying) {
-                                playbackRequested = false
-                                foregroundPlaybackAllowed = false
-                                player.pause()
-                            } else {
-                                if (
-                                    lifecycleOwner.lifecycle.currentState
-                                        .isAtLeast(Lifecycle.State.RESUMED)
-                                ) {
-                                    playbackRequested = true
-                                    foregroundPlaybackAllowed = true
-                                    player.play()
-                                }
-                            }
-                        }
+                        onClick = ::togglePlayback
                     )
                     VideoControlButton(
                         icon = Icons.Filled.Forward10,

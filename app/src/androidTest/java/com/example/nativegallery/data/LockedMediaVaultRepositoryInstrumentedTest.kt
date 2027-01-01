@@ -2,6 +2,7 @@ package com.example.nativegallery.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -104,6 +105,50 @@ class LockedMediaVaultRepositoryInstrumentedTest {
             restoredUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
             repository.delete(mediaId)
             LockedMediaVaultProvider.clearSessionCache(context)
+        }
+    }
+
+    @Test(timeout = 45_000)
+    fun twoFixturesCanBeLockedRestoredAndLockedAgain() {
+        val token = UUID.randomUUID().toString()
+        val credentials = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = context.getSharedPreferences("$token-$name", mode)
+        }
+        val pin = InstrumentationRegistry.getArguments().getString("galleryVaultTestPin") ?: "123456"
+        val ownedUris = mutableSetOf<Uri>()
+        val fixtureIds = mutableSetOf<String>()
+        val repository = LockedMediaVaultRepository(context)
+        try {
+            val security = HiddenSecurityRepository(credentials)
+            assertTrue(security.setPin(pin))
+            repeat(2) { fixture ->
+                val name = "vault-cycle-$token-$fixture.png"
+                val bytes = createPngBytes() + "fixture-$fixture-$token".toByteArray()
+                var source = insertImageFixture(name, bytes).also(ownedUris::add)
+                repeat(3) { cycle ->
+                    assertTrue("Fixture $fixture cycle $cycle did not unlock", security.verifyPin(pin))
+                    val id = "vault-cycle-$token-$fixture-$cycle"
+                    fixtureIds.add(id)
+                    val item = MediaItem(id, "vault-cycle-fixtures", MediaType.Photo, name, "Test",
+                        contentUri = source, mimeType = "image/png", relativePath = "$FixtureRelativePath/")
+                    assertTrue("Fixture $fixture cycle $cycle did not lock", repository.importMedia(item))
+                    assertEquals(1, context.contentResolver.delete(source, null, null))
+                    ownedUris.remove(source)
+                    val reopened = LockedMediaVaultRepository(context)
+                    val locked = requireNotNull(reopened.loadSnapshot().mediaById[id])
+                    assertArrayEquals(bytes, readBytes(locked.contentUri))
+                    source = requireNotNull(reopened.restoreMedia(locked)).also(ownedUris::add)
+                    assertArrayEquals(bytes, readBytes(source))
+                    reopened.delete(id)
+                    assertFalse(reopened.hasEncryptedCopy(id))
+                }
+            }
+        } finally {
+            ownedUris.forEach { uri -> context.contentResolver.delete(uri, null, null) }
+            fixtureIds.forEach(repository::delete)
+            LockedMediaVaultProvider.clearSessionCache(context)
+            context.deleteSharedPreferences("$token-native_gallery_hidden_security")
         }
     }
 

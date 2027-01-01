@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
                     GalleryTheme(darkTheme = renderedDarkTheme, palette = renderedPalette) {
                         GalleryApp(
                             settings = gallerySettings,
-                            startInAlbums = freshLauncher,
+                            useLaunchDestination = freshLauncher,
                             launchIntroVisible = introVisible,
                             onInitialPresentationReady = { ready ->
                                 setGalleryPresentationReady(ready)

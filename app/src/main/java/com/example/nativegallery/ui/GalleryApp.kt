@@ -219,6 +219,13 @@ import com.example.nativegallery.data.FolderTransitionStyle
 import com.example.nativegallery.data.GalleryPrivacyFilter
 import com.example.nativegallery.data.GalleryGridDensity
 import com.example.nativegallery.data.GallerySettings
+import com.example.nativegallery.data.GalleryLaunchDestination
+import com.example.nativegallery.data.GalleryTileShape
+import com.example.nativegallery.ui.components.GalleryTileShapes
+import com.example.nativegallery.ui.components.clipGalleryTile
+import com.example.nativegallery.ui.components.galleryTilePreview
+import com.example.nativegallery.ui.components.galleryTransitionTileShape
+import com.example.nativegallery.ui.components.LocalShowVideoDurations
 import com.example.nativegallery.data.GalleryThemeMode
 import com.example.nativegallery.data.GallerySnapshot
 import com.example.nativegallery.data.HiddenAlbumsRepository
@@ -251,7 +258,6 @@ import com.example.nativegallery.ui.components.GalleryScreenHeader
 import com.example.nativegallery.ui.components.ImageLoadQuality
 import com.example.nativegallery.ui.components.MediaAccessNotice
 import com.example.nativegallery.ui.components.MediaThumbnail
-import com.example.nativegallery.ui.components.ThumbnailDiskCache
 import com.example.nativegallery.ui.components.ThumbnailMemoryCache
 import com.example.nativegallery.ui.components.prefetchMediaThumbnails
 import com.example.nativegallery.ui.components.loadVideoDurationMillis
@@ -404,10 +410,35 @@ private val GalleryMediaBoundsTransform = BoundsTransform { _, _ ->
     tween(durationMillis = GalleryMotion.SharedBoundsMillis, easing = FastOutSlowInEasing)
 }
 
+// Keep transition state initialization out of the large composable. Inlining many
+// adjacent remember blocks here can make D8 reuse the composer's live register.
+private class ViewerPresentationState(retained: RetainedViewerSession?) {
+    val mediaItem = mutableStateOf(retained?.mediaItem)
+    val mediaItems = mutableStateOf(retained?.mediaItems.orEmpty())
+    val visible = mutableStateOf(retained != null)
+    val sharedElementKey = mutableStateOf<Any?>(null)
+    val sharedElementKeyPrefix = mutableStateOf<String?>(null)
+    val actionMode = mutableStateOf(retained?.actionMode ?: ViewerActionMode.Normal)
+    val returnFallbackBounds = mutableStateOf(Rect.Zero)
+    val sourceMediaId = mutableStateOf<String?>(null)
+    val sourceMediaIds = mutableStateOf(retained?.mediaItems?.map { it.id }.orEmpty())
+    val sourceBounds = mutableStateOf(Rect.Zero)
+    val sourceGridColumns = mutableIntStateOf(4)
+    val openTransition = mutableStateOf<MediaOpenTransitionSpec?>(null)
+    val pendingOpenKey = mutableStateOf<Int?>(null)
+    val openingPreview = mutableStateOf<Bitmap?>(null)
+    val openingPreviewId = mutableStateOf<String?>(null)
+    val openTransitionKey = mutableIntStateOf(0)
+    val closeTransition = mutableStateOf<MediaCloseTransitionSpec?>(null)
+    val closeTransitionKey = mutableIntStateOf(0)
+    val closeInProgress = mutableStateOf(false)
+    val revealMediaId = mutableStateOf<String?>(null)
+}
+
 @Composable
 fun GalleryApp(
     settings: GallerySettings,
-    startInAlbums: Boolean = false,
+    useLaunchDestination: Boolean = false,
     launchIntroVisible: Boolean = false,
     onInitialPresentationReady: (Boolean) -> Unit = {},
     onSettingsChange: (GallerySettings) -> Unit
@@ -430,12 +461,19 @@ fun GalleryApp(
         onDispose { mediaViewModel.finishLaunchIntro() }
     }
     val navigationViewModel = viewModel(GalleryNavigationViewModel::class,
-        factory = remember(context, startInAlbums) {
-            GalleryNavigationViewModelFactory(GalleryNavigationRepository(context), startInAlbums)
+        factory = remember(context, useLaunchDestination, settings.launchDestination) {
+            GalleryNavigationViewModelFactory(
+                GalleryNavigationRepository(context),
+                settings.launchDestination.toGalleryLocation().takeIf { useLaunchDestination }
+            )
         }
     )
-    GalleryContent(settings, launchIntroVisible, onInitialPresentationReady, onSettingsChange,
-        initialMediaAccess.hasAccess, permissionPrompt, mediaViewModel, navigationViewModel)
+    GalleryTileShapes(settings.albumTileShape, settings.mediaTileShape) {
+        CompositionLocalProvider(LocalShowVideoDurations provides settings.showVideoDurations) {
+            GalleryContent(settings, launchIntroVisible, onInitialPresentationReady, onSettingsChange,
+                initialMediaAccess.hasAccess, permissionPrompt, mediaViewModel, navigationViewModel)
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
@@ -600,17 +638,18 @@ private fun GalleryContent(
     val mediaStoreDeletedItems = mediaUiState.trashedMedia
     var reviewTrashReceipt by remember { mutableStateOf(emptySet<String>()) }
     var reviewTrashInFlight by remember { mutableStateOf(false) }
-    var viewerMediaItem by remember { mutableStateOf(retainedViewerSession?.mediaItem) }
-    var viewerMediaItems by remember { mutableStateOf(retainedViewerSession?.mediaItems.orEmpty()) }
-    var viewerVisible by remember { mutableStateOf(retainedViewerSession != null) }
-    var viewerSharedElementKey by remember { mutableStateOf<Any?>(null) }
-    var viewerSharedElementKeyPrefix by remember { mutableStateOf<String?>(null) }
-    var viewerActionMode by remember { mutableStateOf(retainedViewerSession?.actionMode ?: ViewerActionMode.Normal) }
-    var viewerReturnFallbackBounds by remember { mutableStateOf(Rect.Zero) }
-    var viewerSourceMediaId by remember { mutableStateOf<String?>(null) }
-    var viewerSourceMediaIds by remember { mutableStateOf(retainedViewerSession?.mediaItems?.map { it.id }.orEmpty()) }
-    var viewerSourceBounds by remember { mutableStateOf(Rect.Zero) }
-    var viewerSourceGridColumns by remember { mutableIntStateOf(4) }
+    val viewerPresentation = remember { ViewerPresentationState(retainedViewerSession) }
+    var viewerMediaItem by viewerPresentation.mediaItem
+    var viewerMediaItems by viewerPresentation.mediaItems
+    var viewerVisible by viewerPresentation.visible
+    var viewerSharedElementKey by viewerPresentation.sharedElementKey
+    var viewerSharedElementKeyPrefix by viewerPresentation.sharedElementKeyPrefix
+    var viewerActionMode by viewerPresentation.actionMode
+    var viewerReturnFallbackBounds by viewerPresentation.returnFallbackBounds
+    var viewerSourceMediaId by viewerPresentation.sourceMediaId
+    var viewerSourceMediaIds by viewerPresentation.sourceMediaIds
+    var viewerSourceBounds by viewerPresentation.sourceBounds
+    var viewerSourceGridColumns by viewerPresentation.sourceGridColumns
     val albumTransitionSources = remember { AlbumTransitionSources<GraphicsLayer>() }
     var albumClosePreparing by remember { mutableStateOf(false) }
     var albumTransitionKey by remember { mutableIntStateOf(0) }
@@ -629,16 +668,16 @@ private fun GalleryContent(
                 ?.album?.id
         }
     }
-    var mediaOpenTransition by remember { mutableStateOf<MediaOpenTransitionSpec?>(null) }
+    var mediaOpenTransition by viewerPresentation.openTransition
     val videoPlayers = viewModel(com.example.nativegallery.player.GalleryVideoPlayerStore::class)
-    var pendingMediaOpenKey by remember { mutableStateOf<Int?>(null) }
-    var viewerOpeningPreview by remember { mutableStateOf<Bitmap?>(null) }
-    var viewerOpeningPreviewId by remember { mutableStateOf<String?>(null) }
-    var mediaOpenTransitionKey by remember { mutableIntStateOf(0) }
-    var mediaCloseTransition by remember { mutableStateOf<MediaCloseTransitionSpec?>(null) }
-    var mediaCloseTransitionKey by remember { mutableIntStateOf(0) }
-    var viewerCloseInProgress by remember { mutableStateOf(false) }
-    var viewerRevealMediaId by remember { mutableStateOf<String?>(null) }
+    var pendingMediaOpenKey by viewerPresentation.pendingOpenKey
+    var viewerOpeningPreview by viewerPresentation.openingPreview
+    var viewerOpeningPreviewId by viewerPresentation.openingPreviewId
+    var mediaOpenTransitionKey by viewerPresentation.openTransitionKey
+    var mediaCloseTransition by viewerPresentation.closeTransition
+    var mediaCloseTransitionKey by viewerPresentation.closeTransitionKey
+    var viewerCloseInProgress by viewerPresentation.closeInProgress
+    var viewerRevealMediaId by viewerPresentation.revealMediaId
     var transitionRootBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
     var lockedTransitionHeld by remember { mutableStateOf(destination == GalleryDestination.LockedMedia) }
     var overlayTransitionRunning by remember { mutableStateOf(false) }
@@ -878,7 +917,9 @@ private fun GalleryContent(
     }
 
     LaunchedEffect(destination) {
-        mediaViewModel.setRecentlyDeletedVisible(destination == GalleryDestination.RecentlyDeleted || destination == GalleryDestination.PhotoReview)
+        if (destination == GalleryDestination.RecentlyDeleted || destination == GalleryDestination.PhotoReview) {
+            mediaViewModel.onRecentlyDeletedOpened()
+        }
         if (destination != GalleryDestination.PhotoReview) reviewTrashReceipt = emptySet()
     }
     // Keep protection through the last exit frame. Scanning both bitmap caches
@@ -1161,10 +1202,10 @@ private fun GalleryContent(
             hiddenAlbumIds = hiddenAlbumIds
         )
     }
-    val visibleAlbums = remember(baseVisibleAlbums, favoriteMedia, allSmartAlbums, hiddenAlbumIds) {
+    val visibleAlbums = remember(baseVisibleAlbums, favoriteMedia, allSmartAlbums, hiddenAlbumIds, settings.showFavoritesAlbum) {
         albumsWithFavorites(
             albums = baseVisibleAlbums,
-            favoriteAlbum = favoriteAlbum(favoriteMedia)
+            favoriteAlbum = if (settings.showFavoritesAlbum) favoriteAlbum(favoriteMedia) else null
         ) + allSmartAlbums.filterNot { it.id in hiddenAlbumIds }
     }
     val moveTargetAlbums = remember(visibleAlbums, visibleMediaByAlbum) {
@@ -3289,6 +3330,7 @@ private fun GalleryContent(
                                             GalleryTab.Albums -> AlbumsScreen(
                                                 layoutTransitionScope = sharedTransitionScope,
                                                 albums = searchedVisibleAlbums,
+                                                mediaByAlbum = visibleMediaByAlbum,
                                                 onPreloadAlbums = { albums ->
                                                     val previews = withContext(Dispatchers.Default) {
                                                         albumEntryPreviews(albums.map { album ->
@@ -3727,7 +3769,7 @@ private fun GalleryContent(
                             )
                             GalleryDestination.RecentlyDeleted -> RecentlyDeletedScreen(
                                 deletedItems = recentlyDeletedItems,
-                                loading = mediaUiState.trashLoading,
+                                loading = mediaUiState.trashLoading && !mediaUiState.hasTrashSnapshot,
                                 loadFailed = mediaUiState.trashLoadFailed,
                                 onRetry = mediaViewModel::requestTrashedRefresh,
                                 onBack = { returnFromOverlay(GalleryTab.Albums) },
@@ -3942,7 +3984,7 @@ private fun GalleryContent(
                                 ).coerceIn(1, 10)
                                 startViewerOpen(
                                     mediaItem = mediaItem,
-                                    mediaItems = selectedAlbumMedia,
+                                    mediaItems = sortAlbumMedia(selectedAlbumMedia, albumDetailSortModes[pageAlbum.id] ?: AlbumDetailSortMode.Newest),
                                     bounds = bounds,
                                     sharedElementKey = sharedElementKey,
                                     sharedElementKeyPrefix = sharedElementKeyPrefix,
@@ -4017,6 +4059,7 @@ private fun GalleryContent(
                     loopVideos = settings.loopVideos,
                     keepScreenOn = settings.keepScreenOnInViewer,
                     viewerMaxBrightness = settings.viewerMaxBrightness,
+                    filmstripEnabled = settings.showViewerFilmstrip,
                     preferredPhotoDecodeSize = viewerPhotoDecodeSize,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = this,
@@ -4240,6 +4283,8 @@ private fun GalleryContent(
             if (showSettingsDialog) {
                 GallerySettingsSheet(
                     settings = settings,
+                    launchAlbums = visibleAlbums,
+                    preloadMedia = rawVisibleMedia,
                     mediaManagementAccessStatus = mediaManagementAccessStatus,
                     onRequestMediaManagementAccess = { showMediaManagementExplanation = true },
                     onSettingsChange = { next ->
@@ -4481,18 +4526,25 @@ private fun MoveToAlbumDialog(
 }
 
 internal enum class SettingsPage(val title: String) {
-    Home("Settings"), Appearance("Appearance & grid"), Motion("Motion"), Video("Video & viewer"),
+    Home("Settings"), Startup("Open on launch"), Appearance("Appearance & grid"), Motion("Motion"), Video("Video & viewer"),
     Privacy("Privacy & access"), Library("People & indexing"), Storage("Storage & about")
 }
 
 @Composable
-private fun SettingsOverview(settings: GallerySettings, peopleEnabled: Boolean, open: (SettingsPage) -> Unit) {
+private fun SettingsOverview(settings: GallerySettings, launchAlbums: List<Album>, peopleEnabled: Boolean, open: (SettingsPage) -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
             fun state(enabled: Boolean) = if (enabled) "on" else "off"
             @Composable fun entry(page: SettingsPage, icon: ImageVector, summary: String) {
                 GalleryMenuRow(icon, page.title, summary, { open(page) }, page != SettingsPage.Storage)
             }
+            val launchLabel = when (val destination = settings.launchDestination) {
+                GalleryLaunchDestination.Photos -> "Photos"
+                GalleryLaunchDestination.Albums -> "Albums"
+                is GalleryLaunchDestination.Album -> launchAlbums.firstOrNull { it.id == destination.id }?.name
+                    ?: "Albums · selected album unavailable"
+            }
+            entry(SettingsPage.Startup, Icons.Filled.Collections, launchLabel)
             entry(SettingsPage.Appearance, Icons.Filled.Palette,
                 "${settings.themeMode.label()} · ${settings.palette.label} · ${settings.gridDensity.photoColumns} columns")
             entry(SettingsPage.Motion, Icons.Filled.MotionPhotosOn,
@@ -4521,7 +4573,9 @@ internal fun GallerySettingsSheet(
     unifiedScanProgress: UnifiedScanProgress? = null,
     onStartUnifiedScan: () -> Unit = {},
     onPauseUnifiedScan: () -> Unit = {},
-    initialPage: SettingsPage = SettingsPage.Home
+    initialPage: SettingsPage = SettingsPage.Home,
+    launchAlbums: List<Album> = emptyList(),
+    preloadMedia: List<MediaItem> = emptyList()
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     val overviewScroll = rememberScrollState()
@@ -4579,6 +4633,12 @@ internal fun GallerySettingsSheet(
                 },
                 label = "Settings page"
             ) { active ->
+                if (active == SettingsPage.Startup) {
+                    LaunchDestinationSettings(settings.launchDestination, launchAlbums) { destination ->
+                        onSettingsChange(settings.copy(launchDestination = destination))
+                    }
+                    return@AnimatedContent
+                }
                 val scroll = if (active == SettingsPage.Home) overviewScroll else rememberScrollState()
                 Column(Modifier.fillMaxSize()) {
                     if (active == SettingsPage.Motion) SettingsMotionPreview(settings)
@@ -4587,7 +4647,8 @@ internal fun GallerySettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         when (active) {
-                            SettingsPage.Home -> SettingsOverview(settings, peopleEnabled) { page = it }
+                            SettingsPage.Home -> SettingsOverview(settings, launchAlbums, peopleEnabled) { page = it }
+                            SettingsPage.Startup -> Unit
                             SettingsPage.Appearance -> {
                                 GallerySettingsGroup("Appearance") {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4610,6 +4671,8 @@ internal fun GallerySettingsSheet(
                                     }
                                 }
                                 GallerySettingsGroup("Grid layout") {
+                                    SettingsSwitchRow("Favorites album", "Show Favorites in the album list",
+                                        settings.showFavoritesAlbum, { onSettingsChange(settings.copy(showFavoritesAlbum = it)) })
                                     Text("Columns in Photos and albums", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     GalleryGridDensity.entries.chunked(2).forEach { choices ->
@@ -4619,6 +4682,16 @@ internal fun GallerySettingsSheet(
                                                     { onSettingsChange(settings.copy(gridDensity = density)) }, Modifier.weight(1f))
                                             }
                                         }
+                                    }
+                                }
+                                GallerySettingsGroup("Album cover shape") {
+                                    TileShapePicker(settings.albumTileShape, album = true) {
+                                        onSettingsChange(settings.copy(albumTileShape = it))
+                                    }
+                                }
+                                GallerySettingsGroup("Photo and video shape") {
+                                    TileShapePicker(settings.mediaTileShape, album = false) {
+                                        onSettingsChange(settings.copy(mediaTileShape = it))
                                     }
                                 }
                             }
@@ -4653,6 +4726,10 @@ internal fun GallerySettingsSheet(
                                         { onSettingsChange(settings.copy(startVideosMuted = it)) })
                                     SettingsSwitchRow("Loop videos", "Automatically replay videos when they finish", settings.loopVideos,
                                         { onSettingsChange(settings.copy(loopVideos = it)) })
+                                    SettingsSwitchRow("Video durations in grids", "Show the length on video thumbnails",
+                                        settings.showVideoDurations, { onSettingsChange(settings.copy(showVideoDurations = it)) })
+                                    SettingsSwitchRow("Photo filmstrip", "Show nearby photos below the open photo",
+                                        settings.showViewerFilmstrip, { onSettingsChange(settings.copy(showViewerFilmstrip = it)) })
                                     SettingsSwitchRow("Keep screen awake", "Prevent screen timeout while viewing photos and videos",
                                         settings.keepScreenOnInViewer,
                                         { onSettingsChange(settings.copy(keepScreenOnInViewer = it)) })
@@ -4748,48 +4825,7 @@ internal fun GallerySettingsSheet(
                             }
                             SettingsPage.Storage -> {
                                 GallerySettingsGroup("Storage & cache") {
-                                    val settingsContext = LocalContext.current.applicationContext
-                                    val cacheScope = rememberCoroutineScope()
-                                    var diskCacheBytes by remember { mutableStateOf<Long?>(null) }
-                                    LaunchedEffect(settingsContext) {
-                                        diskCacheBytes = withContext(Dispatchers.IO) {
-                                            ThumbnailDiskCache.totalCacheBytes(settingsContext)
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Thumbnail cache",
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = diskCacheBytes?.let { "${cleanupFileSize(it)} cached on device for instant scrolling" }
-                                                    ?: "Measuring cached thumbnails…",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        TextButton(
-                                            enabled = (diskCacheBytes ?: 0L) > 0L,
-                                            onClick = {
-                                                cacheScope.launch {
-                                                    withContext(Dispatchers.IO) {
-                                                        ThumbnailDiskCache.clearAll(settingsContext)
-                                                    }
-                                                    diskCacheBytes = withContext(Dispatchers.IO) {
-                                                        ThumbnailDiskCache.totalCacheBytes(settingsContext)
-                                                    }
-                                                }
-                                            }
-                                        ) {
-                                            Text("Clear", fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
+                                    ThumbnailCacheSettings(preloadMedia)
                                 }
                                 GallerySettingsGroup("About") {
                                     val aboutContext = LocalContext.current
@@ -4962,22 +4998,103 @@ private fun SettingsChoiceChip(
 }
 
 @Composable
+private fun TileShapePicker(shape: GalleryTileShape, album: Boolean, onSelect: (GalleryTileShape) -> Unit) {
+    val originalRadius = if (album) 14.dp else 0.dp
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(68.dp).clipGalleryTile(originalRadius, album)
+            .background(MaterialTheme.colorScheme.primary))
+    }
+    GalleryTileShape.entries.chunked(3).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { option ->
+                val selected = option == shape
+                val chipColor by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tween(180), label = "shape option background"
+                )
+                Surface(
+                    modifier = Modifier.weight(1f).semantics { this.selected = selected },
+                    onClick = { onSelect(option) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = chipColor
+                ) {
+                    Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(24.dp).clip(galleryTilePreview(option, if (album) 5.dp else 0.dp))
+                            .background(MaterialTheme.colorScheme.primary))
+                        Text(option.label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchDestinationSettings(
+    destination: GalleryLaunchDestination,
+    albums: List<Album>,
+    onSelect: (GalleryLaunchDestination) -> Unit
+) {
+    val orderedAlbums = remember(albums) {
+        albums.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+    val savedAlbumId = (destination as? GalleryLaunchDestination.Album)?.id
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            SettingsChoiceRow("Photos", "Open the photo timeline", destination == GalleryLaunchDestination.Photos) {
+                onSelect(GalleryLaunchDestination.Photos)
+            }
+        }
+        item {
+            SettingsChoiceRow("Albums", "Open the album list", destination == GalleryLaunchDestination.Albums) {
+                onSelect(GalleryLaunchDestination.Albums)
+            }
+        }
+        item {
+            SettingsSectionTitle("A specific album")
+            if (savedAlbumId != null && orderedAlbums.none { it.id == savedAlbumId }) {
+                Text("The selected album is unavailable. Gallery will open the album list.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (orderedAlbums.isEmpty()) {
+                Text("No albums available", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(orderedAlbums, key = Album::id) { album ->
+            val count = album.itemCount
+            SettingsChoiceRow(album.name, if (count == 1) "1 item" else "$count items", album.id == savedAlbumId) {
+                onSelect(GalleryLaunchDestination.Album(album.id))
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsChoiceRow(
     label: String,
     description: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val background by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f),
+        tween(170),
+        label = "settings choice background"
+    )
+    val checkAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(170), label = "settings choice check")
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) { this.selected = selected }
             .bouncyClickable(onClick = onClick)
-            .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f),
-                RoundedCornerShape(16.dp)
-            )
+            .background(background, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -4993,13 +5110,8 @@ private fun SettingsChoiceRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (selected) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary
-            )
-        }
+        Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(24.dp).graphicsLayer { alpha = checkAlpha })
     }
 }
 
@@ -5933,6 +6045,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
     // Keep the chosen path and spring together if a transition reverses direction.
     val classic = transition?.classicAnimation ?: useClassicAnimation
     val smoothPacing = !classic
+    val tileShape = galleryTransitionTileShape(album = true).takeUnless { pageAlbum.id.startsWith("person:") }
 
     val sourceBounds = transition?.tileBounds?.relativeToRoot(
         rootBoundsInWindow = rootBoundsInWindow,
@@ -6039,7 +6152,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     width = rootWidthPx,
                     height = rootHeightPx,
                     sourceRadius = with(density) { (transition?.sourceCornerRadiusDp ?: 0f).dp.toPx() },
-                    progress = { progress?.value ?: 1f }
+                    progress = { progress?.value ?: 1f },
+                    tileShape = tileShape
                 ) else Modifier.albumPageLayer(
                     source = sourceBounds,
                     width = rootWidthPx,
@@ -6048,7 +6162,8 @@ internal fun PositionAwareAlbumTransitionOverlay(
                     progress = { progress?.value ?: 1f },
                     reveal = { if (pageReady && !sourceAtRest.value) 1f else 0f },
                     smoothPacing = smoothPacing,
-                    centerCover = transition?.centerCover == true
+                    centerCover = transition?.centerCover == true,
+                    tileShape = tileShape
                 ))
                 .background(MaterialTheme.colorScheme.background)
         ) {
@@ -6064,11 +6179,13 @@ internal fun PositionAwareAlbumTransitionOverlay(
             sourceRadius = transition.sourceCornerRadiusDp,
             progress = { progress?.value ?: 1f },
             source = transition.source,
-            preview = transition.previewBitmap
+            preview = transition.previewBitmap,
+            tileShape = tileShape
         )
         if (transition != null && moving && !classic) {
             val source = transition.source
             val capturedCover = source?.available == true
+            val customCover = tileShape?.invoke(sourceBounds, transition.sourceCornerRadiusDp.dp, 1f) != null
             val coverOpacity = {
                 val expansion = (progress?.value ?: 1f).coerceIn(0f, 1f)
                 val cover = albumCoverAlpha(sourceBounds, expansion, rootWidthPx, smoothPacing, transition.centerCover)
@@ -6085,12 +6202,14 @@ internal fun PositionAwareAlbumTransitionOverlay(
                         alpha = if (capturedCover && opacity > 0f) 1f else opacity
                         if (alpha > 0f) {
                             clip = true
-                            shape = MediaHeroShape(containerFrame().bounds,
-                                lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp.toPx())
+                            val maskBounds = containerFrame().bounds
+                            val radius = lerp(transition.sourceCornerRadiusDp, 0f, expansion).dp
+                            shape = tileShape?.invoke(maskBounds, radius, 1f - expansion)
+                                ?: MediaHeroShape(maskBounds, radius.toPx())
                         }
                     }
             ) {
-                if (!capturedCover) GalleryImage(
+                if (!capturedCover || customCover) GalleryImage(
                     imageRes = transition.album.coverRes,
                     imageUri = transition.album.coverUri.takeUnless { transition.previewBitmap != null },
                     contentDescription = transition.album.name,
@@ -6209,6 +6328,7 @@ private fun ReferenceMediaOpenOverlay(
         startBounds = tileBounds,
         endBounds = fittedMediaRect(rootWidthPx, rootHeightPx, geometryMediaItem),
         progress = { progress.value },
+        tileShapeAmount = { 1f - progress.value },
         backdropAlpha = { GalleryMotion.smoothstep(0.22f, 1f, progress.value.coerceIn(0f, 1f)) },
         shadowElevation = {
             val expansion = progress.value.coerceIn(0f, 1f)
@@ -6324,6 +6444,7 @@ private fun ReferenceMediaCloseOverlay(
         startBounds = startBounds,
         endBounds = tileBounds,
         progress = { progress.value },
+        tileShapeAmount = { progress.value },
         backdropAlpha = {
             transition.startBackdropAlpha *
                 (1f - GalleryMotion.smoothstep(0f, 0.62f, progress.value.coerceIn(0f, 1f)))
@@ -6364,9 +6485,11 @@ internal fun ReferenceMediaHeroFrame(
     cachedOnly: Boolean = true,
     initialBitmap: Bitmap? = null,
     targetBitmap: Bitmap? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tileShapeAmount: (() -> Float)? = null
 ) {
     val density = LocalDensity.current
+    val tileShape = galleryTransitionTileShape(album = false)
     val bounds = { lerpRect(startBounds, endBounds, progress().coerceIn(0f, 1f)) }
 
     Box(
@@ -6388,7 +6511,9 @@ internal fun ReferenceMediaHeroFrame(
                     this.cameraDistance = 16f * density.density
                     this.shadowElevation = shadowElevation().toPx()
                     clip = true
-                    shape = MediaHeroShape(heroBounds, cornerRadius().toPx())
+                    val radius = cornerRadius()
+                    shape = tileShapeAmount?.let { tileShape(heroBounds, radius, it()) }
+                        ?: MediaHeroShape(heroBounds, radius.toPx())
                 }
                 .drawBehind { drawRect(Color.Black, topLeft = bounds().topLeft, size = bounds().size) }
         ) {

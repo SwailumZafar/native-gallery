@@ -77,6 +77,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -193,20 +194,21 @@ fun PhotosScreen(
     onMediaClick: (MediaItem, Rect, String, String) -> Unit = { _, _, _, _ -> }
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(PhotoGridFilter.All) }
+    var sortMode by rememberSaveable { mutableStateOf(AlbumDetailSortMode.Newest) }
 
-    val filteredMediaItems = remember(mediaItems, selectedFilter, favoriteMediaIds) {
-        when (selectedFilter) {
+    val filteredMediaItems = remember(mediaItems, selectedFilter, favoriteMediaIds, sortMode) {
+        val filtered = when (selectedFilter) {
             PhotoGridFilter.All -> mediaItems
             PhotoGridFilter.Photos -> mediaItems.filter { !it.isVideo }
             PhotoGridFilter.Videos -> mediaItems.filter { it.isVideo }
             PhotoGridFilter.Favorites -> mediaItems.filter { favoriteMediaIds.contains(it.id) }
         }
+        sortAlbumMedia(filtered, sortMode)
     }
-    val sections = remember(filteredMediaItems) {
-        filteredMediaItems
-            .groupBy { it.dateLabel }
-            .entries
-            .toList()
+    val sections = remember(filteredMediaItems, sortMode) {
+        val grouped = if (sortMode.groupsByDate) filteredMediaItems.groupBy { it.dateLabel }
+            else mapOf(sortMode.label to filteredMediaItems)
+        grouped.entries.toList()
     }
     val headerCollapse = remember(listState) {
         derivedStateOf {
@@ -259,8 +261,8 @@ fun PhotosScreen(
     }
     PrefetchMediaGrid(filteredMediaItems, listState, gridColumns, prefetchRowStarts)
     PreserveMediaRefreshAnchor(filteredMediaItems, prefetchRowStarts, listState,
-        Triple(gridColumns, selectedFilter, searchQuery)) { id ->
-        galleryPhotoListIndex(filteredMediaItems, id, gridColumns)
+        listOf(gridColumns, selectedFilter, searchQuery, sortMode)) { id ->
+        galleryPhotoListIndex(filteredMediaItems, id, gridColumns, groupByDate = sortMode.groupsByDate)
     }
 
     val currentGridColumns by rememberUpdatedState(gridColumns)
@@ -292,7 +294,8 @@ fun PhotosScreen(
         val targetIndex = galleryPhotoListIndex(
             mediaItems = filteredMediaItems,
             mediaId = mediaId,
-            columns = gridColumns
+            columns = gridColumns,
+            groupByDate = sortMode.groupsByDate
         ) ?: return@LaunchedEffect
         listState.prepareViewerReturn(targetIndex, revealOffsetPx, gridBottomInsetPx.toInt())
     }
@@ -427,6 +430,13 @@ fun PhotosScreen(
                             },
                             onRefresh = onRefresh,
                             onOpenSettings = onOpenSettings,
+                            sortMode = sortMode,
+                            onSortModeChange = { next ->
+                                if (next != sortMode) {
+                                    listState.requestScrollToItem(0)
+                                    sortMode = next
+                                }
+                            },
                             searchFocusRequester = searchFocusRequester,
                             isSearchVisible = isSearchVisible,
                             onSearchClick = {
@@ -546,6 +556,8 @@ private fun PicturesHeader(
     onSelectAllVisible: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    sortMode: AlbumDetailSortMode,
+    onSortModeChange: (AlbumDetailSortMode) -> Unit,
     searchFocusRequester: FocusRequester? = null,
     isSearchVisible: Boolean = false,
     onSearchClick: () -> Unit = {},
@@ -553,6 +565,7 @@ private fun PicturesHeader(
 ) {
     val density = LocalDensity.current
     var menuExpanded by rememberSaveable { mutableStateOf(false) }
+    var showSort by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -655,6 +668,11 @@ private fun PicturesHeader(
                             onDismissRequest = { menuExpanded = false }
                         ) {
                             PremiumDropdownMenuItem(
+                                text = { Text("Sort: ${sortMode.label}") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
+                                onClick = { menuExpanded = false; showSort = true }
+                            )
+                            PremiumDropdownMenuItem(
                                 text = { Text("Refresh") },
                                 leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
                                 onClick = {
@@ -740,6 +758,7 @@ private fun PicturesHeader(
         }
         Spacer(Modifier.height(24.dp))
     }
+    if (showSort) MediaSortSheet(sortMode, onSortModeChange, onDismiss = { showSort = false })
 }
 
 @Composable

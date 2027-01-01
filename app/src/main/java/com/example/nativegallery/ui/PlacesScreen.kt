@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
@@ -81,6 +82,8 @@ import com.example.nativegallery.data.wrapLongitude
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.model.Album
 import com.example.nativegallery.ui.components.GalleryScreenHeader
+import com.example.nativegallery.ui.components.GallerySortChoice
+import com.example.nativegallery.ui.components.GallerySortSheet
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.MotionSpecs
 import kotlinx.coroutines.CancellationException
@@ -94,6 +97,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.hypot
+
+private enum class PlaceSort(val label: String, val description: String) {
+    Default("Default order", "Show places you added first"),
+    Name("Name: A–Z", "Sort by place name"),
+    Newest("Newest photos", "Places with the most recent photos first"),
+    MostPhotos("Most photos", "Largest collections first"),
+    FewestPhotos("Fewest photos", "Smallest collections first")
+}
 
 @Composable
 internal fun PlacesScreen(
@@ -197,7 +208,21 @@ internal fun PlacesScreen(
         }
     }
 
-    val allClusters = remember(progress.clusters, visibleManualPlaces) { visibleManualPlaces.map { it.cluster() } + progress.clusters }
+    var placeSort by rememberSaveable { mutableStateOf(PlaceSort.Default) }
+    var showPlaceSort by rememberSaveable { mutableStateOf(false) }
+    val allClusters = remember(progress.clusters, visibleManualPlaces, placeSort) {
+        val clusters = visibleManualPlaces.map { it.cluster() } + progress.clusters
+        val byName = compareBy<PlaceCluster, String>(String.CASE_INSENSITIVE_ORDER) { it.displayName }.thenBy { it.id }
+        when (placeSort) {
+            PlaceSort.Default -> clusters
+            PlaceSort.Name -> clusters.sortedWith(byName)
+            PlaceSort.Newest -> clusters.sortedWith(compareByDescending<PlaceCluster> { cluster ->
+                cluster.media.maxOfOrNull { it.sortTimestampMillis } ?: 0L
+            }.then(byName))
+            PlaceSort.MostPhotos -> clusters.sortedWith(compareByDescending<PlaceCluster> { it.media.size }.then(byName))
+            PlaceSort.FewestPhotos -> clusters.sortedWith(compareBy<PlaceCluster> { it.media.size }.then(byName))
+        }
+    }
     val selectedCluster = remember(allClusters, selectedClusterId) {
         allClusters.firstOrNull { it.id == selectedClusterId }
     }
@@ -322,7 +347,12 @@ internal fun PlacesScreen(
                             }) { Text("Open in Maps") }
                         }
                     }
-                } ?: { TextButton({ coverageVisible = true }) { Text("Photo coverage") } }
+                } ?: {
+                    TextButton({ coverageVisible = true }) { Text("Photo coverage") }
+                    IconButton(onClick = { showPlaceSort = true }, enabled = allClusters.isNotEmpty()) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, "Sort places")
+                    }
+                }
             )
 
             AnimatedContent(
@@ -534,6 +564,13 @@ internal fun PlacesScreen(
     }
     if (manualEditorVisible) ManualPlaceEditor(visibleManualPlaces.firstOrNull { it.id == editingPlaceId }, mediaItems,
         manualRepository, onDismiss = { manualEditorVisible = false }, albums = albums)
+    if (showPlaceSort) GallerySortSheet(
+        title = "Sort places",
+        choices = PlaceSort.entries.map { GallerySortChoice(it.name, it.label, it.description) },
+        selectedKey = placeSort.name,
+        onSelect = { placeSort = PlaceSort.valueOf(it) },
+        onDismiss = { showPlaceSort = false }
+    )
     if (coverageVisible) AlertDialog(onDismissRequest = { coverageVisible = false },
         title = { Text("Photo locations") },
         text = { Text(buildString {

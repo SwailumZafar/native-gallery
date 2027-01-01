@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
@@ -21,8 +22,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.nativegallery.model.MediaItem
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+internal val LocalShowVideoDurations = compositionLocalOf { true }
+
+@Composable
+internal fun gridVideoDurationLabel(item: MediaItem): String {
+    return if (LocalShowVideoDurations.current) videoDurationLabel(item, rememberVideoDurationMillis(item)) else ""
+}
 
 /** Share font metrics, path and integer placement between cached rows and live tiles. */
 internal class VideoBadgeStyle(density: Density, val rtl: Boolean) {

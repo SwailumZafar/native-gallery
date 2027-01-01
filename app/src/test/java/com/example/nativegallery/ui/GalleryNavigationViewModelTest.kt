@@ -4,8 +4,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import androidx.lifecycle.SavedStateHandle
+import com.example.nativegallery.data.GalleryLaunchDestination
 
 class GalleryNavigationViewModelTest {
+    @Test fun freshLaunchCanOpenEitherTabOrGoDirectlyToAnAlbum() {
+        val destinations = listOf(
+            GalleryLaunchDestination.Photos to GalleryLocation(GalleryDestination.Main, GalleryTab.Photos, null),
+            GalleryLaunchDestination.Albums to GalleryLocation(GalleryDestination.Main, GalleryTab.Albums, null),
+            GalleryLaunchDestination.Album("camera") to GalleryLocation(GalleryDestination.AlbumDetail, GalleryTab.Albums, "camera")
+        )
+        destinations.forEach { (preference, expected) ->
+            val navigation = GalleryNavigationViewModel(fallbackLocation = preference.toGalleryLocation())
+            assertEquals(expected, navigation.uiState.value.location())
+        }
+    }
+
     @Test fun backPersistsImmediatelyAndOnlyTheMatchingAlbumStaysMountedUntilLanding() {
         val vm = GalleryNavigationViewModel()
         vm.openAlbumDetail("camera")

@@ -323,7 +323,7 @@ class PhotoReviewAndPortraitDeviceTest {
         rule.setContent {val host=LocalView.current;SideEffect {view=host};GalleryTheme {
             PhotoEditorScreen(photos.first(),PhotoEditorRepository(context),onBack={},onSaved={outputs += it})
         } }
-        rule.onNodeWithText("Portrait",substring=false).performScrollTo().performClick()
+        rule.onNodeWithText("Portrait",substring=false).performClick()
         rule.waitUntil(15_000) {rule.onAllNodesWithText("Blue").fetchSemanticsNodes().any {!it.config.contains(SemanticsProperties.Disabled)}}
         rule.onNodeWithText("White").performClick()
         ready(); rule.waitForIdle()
@@ -347,19 +347,20 @@ class PhotoReviewAndPortraitDeviceTest {
             rule.mainClock.advanceTimeBy(400)
             assertTrue(distance(0xff4388c7.toInt(),backgroundPixel())<35)
         } finally {rule.mainClock.autoAdvance=true}
+        rule.onNodeWithText("Photo size").performClick()
         rule.onNodeWithText("35 × 45 mm").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Undo").performClick()
         rule.onNodeWithText("35 × 45 mm").performScrollTo().performClick()
-        rule.onNodeWithText("Adjust framing").performScrollTo().performClick()
+        rule.onNodeWithText("Adjust framing").assertIsDisplayed().performClick()
         ready()
         val overlay=rule.onNodeWithTag("editor-crop-overlay")
         val cropBounds=overlay.fetchSemanticsNode().boundsInRoot
         val imageBounds=editorFittedImageRect(cropBounds.width,cropBounds.height,820f/1024f)
         val corner=Offset(imageBounds.left+imageBounds.width*.985f,imageBounds.bottom-6f)
         overlay.performTouchInput {swipe(corner,corner-Offset(imageBounds.width*.2f,imageBounds.height*.25f),450)}
-        rule.onNodeWithText("Apply crop").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Apply crop").performClick()
         ready()
-        rule.onNodeWithText("Portrait",substring=false).performScrollTo().performClick()
+        rule.onNodeWithText("Portrait",substring=false).performClick()
         rule.onNodeWithText("35 × 45 mm").assertIsSelected()
         rule.waitUntil(10_000) {rule.onAllNodes(hasTestTag("editor-preview") and hasStateDescription("Preview ready")).fetchSemanticsNodes().isNotEmpty()}
         screen("portrait-editor")

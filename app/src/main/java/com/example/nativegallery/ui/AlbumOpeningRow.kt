@@ -1,6 +1,7 @@
 package com.example.nativegallery.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.semantics
@@ -20,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +40,8 @@ import com.example.nativegallery.ui.components.rememberVideoBadgeStyle
 import com.example.nativegallery.ui.components.mediaThumbnailCacheUri
 import com.example.nativegallery.ui.components.knownVideoDurationMillis
 import com.example.nativegallery.ui.components.videoDurationLabel
+import com.example.nativegallery.ui.components.LocalShowVideoDurations
+import com.example.nativegallery.ui.components.mediaTileOutline
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlin.math.sign
@@ -94,14 +99,16 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
     // One canvas per opening row. Laying out two dozen separate text nodes on
     // the first moving frame stalls the spring, even when every poster is in RAM.
     val style = rememberVideoBadgeStyle()
-    val badges = remember(mediaItems, style) {
+    val showDurations = LocalShowVideoDurations.current
+    val tileOutline = mediaTileOutline()
+    val badges = remember(mediaItems, style, showDurations) {
         mediaItems.map { item ->
             if (!item.isVideo || item.contentUri == null) null
-            else style.Badge(videoDurationLabel(item, knownVideoDurationMillis(item)))
+            else style.Badge(if (showDurations) videoDurationLabel(item, knownVideoDurationMillis(item)) else "")
         }.toMutableStateList()
     }
     val unknown = remember(badges) { badges.indices.filter { badges[it]?.label?.isEmpty() == true } }
-    if (unknown.isNotEmpty()) LaunchedEffect(mediaItems, style) {
+    if (showDurations && unknown.isNotEmpty()) LaunchedEffect(mediaItems, style) {
         val saved = withContext(Dispatchers.IO) {
             unknown.mapNotNull { index ->
                 val item = mediaItems[index]
@@ -127,26 +134,32 @@ internal fun AlbumOpeningRow(mediaItems: List<MediaItem>, columns: Int, modifier
         val available = size.width.roundToInt() - spacing * (columns - 1)
         val base = (available.toFloat() / columns).roundToInt()
         val remainder = available - base * columns
+        val shape = tileOutline()
+        val paths = mutableMapOf<Int, Path?>()
         images.forEachIndexed { index, image ->
             val start = (base + spacing) * index + minOf(index, abs(remainder)) * remainder.sign
             val cell = base + if (index < abs(remainder)) remainder.sign else 0
             val left = if (style.rtl) size.width.roundToInt() - start - cell else start
-            if (image == null) {
-                drawRect(placeholder, Offset(left.toFloat(), 0f), Size(cell.toFloat(), cell.toFloat()))
-            } else {
-                // Compose Image with ContentScale.Crop scales first, then centers the
-                // rounded destination. Cropping the source first shifts odd-sized posters.
-                val scale = cell.toFloat() / minOf(image.width, image.height)
-                val width = (image.width * scale).roundToInt()
-                val height = (image.height * scale).roundToInt()
-                clipRect(left.toFloat(), 0f, (left + cell).toFloat(), cell.toFloat()) {
-                    drawImage(
-                        image = image,
-                        dstOffset = IntOffset(left + (cell - width) / 2, (cell - height) / 2),
-                        dstSize = IntSize(width, height),
-                        filterQuality = FilterQuality.Medium
-                    )
+            translate(left.toFloat(), 0f) {
+                val edge = cell.toFloat()
+                val clip = if (shape == null) null else paths.getOrPut(cell) {
+                    when (val outline = shape.createOutline(Size(edge, edge), layoutDirection, this)) {
+                        is Outline.Generic -> outline.path
+                        is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+                        is Outline.Rectangle -> null
+                    }
                 }
+                fun drawTile() {
+                    if (image == null) drawRect(placeholder, size = Size(edge, edge)) else {
+                        val scale = edge / minOf(image.width, image.height)
+                        val width = (image.width * scale).roundToInt()
+                        val height = (image.height * scale).roundToInt()
+                        drawImage(image, dstOffset = IntOffset((cell - width) / 2, (cell - height) / 2),
+                            dstSize = IntSize(width, height), filterQuality = FilterQuality.Medium)
+                    }
+                }
+                if (clip == null) clipRect(0f, 0f, edge, edge) { drawTile() }
+                else clipPath(clip) { drawTile() }
             }
             badges.getOrNull(index)?.let { badge ->
                 translate(if (style.rtl) left + cell - badge.width else left.toFloat(), (cell - style.height).toFloat()) {

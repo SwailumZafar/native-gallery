@@ -46,11 +46,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -137,6 +135,14 @@ fun RecentlyDeletedScreen(
     val availableIds = remember(deletedItems) { deletedItems.map { it.mediaItem.id }.toSet() }
     var displayedItems by remember { mutableStateOf(deletedItems) }
     var departingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showLoadingIndicator by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        showLoadingIndicator = false
+        if (loading) {
+            delay(280L)
+            showLoadingIndicator = true
+        }
+    }
     LaunchedEffect(deletedItems) {
         val previous = displayedItems
         val departing = previous.map { it.mediaItem.id }.toSet() - availableIds
@@ -260,11 +266,11 @@ fun RecentlyDeletedScreen(
                         trailingContent = {
                             headerActions?.invoke(this)
                             if (!isSelectionMode) {
-                                IconButton(
+                                TextButton(
                                     enabled = deletedItems.isNotEmpty(),
                                     onClick = { selectedMediaIds = availableIds }
                                 ) {
-                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                                    Text("Select all", fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 }
                             }
                         }
@@ -289,7 +295,7 @@ fun RecentlyDeletedScreen(
                 }
             }
 
-            if (loadFailed || (loading && displayedItems.isEmpty())) {
+            if (loadFailed || (loading && showLoadingIndicator && displayedItems.isEmpty())) {
                 item("trash-status", span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

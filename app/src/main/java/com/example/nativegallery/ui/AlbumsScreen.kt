@@ -14,6 +14,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.testTag
 import com.example.nativegallery.ui.components.solarTactile
+import com.example.nativegallery.ui.components.albumShapeLabelBackground
+import com.example.nativegallery.ui.components.clipGalleryTile
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
@@ -159,8 +161,7 @@ import com.example.nativegallery.ui.components.PremiumOverflowButton
 import com.example.nativegallery.ui.components.MediaThumbnail
 import com.example.nativegallery.ui.components.VideoBadge
 import com.example.nativegallery.ui.components.preferMedia3Poster
-import com.example.nativegallery.ui.components.rememberVideoDurationMillis
-import com.example.nativegallery.ui.components.videoDurationLabel
+import com.example.nativegallery.ui.components.gridVideoDurationLabel
 import com.example.nativegallery.ui.components.MediaSelectionActionBar
 import com.example.nativegallery.ui.components.MediaSelectionTopBar
 import com.example.nativegallery.ui.components.SelectionBarSpringEnter
@@ -227,10 +228,16 @@ enum class AlbumDetailGridMode(val columns: Int) {
     }
 }
 
-enum class AlbumDetailSortMode {
-    Newest,
-    Oldest,
-    Name
+enum class AlbumDetailSortMode(val label: String, val description: String) {
+    Newest("Newest", "Most recent photos and videos first"),
+    Oldest("Oldest", "Earliest photos and videos first"),
+    Name("Name: A–Z", "Sort by filename"),
+    NameDescending("Name: Z–A", "Sort by filename in reverse order"),
+    Largest("Largest files", "Photos and videos that use the most storage first"),
+    Smallest("Smallest files", "Photos and videos that use the least storage first"),
+    RecentlyModified("Recently modified", "Files edited or updated most recently first");
+
+    val groupsByDate: Boolean get() = this == Newest || this == Oldest
 }
 
 private class AlbumBoundsRef(var value: Rect = Rect.Zero)
@@ -375,7 +382,8 @@ fun AlbumsScreen(
     onPreloadAlbums: suspend (List<Album>) -> Unit = {},
     layoutTransitionScope: SharedTransitionScope? = null,
     refreshStyle: com.example.nativegallery.data.GalleryRefreshStyle = com.example.nativegallery.data.GalleryRefreshStyle.SyncSpin,
-    refreshAction: (suspend () -> Boolean)? = null
+    refreshAction: (suspend () -> Boolean)? = null,
+    mediaByAlbum: Map<String, List<MediaItem>> = emptyMap()
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var overflowExpanded by rememberSaveable { mutableStateOf(false) }
@@ -390,8 +398,13 @@ fun AlbumsScreen(
     val availableAlbumIds = remember(albums) { albums.map(Album::id) }
     val albumById = remember(albums) { albums.associateBy(Album::id) }
     val automaticSort = arrangementState.sortMode != com.example.nativegallery.data.AlbumSortMode.Custom
-    val sourceAlbumIds = remember(albums, arrangementState.sortMode) {
-        com.example.nativegallery.data.sortAlbums(albums, arrangementState.sortMode).map(Album::id)
+    val storageByAlbum = remember(mediaByAlbum, arrangementState.sortMode.needsStorageTotals) {
+        if (arrangementState.sortMode.needsStorageTotals) {
+            mediaByAlbum.mapValues { (_, media) -> media.sumOf { it.fileSizeBytes ?: 0L } }
+        } else emptyMap()
+    }
+    val sourceAlbumIds = remember(albums, arrangementState.sortMode, storageByAlbum) {
+        com.example.nativegallery.data.sortAlbums(albums, arrangementState.sortMode, storageByAlbum).map(Album::id)
     }
     val effectiveArrangement = remember(arrangementState, automaticSort) {
         if (automaticSort) {
@@ -532,7 +545,10 @@ fun AlbumsScreen(
             val movedId = draggedAlbumId
             val origin = movedId?.let(albumBounds::get)
             if (movedId == null || origin == null || dropSettling) {
-                if (!dropSettling) clearAlbumDrag()
+                if (!dropSettling) {
+                    clearAlbumDrag()
+                    suppressPlacementAnimation = false
+                }
             } else {
                 val translatedBounds = origin.translatedBy(dragOffset)
                 val targetId = if (commit) selectAlbumDropTargetId(
@@ -754,11 +770,8 @@ fun AlbumsScreen(
                                 overflowExpanded = false
                             }
                         )
-                        PremiumDropdownMenuItem(text = { Text("New smart album") },
+                        PremiumDropdownMenuItem(text = { Text("Smart albums") },
                             leadingIcon = { Icon(Icons.Filled.AutoAwesome, null) },
-                            onClick = { overflowExpanded = false; onCreateSmartAlbum() })
-                        PremiumDropdownMenuItem(text = { Text("Manage smart albums") },
-                            leadingIcon = { Icon(Icons.Filled.Tune, null) },
                             onClick = { overflowExpanded = false; showSmartAlbums = true })
                         PremiumDropdownDivider()
                         PremiumDropdownMenuItem(
@@ -948,6 +961,8 @@ fun AlbumsScreen(
                 com.example.nativegallery.data.AlbumSortMode.Oldest -> "Albums updated least recently first"
                 com.example.nativegallery.data.AlbumSortMode.MostItems -> "Largest collections first"
                 com.example.nativegallery.data.AlbumSortMode.FewestItems -> "Smallest collections first"
+                com.example.nativegallery.data.AlbumSortMode.MostStorage -> "Albums with the largest combined file size first"
+                com.example.nativegallery.data.AlbumSortMode.LeastStorage -> "Albums with the smallest combined file size first"
             })
         }, onSelect = { key ->
             arrangementState = arrangementRepository.save(arrangementState.copy(
@@ -958,18 +973,25 @@ fun AlbumsScreen(
         onDismissRequest = { showSmartAlbums = false }, title = { Text("Smart albums") },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Saved filters that update automatically. Removing one keeps all original photos and videos.")
-                if (smartAlbums.isEmpty()) Text("No smart albums yet.")
+                Text("Smart albums update automatically as your photos and videos match the filters you chose.")
+                if (smartAlbums.isEmpty()) Text("Try creating an album of recent videos or favorite photos.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 smartAlbums.forEach { album ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(album.name, Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(album.name, style = MaterialTheme.typography.titleSmall)
+                            Text(if (album.itemCount == 1) "1 matching item" else "${album.itemCount} matching items",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         IconButton(onClick = { pendingDeleteAlbum = album }) {
                             Icon(Icons.Filled.Delete, "Remove smart album ${album.name}")
                         }
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { showSmartAlbums = false }) { Text("Done") } })
+        }, confirmButton = {
+            TextButton(onClick = { showSmartAlbums = false; onCreateSmartAlbum() }) { Text("New smart album") }
+        }, dismissButton = { TextButton(onClick = { showSmartAlbums = false }) { Text("Done") } })
 
     pendingDeleteAlbum?.let { album ->
         AlertDialog(
@@ -1347,8 +1369,9 @@ private fun BasicAlbumCard(
                         onAlbumBoundsChanged(album, bounds)
                     }
                     .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri,
-                        cornerRadiusDp = if (columns >= 4) 14f else 18f),
-                cornerRadius = if (columns >= 4) 14.dp else 18.dp,
+                        cornerRadiusDp = if (columns >= 4) 14f else 18f)
+                    .clipGalleryTile(if (columns >= 4) 14.dp else 18.dp, album = true),
+                cornerRadius = 0.dp,
                 thumbnailSize = 384,
                 animatedPlaceholder = false,
                 isVideo = album.hasVideoBadge,
@@ -1429,8 +1452,9 @@ private fun AlbumListRow(
                         albumBounds.value = bounds
                         onAlbumBoundsChanged(album, bounds)
                     }
-                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = 12f),
-                cornerRadius = 12.dp,
+                    .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = 12f)
+                    .clipGalleryTile(12.dp, album = true),
+                cornerRadius = 0.dp,
                 thumbnailSize = 256,
                 animatedPlaceholder = false,
                 isVideo = album.hasVideoBadge,
@@ -1552,6 +1576,16 @@ fun AlbumDetailScreen(
     val trackMediaBounds = selectedMediaIds.isNotEmpty() || revealMediaId != null
     val isSelectionMode = selectedMediaIds.isNotEmpty()
     val pinchScaleAnim = remember(album.id) { Animatable(1f) }
+
+    fun changeGridFromMenu(nextMode: AlbumDetailGridMode) {
+        if (nextMode == gridMode) return
+        coroutineScope.launch {
+            val startScale = if (nextMode.columns > gridMode.columns) 1.07f else 0.94f
+            pinchScaleAnim.snapTo(startScale)
+            onGridModeChange(nextMode)
+            pinchScaleAnim.animateTo(1f, tween(240))
+        }
+    }
 
     fun rootPoint(localPoint: Offset): Offset = Offset(
         rootBounds.value.left + localPoint.x,
@@ -1742,7 +1776,7 @@ fun AlbumDetailScreen(
                 sortMode = sortMode,
                 gridMode = gridMode,
                 onSortModeChange = onSortModeChange,
-                onGridModeChange = onGridModeChange,
+                onGridModeChange = ::changeGridFromMenu,
                 selectedCount = selectedMediaIds.size,
                 totalVisibleCount = sortedMediaItems.size,
                 onSelectionClear = onSelectionClear,
@@ -1822,13 +1856,29 @@ internal fun sortAlbumMedia(
     mediaItems: List<MediaItem>,
     sortMode: AlbumDetailSortMode
 ): List<MediaItem> {
+    val byName = compareBy<MediaItem, String>(String.CASE_INSENSITIVE_ORDER) { it.title }.thenBy { it.id }
     return when (sortMode) {
         AlbumDetailSortMode.Newest -> mediaItems
         AlbumDetailSortMode.Oldest -> mediaItems.asReversed()
-        AlbumDetailSortMode.Name -> mediaItems.sortedWith(
-            compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-        )
+        AlbumDetailSortMode.Name -> mediaItems.sortedWith(byName)
+        AlbumDetailSortMode.NameDescending -> mediaItems.sortedWith(byName.reversed())
+        AlbumDetailSortMode.Largest -> mediaItems.sortedWith(compareByDescending<MediaItem> { it.fileSizeBytes ?: -1L }.then(byName))
+        AlbumDetailSortMode.Smallest -> mediaItems.sortedWith(compareBy<MediaItem> { it.fileSizeBytes ?: Long.MAX_VALUE }.then(byName))
+        AlbumDetailSortMode.RecentlyModified -> mediaItems.sortedWith(compareByDescending<MediaItem> { it.dateModifiedMillis }.then(byName))
     }
+}
+
+@Composable
+internal fun MediaSortSheet(mode: AlbumDetailSortMode, onSelect: (AlbumDetailSortMode) -> Unit, onDismiss: () -> Unit) {
+    com.example.nativegallery.ui.components.GallerySortSheet(
+        title = "Sort photos and videos",
+        selectedKey = mode.name,
+        choices = AlbumDetailSortMode.entries.map {
+            com.example.nativegallery.ui.components.GallerySortChoice(it.name, it.label, it.description)
+        },
+        onSelect = { onSelect(AlbumDetailSortMode.valueOf(it)) },
+        onDismiss = onDismiss
+    )
 }
 
 @Composable
@@ -1881,7 +1931,7 @@ private fun AlbumDetailHeader(
                         }
                     )
                     PremiumDropdownMenuItem(
-                        text = { Text("Sort: ${sortMode.label()}") },
+                        text = { Text("Sort: ${sortMode.label}") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
                         trailingIcon = { Icon(Icons.Filled.ExpandMore, contentDescription = null) },
                         onClick = {
@@ -1919,7 +1969,7 @@ private fun AlbumDetailHeader(
         Text(
             text = "%1$,d items, %2\$s, %3\$s".format(
                 itemCount,
-                sortMode.label(),
+                sortMode.label,
                 gridMode.label()
             ),
             modifier = Modifier.padding(horizontal = 10.dp),
@@ -1927,16 +1977,7 @@ private fun AlbumDetailHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-    if (showMediaSort) com.example.nativegallery.ui.components.GallerySortSheet(
-        title = "Sort photos and videos", selectedKey = sortMode.name,
-        choices = AlbumDetailSortMode.entries.map { mode ->
-            com.example.nativegallery.ui.components.GallerySortChoice(mode.name, mode.label(), when (mode) {
-                AlbumDetailSortMode.Newest -> "Most recent photos and videos first"
-                AlbumDetailSortMode.Oldest -> "Start with the earliest memories"
-                AlbumDetailSortMode.Name -> "Arrange filenames alphabetically"
-            })
-        }, onSelect = { onSortModeChange(AlbumDetailSortMode.valueOf(it)) },
-        onDismiss = { showMediaSort = false })
+    if (showMediaSort) MediaSortSheet(sortMode, onSortModeChange, onDismiss = { showMediaSort = false })
 }
 
 
@@ -2136,7 +2177,7 @@ private fun AlbumDetailPreviewRow(
                     imageRes = mediaItem.imageRes,
                     imageUri = mediaItem.contentUri,
                     contentDescription = mediaItem.title,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().clipGalleryTile(0.dp),
                     cornerRadius = 0.dp,
                     thumbnailSize = 384,
                     cachedOnly = true,
@@ -2146,7 +2187,7 @@ private fun AlbumDetailPreviewRow(
                 )
                 if (mediaItem.isVideo && mediaItem.contentUri != null) {
                     VideoBadge(
-                        duration = videoDurationLabel(mediaItem, rememberVideoDurationMillis(mediaItem)),
+                        duration = gridVideoDurationLabel(mediaItem),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                     )
@@ -2347,13 +2388,13 @@ private fun AlbumImageCard(
                 albumBounds.value = bounds
                 onAlbumBoundsChanged(album, bounds)
             }
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
             // Pickup already lifts the whole card. Shrinking only this inner layer
             // exposes a square cover inside the fixed rounded frame.
             .bouncyClickable(pressedScale = 1f) { onAlbumClick(album, albumBounds.value) }
             .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = cornerRadius.value)
     ) {
+        Box(Modifier.fillMaxSize().clipGalleryTile(cornerRadius, album = true)
+            .background(MaterialTheme.colorScheme.surfaceVariant)) {
         GalleryImage(
             sharpenThumbnail = true,
             imageRes = album.coverRes,
@@ -2380,9 +2421,11 @@ private fun AlbumImageCard(
                     )
                 )
         )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .albumShapeLabelBackground()
                 .padding(start = 12.dp, end = 12.dp, bottom = 11.dp),
             horizontalAlignment = Alignment.Start
         ) {
@@ -2454,15 +2497,6 @@ private fun Modifier.albumReorderMotion(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
         label = "album reorder rotation"
     )
-    val shadowElevationDp = animateFloatAsState(
-        targetValue = when {
-            isDragging && !interaction.dropSettling -> 18f
-            isDropTarget && !interaction.dropSettling -> 8f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-        label = "album shadow elevation"
-    )
     val sourceBounds = interaction.draggedBounds
     val targetBounds = interaction.dropTargetBounds
     val targetWidthRatio = animateFloatAsState(
@@ -2483,7 +2517,6 @@ private fun Modifier.albumReorderMotion(
     // in the same frame as the new order; animating them back to zero would play a second
     // unwanted move. Spring state stays composed, while idle cards release their layers.
     if (interaction.draggedAlbumId == null && !interaction.dropSettling) return this
-    val density = LocalDensity.current
     return this
         .zIndex(
             when {
@@ -2503,7 +2536,6 @@ private fun Modifier.albumReorderMotion(
             rotationZ = animatedRotation.value
             translationX = if (isDragging) settledDragOffset.x else swapX.value
             translationY = if (isDragging) settledDragOffset.y else swapY.value
-            shadowElevation = with(density) { shadowElevationDp.value.dp.toPx() }
         }
         .layout { measurable, constraints ->
             if (!morphFrame || !constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
@@ -2597,13 +2629,6 @@ private fun Modifier.albumReorderGesture(
     }
 }
 
-private fun AlbumDetailSortMode.label(): String {
-    return when (this) {
-        AlbumDetailSortMode.Newest -> "Newest"
-        AlbumDetailSortMode.Oldest -> "Oldest"
-        AlbumDetailSortMode.Name -> "Name"
-    }
-}
 
 private fun hiddenItemsPillLabel(hiddenAlbumCount: Int, hiddenItemCount: Int): String {
     return if (hiddenAlbumCount > 0) {

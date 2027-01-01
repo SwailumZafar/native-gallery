@@ -1,6 +1,9 @@
 package com.example.nativegallery.ui
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,6 +18,9 @@ import org.junit.Assert.assertEquals
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -24,6 +30,44 @@ import org.junit.Test
 class AlbumPageEntryTest {
     @get:Rule val composeRule = createComposeRule()
     @Before fun keepAwake() = TestScreenAwake.enable()
+
+    @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+    @Test fun uncachedVideoThumbnailsLoadWhenJumpingDeepIntoAnAlbum() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val bytes = instrumentation.context.assets.open("reopen-video.mp4").use { it.readBytes() }
+        val album = Album("deep-video-fixture", "Deep video fixture", 160, emptyList())
+        val clips = mutableListOf<File>()
+        lateinit var state: LazyListState
+        try {
+            val items = List(album.itemCount) { index ->
+                val uri = if (index in 144..155) {
+                    val file = File.createTempFile("album-deep-$index-", ".mp4", context.cacheDir)
+                    clips.add(file)
+                    file.writeBytes(bytes)
+                    Uri.fromFile(file)
+                } else null
+                MediaItem("video-$index", album.id, MediaType.Video, "Deep video $index", "", contentUri = uri,
+                    isVideo = true, durationMillis = 8_000L, mimeType = "video/mp4")
+            }
+            composeRule.setContent { GalleryTheme {
+                state = rememberLazyListState()
+                AlbumDetailScreen(album, items, PaddingValues(0.dp), state, onBack = {},
+                    gridMode = AlbumDetailGridMode.Compact, onGridModeChange = {},
+                    sortMode = AlbumDetailSortMode.Newest, onSortModeChange = {}, onMediaClick = { _, _, _, _ -> })
+            } }
+            val started = SystemClock.elapsedRealtime()
+            composeRule.runOnIdle { state.requestScrollToItem(37) }
+            composeRule.waitUntil(8_000L) {
+                (148..151).all { index ->
+                    composeRule.onAllNodesWithContentDescription("Deep video $index").fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            Log.i("GalleryDeepVideoTest", "Four cold video thumbnail nodes at row 37 in ${SystemClock.elapsedRealtime() - started} ms")
+        } finally {
+            clips.forEach(File::delete)
+        }
+    }
 
     @Test fun springRevealsTheCompleteGridEvenAfterASlowFrame() = checkCoveredGrid(true)
 

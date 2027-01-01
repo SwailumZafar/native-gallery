@@ -6,6 +6,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PhotosScrollPolicyTest {
+    @Test fun deepPrefetchStartsAtTheViewportAndFollowsScrollDirection() {
+        assertEquals(listOf(402, 403, 404, 405, 406, 401, 400), mediaPrefetchOrder(400..406, 402, 404, true))
+        assertEquals(listOf(402, 403, 404, 401, 400, 405, 406), mediaPrefetchOrder(400..406, 402, 404, false))
+        assertEquals(listOf(406, 405, 404, 403, 402, 401, 400), mediaPrefetchOrder(400..406, 409, 412, true))
+    }
+
     @Test fun movingPrefetchIsSmallerAndFollowsTheDirectionOfTravel() {
         val resting = mediaPrefetchRange(400, 1000, 4)
         val forward = mediaPrefetchRange(400, 1000, 4, scrolling = true, forward = true)

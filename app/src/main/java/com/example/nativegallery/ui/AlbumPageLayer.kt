@@ -27,7 +27,8 @@ internal fun Modifier.albumPageLayer(
     progress: () -> Float,
     reveal: () -> Float = { 1f },
     smoothPacing: Boolean = false,
-    centerCover: Boolean = false
+    centerCover: Boolean = false,
+    tileShape: ((Rect, androidx.compose.ui.unit.Dp, Float) -> Shape?)? = null
 ): Modifier = graphicsLayer {
     val fraction = progress().coerceIn(0f, 1f)
     val frame = albumContainerFrame(source, width, height, fraction, smoothPacing, centerCover)
@@ -39,5 +40,9 @@ internal fun Modifier.albumPageLayer(
     alpha = reveal()
     compositingStrategy = CompositingStrategy.ModulateAlpha
     clip = fraction < 1f
-    if (clip) shape = AlbumPageClip(frame.contentClip, sourceRadius * (1f - fraction) / frame.contentScale)
+    if (clip) {
+        val radius = sourceRadius * (1f - fraction) / frame.contentScale
+        shape = tileShape?.invoke(frame.contentClip, radius.toDp(), 1f - fraction)
+            ?: AlbumPageClip(frame.contentClip, radius)
+    }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.example.nativegallery.data.GalleryLaunchDestination
 
 /** Last browsing location survives OEM task eviction even when Android drops the saved Bundle. */
 internal class GalleryNavigationRepository(context: Context) {
@@ -31,11 +32,17 @@ internal class GalleryNavigationRepository(context: Context) {
 
 internal class GalleryNavigationViewModelFactory(
     private val repository: GalleryNavigationRepository,
-    private val startInAlbums: Boolean = false
+    private val launchLocation: GalleryLocation? = null
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
         GalleryNavigationViewModel(extras.createSavedStateHandle(),
-            if (startInAlbums) GalleryLocation(GalleryDestination.Main, GalleryTab.Albums, null) else repository.load(),
+            launchLocation?.also(repository::save) ?: repository.load(),
             repository::save) as T
+}
+
+internal fun GalleryLaunchDestination.toGalleryLocation(): GalleryLocation = when (this) {
+    GalleryLaunchDestination.Photos -> GalleryLocation(GalleryDestination.Main, GalleryTab.Photos, null)
+    GalleryLaunchDestination.Albums -> GalleryLocation(GalleryDestination.Main, GalleryTab.Albums, null)
+    is GalleryLaunchDestination.Album -> GalleryLocation(GalleryDestination.AlbumDetail, GalleryTab.Albums, id)
 }

@@ -9,20 +9,25 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
+import kotlinx.coroutines.delay
 
 object ThumbnailDiskCache {
     private const val DirectoryName = "gallery_thumbnails_v1"
     private const val RecoveredVideoDirectoryName = "gallery_recovered_video_posters_v1"
-    private const val MaxBytes = 192L * 1024L * 1024L
+    private const val PrivateRoot = ".gallery_thumbnails"
+    private const val MaxBytes = 512L * 1024L * 1024L
     private const val RecoveredVideoMaxBytes = 32L * 1024L * 1024L
     private const val AccessTimeUpdateIntervalMillis = 6L * 60L * 60L * 1000L
     private const val MaxPendingWrites = 128
     private val writesSinceTrim = AtomicInteger(0)
     private val recoveredVideoWritesSinceTrim = AtomicInteger(0)
     private val lock = Any()
-    private data class PendingWrite(val bitmap: Bitmap, val overwrite: Boolean)
+    private data class PendingWrite(val bitmap: Bitmap, val overwrite: Boolean, val revision: Long)
     private val pendingLock = Any()
     private val pendingWrites = LinkedHashMap<String, PendingWrite>()
+    // Writes already claimed by the executor must not repopulate a cleared cache.
+    @Volatile private var clearRevision = 0L
+    private var activeWrites = 0
     private val writer = Executors.newFixedThreadPool(2) { task ->
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -72,7 +77,7 @@ object ThumbnailDiskCache {
             val existing = pendingWrites[cacheKey]
             if (existing != null) {
                 // A decoded video frame may supersede a queued placeholder/poster.
-                if (overwrite) pendingWrites[cacheKey] = PendingWrite(bitmap, true)
+                if (overwrite) pendingWrites[cacheKey] = PendingWrite(bitmap, true, clearRevision)
                 return
             }
             if (pendingWrites.size >= MaxPendingWrites) {
@@ -82,13 +87,15 @@ object ThumbnailDiskCache {
                     pendingWrites.remove(oldestKey)
                 }
             }
-            pendingWrites[cacheKey] = PendingWrite(bitmap, overwrite)
+            pendingWrites[cacheKey] = PendingWrite(bitmap, overwrite, clearRevision)
         }
         val appContext = context.applicationContext
         writer.execute {
-            val request = synchronized(pendingLock) { pendingWrites.remove(cacheKey) }
-            if (request != null && !request.bitmap.isRecycled) {
-                putBlocking(appContext, cacheKey, request.bitmap, request.overwrite)
+            val request = synchronized(pendingLock) { pendingWrites.remove(cacheKey)?.also { activeWrites++ } }
+            if (request != null) try {
+                if (!request.bitmap.isRecycled) putBlocking(appContext, cacheKey, request)
+            } finally {
+                synchronized(pendingLock) { activeWrites-- }
             }
         }
     }
@@ -96,12 +103,12 @@ object ThumbnailDiskCache {
     private fun putBlocking(
         context: Context,
         cacheKey: String,
-        bitmap: Bitmap,
-        overwrite: Boolean
+        request: PendingWrite
     ) {
         synchronized(lock) {
+            if (request.revision != clearRevision) return
             val target = cacheFile(context, cacheKey)
-            if (target.isFile && !overwrite) return
+            if (target.isFile && !request.overwrite) return
             val directory = target.parentFile ?: return
             if (!directory.exists() && !directory.mkdirs()) return
             val temporary = File(directory, "${target.name}.tmp")
@@ -116,7 +123,7 @@ object ThumbnailDiskCache {
                         @Suppress("DEPRECATION")
                         Bitmap.CompressFormat.WEBP
                     }
-                    bitmap.compress(format, 86, stream)
+                    request.bitmap.compress(format, 86, stream)
                 }
             }.getOrDefault(false)
             if (written) {
@@ -146,18 +153,33 @@ object ThumbnailDiskCache {
             name[index * 2 + 1] = hex[value and 0x0f]
         }
         val directory = if (cacheKey.startsWith("recovered-video-v1:")) RecoveredVideoDirectoryName else DirectoryName
-        return File(File(context.cacheDir, directory), "${String(name)}.webp")
+        return File(cacheDirectory(context, directory), "${String(name)}.webp")
+    }
+
+    private fun cacheDirectory(context: Context, name: String): File {
+        val root = File(context.noBackupFilesDir, PrivateRoot)
+        val directory = File(root, name)
+        if (!directory.isDirectory) synchronized(lock) {
+            val legacy = File(context.cacheDir, name)
+            if (!directory.exists() && legacy.isDirectory && (root.isDirectory || root.mkdirs())) {
+                // Existing entries use the same keys and can be moved without re-decoding.
+                legacy.renameTo(directory)
+            }
+        }
+        return directory
+    }
+
+    internal suspend fun awaitPendingWrites() {
+        while (synchronized(pendingLock) { pendingWrites.isNotEmpty() || activeWrites > 0 }) delay(32)
     }
 
     fun clearAll(context: Context): Long {
-        synchronized(pendingLock) {
-            pendingWrites.clear()
-        }
         return synchronized(lock) {
-            val dirs = listOf(
-                File(context.cacheDir, DirectoryName),
-                File(context.cacheDir, RecoveredVideoDirectoryName)
-            )
+            synchronized(pendingLock) {
+                clearRevision++
+                pendingWrites.clear()
+            }
+            val dirs = thumbnailDirectories(context)
             var cleared = 0L
             for (dir in dirs) {
                 dir.listFiles()?.forEach { file ->
@@ -172,14 +194,16 @@ object ThumbnailDiskCache {
     }
 
     fun totalCacheBytes(context: Context): Long = synchronized(lock) {
-        val dirs = listOf(
-            File(context.cacheDir, DirectoryName),
-            File(context.cacheDir, RecoveredVideoDirectoryName)
-        )
+        val dirs = thumbnailDirectories(context)
         dirs.sumOf { dir ->
             dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
         }
     }
+
+    private fun thumbnailDirectories(context: Context): List<File> =
+        listOf(DirectoryName, RecoveredVideoDirectoryName).flatMap { name ->
+            listOf(cacheDirectory(context, name), File(context.cacheDir, name))
+        }
 
     private fun trim(directory: File) {
         val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()

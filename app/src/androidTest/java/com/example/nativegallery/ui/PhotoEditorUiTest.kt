@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,9 +54,10 @@ class PhotoEditorUiTest {
     private fun ready() = rule.waitUntil(10_000) {
         rule.onAllNodes(hasTestTag("editor-preview") and hasStateDescription("Preview ready")).fetchSemanticsNodes().isNotEmpty()
     }
-    private fun tab(name:String) {rule.onNodeWithText(name,useUnmergedTree=false).performScrollTo().performClick();rule.waitForIdle();ready()}
+    private fun tab(name:String) {rule.onNodeWithText(name).assertIsDisplayed().performClick();rule.waitForIdle();ready()}
     private fun slider(label:String,value:Float) {
-        rule.onNodeWithContentDescription("$label slider").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) {it(value)}
+        rule.onNodeWithContentDescription("$label slider").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.SetProgress) {it(value)}
         ready()
     }
     // Capture the compositor, not a Compose graphics layer from the test thread:
@@ -90,7 +92,7 @@ class PhotoEditorUiTest {
         file.outputStream().use { sample.compress(Bitmap.CompressFormat.PNG, 100, it) }
         sample.recycle()
         open()
-        tab("Magic Eraser")
+        tab("Repair")
         val area = rule.onNodeWithTag("repair-canvas")
         val erase = rule.onNodeWithText("Erase")
         val undo = rule.onNodeWithContentDescription("Undo")
@@ -113,11 +115,12 @@ class PhotoEditorUiTest {
         ready()
         // Rendering completes before the old photo leaves its crossfade.
         rule.waitUntil(3_000) { center().let { it.blue > .55f && it.red < .3f } }
-        rule.onNodeWithText("Fit").performScrollTo().performClick()
+        rule.onNodeWithText("Fit").assertIsDisplayed().performClick()
         undo.performClick()
         ready()
         rule.waitUntil(3_000) { center().red > .9f }
-        rule.onNodeWithText("Tap object").performClick()
+        rule.onNodeWithText("Tap object").performClick().assertIsSelected()
+        erase.assertIsDisplayed()
         area.performTouchInput { click(center) }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Erase") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         saveScreen("eraser-selection.png")
@@ -193,7 +196,7 @@ class PhotoEditorUiTest {
         open()
         for(control in PhotoAdjustment.entries) {
             rule.onNodeWithContentDescription("${control.label} adjustment").performScrollTo().performClick()
-            val slider=rule.onNodeWithContentDescription("${control.label} slider").performScrollTo()
+            val slider=rule.onNodeWithContentDescription("${control.label} slider").assertIsDisplayed()
             val before=pixels()
             slider.performTouchInput {down(Offset(width*.51f,centerY))}
             try {
@@ -215,7 +218,7 @@ class PhotoEditorUiTest {
                 }
             } finally {slider.performTouchInput {up()}}
             ready()
-            rule.onNodeWithText("Reset adjustments").performScrollTo().performClick();ready()
+            rule.onNodeWithText("Reset adjustments").assertIsDisplayed().performClick();ready()
         }
     }
     @Test fun allAdjustmentSlidersAndFilterStrengthGiveLiveResults() {
@@ -236,10 +239,11 @@ class PhotoEditorUiTest {
         rule.onNodeWithText("Flip H").performClick();ready()
         rule.onNodeWithText("Flip V").performClick();ready()
         rule.onNodeWithText("9:16").performScrollTo().performClick()
+        rule.onNodeWithText("Fine tune").performClick()
         slider("Straighten",5f)
         rule.onNodeWithText("Perspective H").performScrollTo().performClick();slider("Perspective H",.2f)
         rule.onNodeWithText("Perspective V").performScrollTo().performClick();slider("Perspective V",-.2f)
-        rule.onNodeWithText("Apply crop").performScrollTo().performClick();ready()
+        rule.onNodeWithContentDescription("Apply crop").performClick();ready()
         val output=save();try{assertEquals(9f/16f,output.width.toFloat()/output.height,.025f)}finally{output.recycle()}
     }
     @Test fun existingFreeCropHandlesStillCropAndCancelRestoresThePhoto() {
@@ -249,11 +253,11 @@ class PhotoEditorUiTest {
             val imageHeight=width/1.5f;val top=(height-imageHeight)/2
             swipe(Offset(4f,top+4f),Offset(width*.18f,top+imageHeight*.18f),350)
         }
-        rule.onNodeWithText("Cancel crop").performScrollTo().performClick();ready()
+        rule.onNodeWithContentDescription("Cancel crop").performClick();ready()
         rule.onNodeWithContentDescription("Undo").assertIsNotEnabled()
         tab("Crop");rule.onNodeWithText("4:5").performScrollTo().performClick()
         rule.onNodeWithText("Rotate").performClick();ready()
-        rule.onNodeWithText("Apply crop").performScrollTo().performClick();ready()
+        rule.onNodeWithContentDescription("Apply crop").performClick();ready()
         val output=save();try{assertEquals(.8f,output.width.toFloat()/output.height,.025f)}finally{output.recycle()}
     }
     @Test fun penArrowRectangleCircleColoursWidthAndEraserWorkThroughTheUi() {
@@ -266,7 +270,7 @@ class PhotoEditorUiTest {
             rule.onNodeWithContentDescription("Redo").performClick();ready()
             rule.onNodeWithText("Eraser").performScrollTo().performClick();draw()
             // Reset between the different geometry kinds; erasing is also covered by model hit tests.
-            rule.onNodeWithContentDescription("Reset edits").performScrollTo().performClick()
+            rule.onNodeWithContentDescription("Reset edits").performClick()
             rule.onNodeWithText("Reset",useUnmergedTree=false).performClick();ready();tab("Markup")
         }
     }
@@ -306,7 +310,7 @@ class PhotoEditorUiTest {
         rule.onNodeWithContentDescription("Before after comparison").performSemanticsAction(SemanticsActions.SetProgress) {it(.3f)}
         assertEquals(after.red,center().red,.025f)
         tab("Crop");rule.onNodeWithText("9:16").performScrollTo().performClick()
-        rule.onNodeWithText("Apply crop").performScrollTo().performClick();ready()
+        rule.onNodeWithContentDescription("Apply crop").performClick();ready()
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Hold original").performTouchInput {down(center)}
         rule.mainClock.autoAdvance=false;rule.mainClock.advanceTimeBy(320)
@@ -323,18 +327,34 @@ class PhotoEditorUiTest {
         })
         saveScreen("photo-editor-review.png")
         rule.mainClock.autoAdvance=false
-        rule.onNodeWithText("Markup").performScrollTo().performClick()
+        rule.onNodeWithText("Markup").performClick()
         rule.mainClock.advanceTimeBy(32)
         rule.onNodeWithText("Pen").assertExists()
         rule.onNodeWithContentDescription("Brightness slider").assertExists()
         rule.mainClock.advanceTimeBy(500)
         rule.onNodeWithContentDescription("Brightness slider").assertDoesNotExist()
         rule.mainClock.autoAdvance=true
-        rule.onNodeWithContentDescription("Reset edits").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Reset edits").performClick()
         rule.onNodeWithText("Cancel").performClick();ready()
-        rule.onNodeWithContentDescription("Reset edits").performScrollTo().performClick();rule.onNodeWithText("Reset").performClick();ready()
+        rule.onNodeWithContentDescription("Reset edits").performClick();rule.onNodeWithText("Reset").performClick();ready()
         rule.onNodeWithContentDescription("Undo").performClick();ready()
         tab("Adjust");rule.onNodeWithContentDescription("Brightness adjustment").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Brightness slider").assertExists()
+    }
+
+    @Test fun cropSubsectionsKeepThePreviewAndApplyButtonInPlace() {
+        open()
+        val preview = rule.onNodeWithTag("editor-preview")
+        val originalBounds = preview.fetchSemanticsNode().boundsInRoot
+        tab("Crop")
+        rule.onNodeWithText("Rotate").assertIsDisplayed()
+        val apply = rule.onNodeWithContentDescription("Apply crop").assertIsDisplayed()
+        val applyBounds = apply.fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithText("Fine tune").performClick()
+        rule.onNodeWithContentDescription("Straighten slider").assertIsDisplayed()
+        assertEquals(applyBounds, apply.fetchSemanticsNode().boundsInRoot)
+        assertEquals(originalBounds, preview.fetchSemanticsNode().boundsInRoot)
+        assertFalse(rule.onNodeWithTag("editor-controls").fetchSemanticsNode()
+            .config.contains(SemanticsProperties.VerticalScrollAxisRange))
     }
 }

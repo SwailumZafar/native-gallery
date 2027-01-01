@@ -1,7 +1,7 @@
 package com.example.nativegallery.ui
 
 import android.graphics.Matrix
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.*
@@ -193,12 +193,18 @@ internal fun EraserControls(state: EraserState, ready: Boolean, onApply: () -> U
                     else -> "Get AI · 28 MB"
                 })
             })
-        if (state.zoom > 1f) TextButton(state::resetView) { Text("Fit") }
     }
-    AnimatedContent(state.auto, label = "selection tool") { automatic ->
+    Crossfade(
+        state.auto,
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        animationSpec = tween(150),
+        label = "selection tool"
+    ) { automatic ->
         if (!automatic) EditorSlider("Brush size", state.brush, .008f.. .25f, { state.brush = it }, {})
-        else Text("Tap inside an object. Use the brush to add missed edges.",
-            Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+            Text("Tap an object. Use the brush to refine its edges.",
+                style = MaterialTheme.typography.bodySmall, maxLines = 2)
+        }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(when {
@@ -208,7 +214,8 @@ internal fun EraserControls(state: EraserState, ready: Boolean, onApply: () -> U
             state.strokes.isEmpty() -> "Pinch to zoom or pan"
             else -> "Check the highlight"
         }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        if (state.zoom > 1f) TextButton(state::resetView) { Text("Fit") }
         TextButton(state::clear, enabled = idle && state.strokes.isNotEmpty()) { Text("Clear") }
         Button(onApply, enabled = idle && state.strokes.isNotEmpty()) { Text("Erase") }
     }

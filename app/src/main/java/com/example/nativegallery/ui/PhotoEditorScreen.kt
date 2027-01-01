@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -40,6 +43,8 @@ import com.example.nativegallery.data.*
 import com.example.nativegallery.model.MediaItem
 import com.example.nativegallery.ui.components.GalleryValueSlider
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
@@ -54,6 +59,8 @@ private enum class EditorCropPreset(val title: String,val ratio: Float?) {
     Free("Free",null), Original("Original",null), Square("1:1",1f), Portrait("4:5",4f/5), Story("9:16",9f/16),
     Standard("4:3",4f/3), Wide("16:9",16f/9), Passport("35 × 45 mm",35f/45), IdCard("33 × 48 mm",33f/48)
 }
+private enum class CropControls(val label: String) { Frame("Frame"), Geometry("Fine tune") }
+private enum class PortraitControls(val label: String) { Background("Background"), Size("Photo size") }
 
 @Composable
 fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, useCompactLayout: Boolean = false,
@@ -68,6 +75,8 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     var cropPreset by remember {mutableStateOf(EditorCropPreset.Original)}
     var draftCrop by remember {mutableStateOf(NormalizedCropRect.Full)}
     var geometryControl by remember {mutableIntStateOf(0)}
+    var cropControls by remember { mutableStateOf(CropControls.Frame) }
+    var portraitControls by remember { mutableStateOf(PortraitControls.Background) }
     var drawKind by remember {mutableStateOf<PhotoMarkupKind?>(PhotoMarkupKind.Pen)}
     var privacyKind by remember {mutableStateOf(PhotoMarkupKind.Pixelate)}
     var brushColor by remember {mutableIntStateOf(0xffff3b30.toInt())}
@@ -174,6 +183,7 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
         if(cropMode) applyCrop() else state.finishInteraction()
         split=false;originalHeld=false;draftMark=null
         if(next==EditorTool.Crop) {
+            cropControls = CropControls.Frame
             draftCrop=state.recipe.cropRect ?: NormalizedCropRect.Full
             val aspect=(session?.source?.width ?: 1).toFloat()/(session?.source?.height ?: 1)
             val rotated=if(((state.recipe.rotationDegrees/90) and 1)==1) 1f/aspect else aspect
@@ -197,11 +207,13 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick=::closeEditor,enabled=!saving) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"Close editor")}
-            Text("Edit photo",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Text("Edit photo",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
             IconButton(onClick={ if (selection) eraser.undo() else state.undo() },
                 enabled=(selection || state.canUndo) && !locked && !cropMode) {Icon(Icons.AutoMirrored.Filled.Undo,"Undo")}
             IconButton(onClick={ if (redoSelection) eraser.restore() else state.redo() },
                 enabled=(redoSelection || (!selection && state.canRedo)) && !locked && !cropMode) {Icon(Icons.AutoMirrored.Filled.Redo,"Redo")}
+            IconButton(onClick={resetDialog=true},enabled=!locked) {Icon(Icons.Default.RestartAlt,"Reset edits")}
             TextButton(enabled=session!=null && !locked && !selection,onClick={
                 if(cropMode) applyCrop() else state.finishInteraction()
                 saving=true;error=null
@@ -232,10 +244,14 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                 if(split || !drawing) return@pointerInput
                 awaitEachGesture {
                     val down=awaitFirstDown(requireUnconsumed=false)
-                    val shown=currentFrame ?: return@awaitEachGesture
-                    val bitmapSource=source ?: return@awaitEachGesture
-                    val bounds=editorFittedImageRect(size.width.toFloat(),size.height.toFloat(),shown.bitmap.width.toFloat()/shown.bitmap.height)
-                    if(!bounds.contains(down.position)) return@awaitEachGesture
+                    val shown = currentFrame ?: return@awaitEachGesture
+                    val bitmapSource = source ?: return@awaitEachGesture
+                    val bounds = editorFittedImageRect(
+                        size.width.toFloat(), size.height.toFloat(), shown.bitmap.width.toFloat() / shown.bitmap.height
+                    )
+                    if (!bounds.contains(down.position)) {
+                        return@awaitEachGesture
+                    }
                     fun point(position:Offset): NormalizedEditPoint = shown.geometry.sourcePoint(
                         ((position.x-bounds.left)/bounds.width).coerceIn(0f,1f),((position.y-bounds.top)/bounds.height).coerceIn(0f,1f),bitmapSource.width,bitmapSource.height)
                     val kind=currentKind
@@ -248,9 +264,11 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                     down.consume()
                     try {
                         while(true) {
-                            val change=awaitPointerEvent().changes.firstOrNull {it.id==down.id} ?: break
-                            if(!change.pressed) break
-                            val next=point(change.position)
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                break
+                            }
+                            val next = point(change.position)
                             if(kind==null) state.updateInteraction(state.recipe.copy(strokes=erasePhotoMarks(state.recipe.strokes,next)))
                             else if(kind!=PhotoMarkupKind.Text) draftMark=draftMark?.let {it.copy(points=if(kind==PhotoMarkupKind.Pen) (if(it.points.size>=4000) it.points.filterIndexed {index,_->index%2==0} else it.points)+next else listOf(first,next))}
                             change.consume()
@@ -345,43 +363,77 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
             if(drawing && !split) Text(if(currentKind==null) "Drag across a mark to erase it" else if(currentKind==PhotoMarkupKind.Text) "Tap to place text" else "Draw on the photo",
                 Modifier.align(Alignment.BottomCenter).padding(12.dp).background(Color.Black.copy(alpha=.65f),RoundedCornerShape(12.dp)).padding(8.dp),color=Color.White,style=MaterialTheme.typography.labelSmall)
         }
-        AnimatedContent(tool,Modifier.fillMaxWidth().heightIn(min=130.dp,max=if(useCompactLayout) 160.dp else 225.dp),
-            transitionSpec={(fadeIn(tween(160))+slideInVertically(spring(stiffness=550f)){it/12}) togetherWith (fadeOut(tween(100))+slideOutVertically(tween(120)){-it/16})},label="editor-tools") { active ->
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=6.dp)) {
+        AnimatedContent(
+            targetState = tool,
+            modifier = Modifier.fillMaxWidth().height(if (useCompactLayout) 150.dp else 156.dp)
+                .testTag("editor-controls"),
+            transitionSpec = {
+                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                (fadeIn(tween(165)) + slideInHorizontally(tween(190)) { direction * it / 16 }) togetherWith
+                    (fadeOut(tween(100)) + slideOutHorizontally(tween(160)) { -direction * it / 16 })
+            },
+            label = "editor tool controls"
+        ) { active ->
+            Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 when(active) {
                     EditorTool.Repair -> EraserControls(eraser, preview?.recipe == displayRecipe && !split && !saving) {
                         error = null
                         eraser.pending = PhotoRepair(eraser.strokes, eraser.ai)
                     }
                     EditorTool.Background -> {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            if(portraitBusy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-                            Text(if(portraitBusy) "Separating the person…" else "Portrait background",style=MaterialTheme.typography.labelLarge)
-                            if(!portraitBusy && !portraitReady) TextButton({portraitAttempt++}) {Text("Try again")}
-                        }
-                        EditorChoices {
-                            FilterChip(recipe.backgroundColor==null,{state.commit(recipe.copy(backgroundColor=null))},label={Text("Original")})
-                            listOf("White" to 0xffffffff.toInt(),"Blue" to 0xff4388c7.toInt(),"Red" to 0xffc74343.toInt(),
-                                "Light gray" to 0xffe5e7eb.toInt(),"Cream" to 0xfff3eadc.toInt()).forEach { (name,color) ->
-                                FilterChip(recipe.backgroundColor==color,{state.commit(recipe.copy(backgroundColor=color))},enabled=portraitReady,
-                                    label={Text(name)},leadingIcon={Box(Modifier.size(14.dp).background(Color(color),CircleShape)
-                                        .border(1.dp,MaterialTheme.colorScheme.outlineVariant,CircleShape))})
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            PortraitControls.entries.forEach { page ->
+                                FilterChip(portraitControls == page, { portraitControls = page }, label = { Text(page.label) })
                             }
                         }
-                        val sourceAspect=(session?.source?.width ?: 1).toFloat()/(session?.source?.height ?: 1)
-                        val rotated=if(((recipe.rotationDegrees/90) and 1)==1) 1f/sourceAspect else sourceAspect
-                        EditorChoices {
-                            listOf("Original frame" to null,"35 × 45 mm" to 35f/45f,"2 × 2 in" to 1f,"33 × 48 mm" to 33f/48f).forEach { (name,ratio) ->
-                                val crop=ratio?.let {normalizedCropRectForAspect(rotated,it)}
-                                val current=recipe.cropRect
-                                val selected=if(ratio==null) current==null else current!=null &&
-                                    abs(rotated*(current.right-current.left)/(current.bottom-current.top)-ratio)<.005f
-                                FilterChip(selected,{state.commit(recipe.copy(cropRect=crop))},label={Text(name)})
+                        Crossfade(portraitControls, animationSpec = tween(165), label = "portrait controls") { page ->
+                            Column {
+                                if (page == PortraitControls.Background) {
+                                    EditorChoices {
+                                        FilterChip(recipe.backgroundColor == null,
+                                            { state.commit(recipe.copy(backgroundColor = null)) },
+                                            label = { Text("Original") })
+                                        listOf(
+                                            "White" to 0xffffffff.toInt(), "Blue" to 0xff4388c7.toInt(),
+                                            "Red" to 0xffc74343.toInt(), "Light gray" to 0xffe5e7eb.toInt(),
+                                            "Cream" to 0xfff3eadc.toInt()
+                                        ).forEach { (name, color) ->
+                                            FilterChip(
+                                                selected = recipe.backgroundColor == color,
+                                                onClick = { state.commit(recipe.copy(backgroundColor = color)) },
+                                                enabled = portraitReady,
+                                                label = { Text(name) },
+                                                leadingIcon = { Box(Modifier.size(14.dp).background(Color(color), CircleShape)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)) }
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (portraitBusy) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Text("Separating the person…", style = MaterialTheme.typography.labelMedium)
+                                        } else if (!portraitReady && error != null) {
+                                            TextButton({ portraitAttempt++ }) { Text("Try again") }
+                                        }
+                                    }
+                                } else {
+                                    val aspect = (session?.source?.width ?: 1).toFloat() / (session?.source?.height ?: 1)
+                                    val rotated = if ((recipe.rotationDegrees / 90) and 1 == 1) 1f / aspect else aspect
+                                    EditorChoices {
+                                        listOf("Original frame" to null, "35 × 45 mm" to 35f/45f,
+                                            "2 × 2 in" to 1f, "33 × 48 mm" to 33f/48f).forEach { (name, ratio) ->
+                                            val crop = ratio?.let { normalizedCropRectForAspect(rotated, it) }
+                                            val current = recipe.cropRect
+                                            val selected = if (ratio == null) current == null else current != null &&
+                                                abs(rotated * (current.right - current.left) / (current.bottom - current.top) - ratio) < .005f
+                                            FilterChip(selected, { state.commit(recipe.copy(cropRect = crop)) }, label = { Text(name) })
+                                        }
+                                    }
+                                    TextButton({ selectTool(EditorTool.Crop) }) { Text("Adjust framing") }
+                                }
                             }
-                            TextButton({selectTool(EditorTool.Crop)}) {Text("Adjust framing")}
                         }
-                        Text("Use Adjust framing to position the portrait inside your chosen size.",style=MaterialTheme.typography.bodySmall,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     EditorTool.Adjust -> {
                         EditorChoices {PhotoAdjustment.entries.forEach { choice ->FilterChip(adjustment==choice,{state.finishInteraction();adjustment=choice},modifier=Modifier.semantics {contentDescription="${choice.label} adjustment"},label={Text(choice.label)})} }
@@ -392,23 +444,75 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                     EditorTool.Crop -> {
                         val aspect=(session?.source?.width ?: 1).toFloat()/(session?.source?.height ?: 1)
                         val rotated=if(((recipe.rotationDegrees/90) and 1)==1) 1f/aspect else aspect
-                        EditorChoices {EditorCropPreset.entries.forEach { preset ->FilterChip(cropPreset==preset,{cropPreset=preset;if(preset!=EditorCropPreset.Free) draftCrop=preset.ratio?.let {normalizedCropRectForAspect(rotated,it)} ?: NormalizedCropRect.Full},label={Text(preset.title)})} }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                            TextButton({
-                                state.updateInteraction(recipe.copy(rotationDegrees=(recipe.rotationDegrees+90)%360))
-                                draftCrop=cropPreset.ratio?.let {normalizedCropRectForAspect(1f/rotated,it)} ?:
-                                    if(cropPreset==EditorCropPreset.Free) NormalizedCropRect(1f-draftCrop.bottom,draftCrop.left,1f-draftCrop.top,draftCrop.right) else NormalizedCropRect.Full
-                            }) {Text("Rotate")}
-                            FilterChip(recipe.flipHorizontal,{state.updateInteraction(recipe.copy(flipHorizontal=!recipe.flipHorizontal))},label={Text("Flip H")})
-                            FilterChip(recipe.flipVertical,{state.updateInteraction(recipe.copy(flipVertical=!recipe.flipVertical))},label={Text("Flip V")})
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CropControls.entries.forEach { page ->
+                                FilterChip(cropControls == page, { cropControls = page }, label = { Text(page.label) })
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton({state.cancelInteraction();tool=EditorTool.Adjust}) {
+                                Icon(Icons.Default.Close, "Cancel crop")
+                            }
+                            IconButton({applyCrop();tool=EditorTool.Adjust}) {
+                                Icon(Icons.Default.Check, "Apply crop")
+                            }
                         }
-                        val names=listOf("Straighten","Perspective H","Perspective V")
-                        EditorChoices {names.forEachIndexed { index,name ->FilterChip(geometryControl==index,{geometryControl=index},label={Text(name)})} }
-                        val value=when(geometryControl){0->recipe.straightenDegrees;1->recipe.perspectiveHorizontal;else->recipe.perspectiveVertical}
-                        EditorSlider(names[geometryControl],value,if(geometryControl==0) -30f..30f else -1f..1f,{v ->state.updateInteraction(when(geometryControl){0->recipe.copy(straightenDegrees=v);1->recipe.copy(perspectiveHorizontal=v);else->recipe.copy(perspectiveVertical=v)})},{})
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                            TextButton({state.cancelInteraction();tool=EditorTool.Adjust}) {Text("Cancel crop")}
-                            TextButton({applyCrop();tool=EditorTool.Adjust}) {Text("Apply crop")}
+                        Crossfade(cropControls, animationSpec = tween(165), label = "crop controls") { page ->
+                            Column {
+                                if (page == CropControls.Frame) {
+                                    EditorChoices {
+                                        EditorCropPreset.entries.forEach { preset ->
+                                            FilterChip(cropPreset == preset, {
+                                                cropPreset = preset
+                                                if (preset != EditorCropPreset.Free) {
+                                                    draftCrop = preset.ratio?.let { normalizedCropRectForAspect(rotated, it) }
+                                                        ?: NormalizedCropRect.Full
+                                                }
+                                            }, label = { Text(preset.title) })
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                        TextButton({
+                                            state.updateInteraction(recipe.copy(rotationDegrees = (recipe.rotationDegrees + 90) % 360))
+                                            draftCrop = cropPreset.ratio?.let { normalizedCropRectForAspect(1f / rotated, it) }
+                                                ?: if (cropPreset == EditorCropPreset.Free) {
+                                                    NormalizedCropRect(1f - draftCrop.bottom, draftCrop.left,
+                                                        1f - draftCrop.top, draftCrop.right)
+                                                } else NormalizedCropRect.Full
+                                        }) { Text("Rotate") }
+                                        FilterChip(recipe.flipHorizontal, {
+                                            state.updateInteraction(recipe.copy(flipHorizontal = !recipe.flipHorizontal))
+                                        }, label = { Text("Flip H") })
+                                        FilterChip(recipe.flipVertical, {
+                                            state.updateInteraction(recipe.copy(flipVertical = !recipe.flipVertical))
+                                        }, label = { Text("Flip V") })
+                                    }
+                                } else {
+                                    val options = listOf("Straighten", "Perspective H", "Perspective V")
+                                    EditorChoices {
+                                        options.forEachIndexed { index, name ->
+                                            FilterChip(geometryControl == index, { geometryControl = index }, label = { Text(name) })
+                                        }
+                                    }
+                                    val value = when (geometryControl) {
+                                        0 -> recipe.straightenDegrees
+                                        1 -> recipe.perspectiveHorizontal
+                                        else -> recipe.perspectiveVertical
+                                    }
+                                    EditorSlider(options[geometryControl], value,
+                                        if (geometryControl == 0) -30f..30f else -1f..1f,
+                                        onChange = { next ->
+                                            state.updateInteraction(when (geometryControl) {
+                                                0 -> recipe.copy(straightenDegrees = next)
+                                                1 -> recipe.copy(perspectiveHorizontal = next)
+                                                else -> recipe.copy(perspectiveVertical = next)
+                                            })
+                                        }, onFinished = {})
+                                }
+                            }
                         }
                     }
                     EditorTool.Filters -> {
@@ -426,10 +530,21 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                         }
                         if(active==EditorTool.Privacy) EditorSlider("Mask strength",privacyStrength,.1f..1f,{privacyStrength=it},{})
                         else {
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                 listOf("Red" to 0xffff3b30.toInt(),"White" to android.graphics.Color.WHITE,"Black" to android.graphics.Color.BLACK,"Yellow" to 0xffffd60a.toInt(),"Blue" to 0xff0a84ff.toInt(),"Green" to 0xff30d158.toInt()).forEach { (name,color) ->
-                                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(color)).border(if(brushColor==color) 3.dp else 1.dp,if(brushColor==color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,CircleShape)
-                                        .clickable {brushColor=color}.semantics {contentDescription="$name brush";selected=brushColor==color})
+                                    val activeColor = brushColor == color
+                                    Box(
+                                        Modifier.weight(1f).height(48.dp)
+                                            .selectable(activeColor, role = Role.RadioButton) { brushColor = color }
+                                            .semantics { contentDescription = "$name brush" },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(Modifier.size(28.dp).background(Color(color), CircleShape).border(
+                                            if (activeColor) 3.dp else 1.dp,
+                                            if (activeColor) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        ))
+                                    }
                                 }
                             }
                             if(drawKind==PhotoMarkupKind.Text) EditorSlider("Text size",textSize,0.02f..0.12f,{textSize=it},{})
@@ -439,11 +554,14 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            EditorTool.entries.forEach { tab ->FilterChip(tool==tab,{selectTool(tab)},enabled=!locked,label={Text(tab.title)},leadingIcon={Icon(tab.icon,null,Modifier.size(17.dp))})}
-            IconButton({resetDialog=true},enabled=!locked) {Icon(Icons.Default.RestartAlt,"Reset edits")}
+        EditorToolBar(tool, enabled = !locked, onSelect = ::selectTool)
+    }
+    error?.let { message ->
+        Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=56.dp, start=12.dp, end=12.dp),
+            shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.errorContainer,
+            contentColor=MaterialTheme.colorScheme.onErrorContainer) {
+            Text(message,Modifier.padding(horizontal=12.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall)
         }
-        error?.let {Text(it,Modifier.padding(horizontal=16.dp,vertical=6.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
     }
     AnimatedVisibility(saving,enter=fadeIn(tween(120)),exit=fadeOut(tween(140))) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.18f)).pointerInput(Unit) {
@@ -467,26 +585,86 @@ fun PhotoEditorScreen(mediaItem: MediaItem, repository: PhotoEditorRepository, u
 }
 
 @Composable
+private fun EditorToolBar(
+    activeTool: EditorTool,
+    enabled: Boolean,
+    onSelect: (EditorTool) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val buttonShape = RoundedCornerShape(14.dp)
+    HorizontalDivider(color = colors.outlineVariant)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(colors.surfaceContainerLow).padding(horizontal = 4.dp, vertical = 2.dp)
+    ) {
+        val rowWidth = maxOf(maxWidth, 48.dp * EditorTool.entries.size)
+        val scroll = Modifier.horizontalScroll(rememberScrollState())
+        Row(scroll.width(rowWidth).selectableGroup()) {
+            EditorTool.entries.forEach { tool ->
+                val selected = tool == activeTool
+                val background by animateColorAsState(
+                    if (selected) colors.secondaryContainer else Color.Transparent,
+                    tween(160),
+                    label = "editor tool selection"
+                )
+                EditorToolButton(
+                    if (tool == EditorTool.Repair) "Repair" else tool.title,
+                    tool.icon,
+                    Modifier.weight(1f).clip(buttonShape).background(background)
+                        .then(if (tool == EditorTool.Repair) Modifier.semantics { contentDescription = tool.title } else Modifier)
+                        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onSelect(tool) }),
+                    when {
+                        !enabled -> colors.onSurface.copy(alpha = 0.38f)
+                        selected -> colors.onSecondaryContainer
+                        else -> colors.onSurfaceVariant
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorToolButton(
+    title: String,
+    icon: ImageVector,
+    modifier: Modifier,
+    color: Color
+) {
+    Column(
+        modifier.heightIn(min = 48.dp).padding(horizontal = 2.dp, vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp), tint = color)
+        Text(title, style = MaterialTheme.typography.labelSmall, color = color, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun EditorChoices(content: @Composable RowScope.()->Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically,content=content)
 }
 
 @Composable
 internal fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange:(Float)->Unit,onFinished:()->Unit) {
-    Column(Modifier.fillMaxWidth().padding(top=4.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
-            val display=when(label) {
-                "Exposure"->String.format(java.util.Locale.US,"%+.1f EV",value)
-                "Straighten"->"${value.roundToInt()}°"
-                "Text size","Brush size"->String.format(java.util.Locale.US,"%.1f%%",value*100)
-                else->"${if(range.start<0f && value>0f) "+" else ""}${(value*100).roundToInt()}%"
-            }
-            Surface(shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Text(display,Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelMedium.copy(fontFeatureSettings="tnum"),fontWeight=FontWeight.Medium)
-            }
+    val display = when (label) {
+        "Exposure" -> String.format(java.util.Locale.US, "%+.1f EV", value)
+        "Straighten" -> "${value.roundToInt()}°"
+        "Text size", "Brush size" -> String.format(java.util.Locale.US, "%.1f%%", value * 100)
+        else -> "${if (range.start < 0f && value > 0f) "+" else ""}${(value * 100).roundToInt()}%"
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.width(88.dp)) {
+            Text(label, style=MaterialTheme.typography.labelMedium, maxLines=2)
+            Text(display, style=MaterialTheme.typography.labelSmall.copy(fontFeatureSettings="tnum"),
+                fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        GalleryValueSlider(value.coerceIn(range),onChange,Modifier.fillMaxWidth().testTag("editor-slider-$label").semantics {contentDescription="$label slider"},
+        GalleryValueSlider(value.coerceIn(range),onChange,Modifier.weight(1f).testTag("editor-slider-$label").semantics {contentDescription="$label slider"},
             valueRange=range,onValueChangeFinished=onFinished,hapticValue=if(label=="Exposure") ({(it*10).roundToInt()}) else null)
     }
 }

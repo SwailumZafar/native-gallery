@@ -305,11 +305,9 @@ fun PremiumOverflowButton(
     )
     val resolvedContainer by animateColorAsState(
         targetValue = when {
-            containerColor != null && expanded && overMedia -> colors.primaryContainer
             containerColor != null -> containerColor
-            expanded && overMedia -> colors.primaryContainer
-            expanded -> colors.surfaceContainerHighest
             overMedia -> Color.Black.copy(alpha = 0.44f)
+            expanded -> colors.surfaceContainerHighest
             else -> Color.Transparent
         },
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
@@ -317,7 +315,6 @@ fun PremiumOverflowButton(
     )
     val resolvedTint by animateColorAsState(
         targetValue = contentColor ?: when {
-            expanded && overMedia -> colors.onPrimaryContainer
             overMedia -> Color.White
             expanded -> colors.onSurface
             else -> colors.onSurfaceVariant.copy(alpha = 0.92f)
@@ -332,7 +329,7 @@ fun PremiumOverflowButton(
             .solarTactile(scaleDown = 0.90f, onClick = onClick),
         shape = CircleShape,
         color = resolvedContainer,
-        border = if (overMedia && !expanded) {
+        border = if (overMedia) {
             BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f))
         } else {
             null
