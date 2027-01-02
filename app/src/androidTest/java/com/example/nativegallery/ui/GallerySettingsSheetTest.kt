@@ -23,6 +23,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -70,7 +72,10 @@ class GallerySettingsSheetTest {
                     )
                 }
             }
+            composeRule.onNodeWithText("Album settings").performClick()
             composeRule.onNodeWithText("Open on launch").performClick()
+            composeRule.onNodeWithText("Camera fixture").assertDoesNotExist()
+            composeRule.onNodeWithText("A specific album").performClick()
             composeRule.onNodeWithText("Camera fixture").performClick()
             composeRule.runOnIdle {
                 assertEquals(GalleryLaunchDestination.Album("fixture-camera"), repository.initialSettings().launchDestination)
@@ -152,6 +157,7 @@ class GallerySettingsSheetTest {
                     {}, {}, {}, peopleEnabled = enabled, onPeopleEnabledChange = { enabled = it })
             }
         }
+        composeRule.onNodeWithText("Album settings").performClick()
         composeRule.onNodeWithText("People & indexing").performScrollTo().performClick()
         composeRule.onNodeWithText("Group photos by face").performScrollTo().performClick()
         composeRule.runOnIdle { assertTrue(enabled) }
@@ -200,6 +206,10 @@ class GallerySettingsSheetTest {
         }
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         saveSheet("settings-light.png")
+        composeRule.onNodeWithTag("gallery-settings-sheet").performTouchInput {
+            swipeDown(startY = top + 24f, endY = bottom - 24f)
+        }
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Done").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { assertFalse(visible) }

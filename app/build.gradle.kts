@@ -36,8 +36,8 @@ android {
         applicationId = "com.swailumzafar.nativegallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 94
-        versionName = "0.9.91"
+        versionCode = 95
+        versionName = "0.9.92"
         testInstrumentationRunner = when {
             providers.gradleProperty("galleryLaunchSmoke").orNull == "true" ->
                 "com.example.nativegallery.ui.GalleryLaunchReleaseInstrumentation"

@@ -50,10 +50,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.Spring
@@ -114,6 +117,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Folder
@@ -165,6 +169,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -189,6 +194,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -198,6 +204,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.selected
@@ -1731,11 +1738,7 @@ private fun GalleryContent(
                 source = capturedSource,
                 previewBitmap = DisplayedBitmapCache.get(album.coverUri),
                 sortMode = openingSort
-            ).also { spec ->
-                if (capturedSource?.available == true) {
-                    spec.motion.startWithInput(prefetchScope, settings.folderTransitionStyle == FolderTransitionStyle.Fast)
-                }
-            }
+            )
             return
         }
         navigationViewModel.openAlbumDetail(album.id)
@@ -3402,7 +3405,7 @@ private fun GalleryContent(
                                                 canDeleteAlbum = { album ->
                                                     !album.isAllPhotos && album.id != FavoritesAlbumId
                                                 },
-                                                onOpenSettings = { showSettingsDialog = true },
+                                                onOpenSettings = { settingsStart = SettingsPage.Albums; showSettingsDialog = true },
                                                 onRefresh = mediaViewModel::requestQuickRefresh,
                                                 refreshStyle = settings.refreshStyle,
                                                 refreshAction = mediaViewModel::refreshFromPull,
@@ -4526,41 +4529,63 @@ private fun MoveToAlbumDialog(
 }
 
 internal enum class SettingsPage(val title: String) {
-    Home("Settings"), Startup("Open on launch"), Appearance("Appearance & grid"), Motion("Motion"), Video("Video & viewer"),
-    Privacy("Privacy & access"), Library("People & indexing"), Storage("Storage & about")
+    Home("Settings"), Albums("Album settings"), Startup("Open on launch"), Appearance("Appearance & grid"),
+    Motion("Motion"), Video("Video & viewer"), Privacy("Privacy & access"), Library("People & indexing"),
+    Storage("Storage & about");
+
+    val parent: SettingsPage
+        get() = when (this) {
+            Startup, Privacy, Library -> Albums
+            else -> Home
+        }
 }
 
 @Composable
-private fun SettingsOverview(settings: GallerySettings, launchAlbums: List<Album>, peopleEnabled: Boolean, open: (SettingsPage) -> Unit) {
+private fun SettingsOverview(settings: GallerySettings, open: (SettingsPage) -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
             fun state(enabled: Boolean) = if (enabled) "on" else "off"
             @Composable fun entry(page: SettingsPage, icon: ImageVector, summary: String) {
                 GalleryMenuRow(icon, page.title, summary, { open(page) }, page != SettingsPage.Storage)
             }
-            val launchLabel = when (val destination = settings.launchDestination) {
-                GalleryLaunchDestination.Photos -> "Photos"
-                GalleryLaunchDestination.Albums -> "Albums"
-                is GalleryLaunchDestination.Album -> launchAlbums.firstOrNull { it.id == destination.id }?.name
-                    ?: "Albums · selected album unavailable"
-            }
-            entry(SettingsPage.Startup, Icons.Filled.Collections, launchLabel)
+            entry(SettingsPage.Albums, Icons.Filled.Collections, "Startup, privacy and indexing")
             entry(SettingsPage.Appearance, Icons.Filled.Palette,
                 "${settings.themeMode.label()} · ${settings.palette.label} · ${settings.gridDensity.photoColumns} columns")
             entry(SettingsPage.Motion, Icons.Filled.MotionPhotosOn,
                 "Albums ${settings.folderTransitionStyle.label.lowercase()} · Viewer ${settings.viewerTransitionStyle.label.lowercase()}")
             entry(SettingsPage.Video, Icons.Filled.Movie,
                 "Autoplay ${state(settings.autoplayVideos)} · ${if (settings.startVideosMuted) "Muted" else "Sound on"}")
-            entry(SettingsPage.Privacy, Icons.Filled.Security,
-                "Trash confirmation ${state(settings.confirmBeforeTrash)} · Recents ${if (settings.hideAppPreviewInRecents) "hidden" else "visible"}")
-            entry(SettingsPage.Library, Icons.Filled.People,
-                "People ${state(peopleEnabled)} · Background scan ${state(settings.backgroundUnifiedScan)}")
             entry(SettingsPage.Storage, Icons.Filled.Storage, "Thumbnail cache and app version")
         }
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AlbumSettingsOverview(
+    settings: GallerySettings,
+    launchAlbums: List<Album>,
+    peopleEnabled: Boolean,
+    open: (SettingsPage) -> Unit
+) {
+    val launchLabel = when (val destination = settings.launchDestination) {
+        GalleryLaunchDestination.Photos -> "Photos"
+        GalleryLaunchDestination.Albums -> "Albums"
+        is GalleryLaunchDestination.Album -> launchAlbums.firstOrNull { it.id == destination.id }?.name
+            ?: "Selected album unavailable"
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            GalleryMenuRow(Icons.Filled.Collections, SettingsPage.Startup.title, launchLabel,
+                { open(SettingsPage.Startup) }, true)
+            GalleryMenuRow(Icons.Filled.Security, SettingsPage.Privacy.title,
+                "Trash confirmation, app preview and media access", { open(SettingsPage.Privacy) }, true)
+            GalleryMenuRow(Icons.Filled.People, SettingsPage.Library.title,
+                "People ${if (peopleEnabled) "on" else "off"} · Background scan ${if (settings.backgroundUnifiedScan) "on" else "off"}",
+                { open(SettingsPage.Library) }, false)
+        }
+    }
+}
+
 @Composable
 internal fun GallerySettingsSheet(
     settings: GallerySettings,
@@ -4581,30 +4606,20 @@ internal fun GallerySettingsSheet(
     val overviewScroll = rememberScrollState()
     val resolvedProgress = unifiedScanProgress
         ?: UnifiedMediaIndexCoordinator.progress.collectAsStateWithLifecycle().value
-    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sheetScope = rememberCoroutineScope()
-    var closing by remember { mutableStateOf(false) }
-    fun closeSettings() {
-        if (closing) return
-        closing = true
-        sheetScope.launch { sheetState.hide(); onDismiss() }
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(visibility.isIdle, visibility.currentState, visibility.targetState) {
+        if (visibility.isIdle && !visibility.currentState && !visibility.targetState) latestDismiss()
     }
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("gallery-settings-sheet"),
-        // Material's own predictive Back callback otherwise dismisses the whole
-        // dialog before a nested settings page can handle Back on Android 13+.
-        properties = androidx.compose.material3.ModalBottomSheetProperties(shouldDismissOnBackPress = false),
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        BackHandler {
-            if (page == SettingsPage.Home) closeSettings() else page = SettingsPage.Home
-        }
-        Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.86f).dp)) {
+    fun closeSettings() {
+        visibility.targetState = false
+    }
+    SettingsPanel(visibility, onBack = {
+        if (page == SettingsPage.Home) closeSettings() else page = page.parent
+    }) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, bottom = 20.dp),
+                Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 16.dp, bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -4614,22 +4629,28 @@ internal fun GallerySettingsSheet(
                             modifier = Modifier.padding(13.dp).size(25.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 } else {
-                    androidx.compose.material3.IconButton(onClick = { page = SettingsPage.Home }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to settings")
+                    androidx.compose.material3.IconButton(onClick = { page = page.parent }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                            if (page.parent == SettingsPage.Home) "Back to settings" else "Back to album settings")
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    AnimatedContent(page, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(130)) },
+                        label = "Settings title") { active ->
+                        Text(active.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
                 }
-                TextButton(onClick = ::closeSettings, enabled = !closing) { Text("Done", fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = ::closeSettings, enabled = visibility.targetState) {
+                    Text("Done", fontWeight = FontWeight.SemiBold)
+                }
             }
             AnimatedContent(
                 targetState = page,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
                 transitionSpec = {
-                    val direction = if (targetState == SettingsPage.Home) -1 else 1
-                    (fadeIn(tween(160, 35)) + slideInHorizontally(tween(210)) { direction * it / 10 }) togetherWith
-                        (fadeOut(tween(110)) + slideOutHorizontally(tween(170)) { -direction * it / 16 })
+                    val direction = if (targetState == initialState.parent) -1 else 1
+                    (fadeIn(tween(230, 25)) + slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { direction * it / 8 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(230, easing = FastOutSlowInEasing)) { -direction * it / 12 })
                 },
                 label = "Settings page"
             ) { active ->
@@ -4647,7 +4668,14 @@ internal fun GallerySettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         when (active) {
-                            SettingsPage.Home -> SettingsOverview(settings, launchAlbums, peopleEnabled) { page = it }
+                            SettingsPage.Home -> SettingsOverview(settings) { page = it }
+                            SettingsPage.Albums -> {
+                                AlbumSettingsOverview(settings, launchAlbums, peopleEnabled) { page = it }
+                                GallerySettingsGroup("Album list") {
+                                    SettingsSwitchRow("Favorites album", "Show Favorites in the album list",
+                                        settings.showFavoritesAlbum, { onSettingsChange(settings.copy(showFavoritesAlbum = it)) })
+                                }
+                            }
                             SettingsPage.Startup -> Unit
                             SettingsPage.Appearance -> {
                                 GallerySettingsGroup("Appearance") {
@@ -4671,8 +4699,6 @@ internal fun GallerySettingsSheet(
                                     }
                                 }
                                 GallerySettingsGroup("Grid layout") {
-                                    SettingsSwitchRow("Favorites album", "Show Favorites in the album list",
-                                        settings.showFavoritesAlbum, { onSettingsChange(settings.copy(showFavoritesAlbum = it)) })
                                     Text("Columns in Photos and albums", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     GalleryGridDensity.entries.chunked(2).forEach { choices ->
@@ -4709,12 +4735,12 @@ internal fun GallerySettingsSheet(
                                         { onSettingsChange(settings.copy(useClassicAlbumAnimation = it)) })
                                     FolderTransitionStyle.entries.forEach { style ->
                                         SettingsChoiceRow(style.label(), style.description(), settings.folderTransitionStyle == style,
-                                            { onSettingsChange(settings.copy(folderTransitionStyle = style)) })
+                                            onClick = { onSettingsChange(settings.copy(folderTransitionStyle = style)) })
                                     }
                                     SettingsSectionTitle("Photos and videos")
                                     ViewerTransitionStyle.entries.forEach { style ->
                                         SettingsChoiceRow(style.label, style.description, settings.viewerTransitionStyle == style,
-                                            { onSettingsChange(settings.copy(viewerTransitionStyle = style)) })
+                                            onClick = { onSettingsChange(settings.copy(viewerTransitionStyle = style)) })
                                     }
                                 }
                             }
@@ -4850,6 +4876,35 @@ internal fun GallerySettingsSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPanel(
+    visibility: MutableTransitionState<Boolean>,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            AnimatedVisibility(
+                visibleState = visibility,
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(.86f),
+                enter = slideInVertically(tween(350, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220))
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize().testTag("gallery-settings-sheet"),
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    content = content
+                )
             }
         }
     }
@@ -4999,12 +5054,12 @@ private fun SettingsChoiceChip(
 
 @Composable
 private fun TileShapePicker(shape: GalleryTileShape, album: Boolean, onSelect: (GalleryTileShape) -> Unit) {
-    val originalRadius = if (album) 14.dp else 0.dp
+    val radius = if (album) 14.dp else 0.dp
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(68.dp).clipGalleryTile(originalRadius, album)
+        Box(Modifier.size(68.dp).clipGalleryTile(radius, album)
             .background(MaterialTheme.colorScheme.primary))
     }
-    GalleryTileShape.entries.chunked(3).forEach { row ->
+    GalleryTileShape.entries.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             row.forEach { option ->
                 val selected = option == shape
@@ -5021,7 +5076,7 @@ private fun TileShapePicker(shape: GalleryTileShape, album: Boolean, onSelect: (
                     Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(24.dp).clip(galleryTilePreview(option, if (album) 5.dp else 0.dp))
+                        Box(Modifier.size(24.dp).clip(galleryTilePreview(option, if (album) 5.dp else 0.dp, album))
                             .background(MaterialTheme.colorScheme.primary))
                         Text(option.label, style = MaterialTheme.typography.labelSmall)
                     }
@@ -5041,6 +5096,8 @@ private fun LaunchDestinationSettings(
         albums.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
     val savedAlbumId = (destination as? GalleryLaunchDestination.Album)?.id
+    val selectedAlbum = remember(orderedAlbums, savedAlbumId) { orderedAlbums.firstOrNull { it.id == savedAlbumId } }
+    var expanded by rememberSaveable { mutableStateOf(savedAlbumId != null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
@@ -5056,21 +5113,66 @@ private fun LaunchDestinationSettings(
                 onSelect(GalleryLaunchDestination.Albums)
             }
         }
-        item {
-            SettingsSectionTitle("A specific album")
-            if (savedAlbumId != null && orderedAlbums.none { it.id == savedAlbumId }) {
-                Text("The selected album is unavailable. Gallery will open the album list.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (orderedAlbums.isEmpty()) {
-                Text("No albums available", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        item(key = "specific-album") {
+            val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "Album selector")
+            Surface(
+                onClick = { expanded = !expanded },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                }
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (selectedAlbum != null) SettingsAlbumThumbnail(selectedAlbum)
+                    else Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(36.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("A specific album", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            selectedAlbum?.name ?: when {
+                                savedAlbumId != null -> "Selected album unavailable"
+                                orderedAlbums.isEmpty() -> "No albums available"
+                                else -> "${orderedAlbums.size} albums"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(Icons.Filled.ExpandMore, contentDescription = null,
+                        modifier = Modifier.graphicsLayer { rotationZ = rotation })
+                }
             }
         }
-        items(orderedAlbums, key = Album::id) { album ->
-            val count = album.itemCount
-            SettingsChoiceRow(album.name, if (count == 1) "1 item" else "$count items", album.id == savedAlbumId) {
-                onSelect(GalleryLaunchDestination.Album(album.id))
+        if (expanded) {
+            if (savedAlbumId != null && selectedAlbum == null) item(key = "unavailable-album") {
+                Text("Gallery will open the album list until the selected album is available.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(8.dp))
             }
+            items(orderedAlbums, key = { "launch-album:${it.id}" }, contentType = { "launch-album" }) { album ->
+                val count = album.itemCount
+                SettingsChoiceRow(album.name, if (count == 1) "1 item" else "$count items", album.id == savedAlbumId,
+                    modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(150)),
+                    album = album) {
+                    onSelect(GalleryLaunchDestination.Album(album.id))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAlbumThumbnail(album: Album) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        if (album.coverUri == null && album.coverRes == null) {
+            Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(20.dp))
+        } else {
+            GalleryImage(imageRes = album.coverRes, imageUri = album.coverUri, contentDescription = "",
+                modifier = Modifier.fillMaxSize(), cornerRadius = 0.dp, thumbnailSize = 128,
+                animatedPlaceholder = false, isVideo = album.hasVideoBadge)
         }
     }
 }
@@ -5080,6 +5182,8 @@ private fun SettingsChoiceRow(
     label: String,
     description: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
+    album: Album? = null,
     onClick: () -> Unit
 ) {
     val background by animateColorAsState(
@@ -5090,19 +5194,23 @@ private fun SettingsChoiceRow(
     )
     val checkAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(170), label = "settings choice check")
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) { this.selected = selected }
             .bouncyClickable(onClick = onClick)
             .background(background, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (album != null) SettingsAlbumThumbnail(album)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = description,
@@ -6199,7 +6307,9 @@ internal fun PositionAwareAlbumTransitionOverlay(
                         // Keep the rounded crop in window space. Fade the card in
                         // its own smaller layer to avoid a screen-sized saveLayer.
                         val opacity = coverOpacity()
-                        alpha = if (capturedCover && opacity > 0f) 1f else opacity
+                        // The custom cover has a backing image under the captured tile.
+                        // Fade them together so the backing cannot outlast the handoff.
+                        alpha = if (capturedCover && !customCover && opacity > 0f) 1f else opacity
                         if (alpha > 0f) {
                             clip = true
                             val maskBounds = containerFrame().bounds
@@ -6245,7 +6355,7 @@ internal fun PositionAwareAlbumTransitionOverlay(
                         .requiredHeight(with(density) { source.size.height.toDp() })
                         .graphicsLayer {
                             val crop = albumCoverTransform(source.size.width.toFloat(), source.size.height.toFloat(), containerFrame().bounds)
-                            alpha = coverOpacity()
+                            alpha = if (customCover) 1f else coverOpacity()
                             transformOrigin = TransformOrigin(0f, 0f)
                             translationX = crop.translation.x
                             translationY = crop.translation.y

@@ -24,15 +24,15 @@ data class GallerySettings(
     val hideAppPreviewInRecents: Boolean = false,
     val matchLauncherIconToTheme: Boolean = false,
     val launchDestination: GalleryLaunchDestination = GalleryLaunchDestination.Albums,
-    val albumTileShape: GalleryTileShape = GalleryTileShape.Original,
-    val mediaTileShape: GalleryTileShape = GalleryTileShape.Original,
+    val albumTileShape: GalleryTileShape = GalleryTileShape.Rounded,
+    val mediaTileShape: GalleryTileShape = GalleryTileShape.Square,
     val showViewerFilmstrip: Boolean = true,
     val showVideoDurations: Boolean = true,
     val showFavoritesAlbum: Boolean = true
 )
 
 enum class GalleryTileShape(val label: String) {
-    Original("Original"), Rounded("Rounded"), Circle("Circle"), Square("Square"), Octagon("Octagon")
+    Rounded("Rounded"), Circle("Circle"), Square("Square"), Octagon("Octagon")
 }
 
 sealed interface GalleryLaunchDestination {
@@ -109,8 +109,8 @@ class GallerySettingsRepository(context: Context) {
             confirmBeforeTrash = preferences.getBoolean(CONFIRM_BEFORE_TRASH_KEY, true),
             hideAppPreviewInRecents = preferences.getBoolean(HIDE_APP_PREVIEW_IN_RECENTS_KEY, false),
             matchLauncherIconToTheme = preferences.getBoolean(MATCH_LAUNCHER_ICON_TO_THEME_KEY, false),
-            albumTileShape = enumPreference(ALBUM_TILE_SHAPE_KEY, GalleryTileShape.Original),
-            mediaTileShape = enumPreference(MEDIA_TILE_SHAPE_KEY, GalleryTileShape.Original),
+            albumTileShape = enumPreference(ALBUM_TILE_SHAPE_KEY, GalleryTileShape.Rounded),
+            mediaTileShape = enumPreference(MEDIA_TILE_SHAPE_KEY, GalleryTileShape.Square),
             showViewerFilmstrip = preferences.getBoolean(VIEWER_FILMSTRIP_KEY, true),
             showVideoDurations = preferences.getBoolean(VIDEO_DURATIONS_KEY, true),
             showFavoritesAlbum = preferences.getBoolean(FAVORITES_ALBUM_KEY, true),

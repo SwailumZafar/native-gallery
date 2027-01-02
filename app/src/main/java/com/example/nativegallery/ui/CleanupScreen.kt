@@ -2,7 +2,6 @@
 
 package com.example.nativegallery.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -55,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,36 +84,6 @@ internal fun GalleryCleanupScreen(
     onBack: () -> Unit,
     onTrashMedia: (List<MediaItem>) -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit
-) {
-    var deepCleanup by rememberSaveable { mutableStateOf(false) }
-    val pages = rememberSaveableStateHolder()
-    BackHandler(enabled = deepCleanup) { deepCleanup = false }
-    AnimatedContent(
-        targetState = deepCleanup,
-        modifier = Modifier.fillMaxSize().clipToBounds(),
-        transitionSpec = {
-            val direction = if (targetState) 1 else -1
-            (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { direction * it / 10 }) togetherWith
-                (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { -direction * it / 14 })
-        },
-        label = "deep cleanup navigation"
-    ) { deep ->
-        pages.SaveableStateProvider(deep) {
-            if (deep) DeepCleanupScreen(maxContentWidth, onBack = { deepCleanup = false })
-            else MediaCleanupScreen(mediaItems, maxContentWidth, onBack, onTrashMedia, onOpenMedia,
-                onDeepCleanup = { deepCleanup = true })
-        }
-    }
-}
-
-@Composable
-private fun MediaCleanupScreen(
-    mediaItems: List<MediaItem>,
-    maxContentWidth: Dp,
-    onBack: () -> Unit,
-    onTrashMedia: (List<MediaItem>) -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>, Rect) -> Unit,
-    onDeepCleanup: () -> Unit
 ) {
     var activeTab by rememberSaveable { mutableStateOf(CleanupSectionTab.Overview) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
@@ -173,7 +141,6 @@ private fun MediaCleanupScreen(
                     subtitle = "Organized storage review before moving items to Trash",
                     onBack = onBack,
                     trailingContent = {
-                        TextButton(onClick = onDeepCleanup) { Text("Deep cleanup") }
                         if (selectedIds.isNotEmpty()) {
                             TextButton(onClick = { selectedIds = emptySet() }) {
                                 Text("Clear (${selectedIds.size})")

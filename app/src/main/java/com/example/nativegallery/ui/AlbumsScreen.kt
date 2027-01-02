@@ -14,7 +14,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.testTag
 import com.example.nativegallery.ui.components.solarTactile
-import com.example.nativegallery.ui.components.albumShapeLabelBackground
+import com.example.nativegallery.ui.components.albumCoverCaptionInsets
 import com.example.nativegallery.ui.components.clipGalleryTile
 
 import androidx.compose.foundation.rememberScrollState
@@ -36,7 +36,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -142,6 +141,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
 import com.example.nativegallery.data.AlbumArrangementPolicy
 import com.example.nativegallery.data.AlbumArrangementRepository
@@ -775,7 +775,7 @@ fun AlbumsScreen(
                             onClick = { overflowExpanded = false; showSmartAlbums = true })
                         PremiumDropdownDivider()
                         PremiumDropdownMenuItem(
-                            text = { Text("Settings") },
+                            text = { Text("Album settings") },
                             leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                             onClick = {
                                 overflowExpanded = false
@@ -847,7 +847,7 @@ fun AlbumsScreen(
                 count = sortedAlbums.size,
                 key = { albumGridKey(sortedAlbums[it].id) },
                 span = if (bigHero) { index -> GridItemSpan(if (index == 0) maxLineSpan else 1) } else null,
-                contentType = { if (bigHero && it == 0) AlbumLayoutMode.Hero else displayedLayout }
+                contentType = { displayedLayout }
             ) { index ->
                 val album = sortedAlbums[index]
                 val manual = cardInteraction.suppressPlacementAnimation
@@ -862,22 +862,25 @@ fun AlbumsScreen(
                 }).padding(bottom = rowGap).testTag(albumGridKey(album.id))
                 Box(placement) {
                     when {
-                        displayedLayout == AlbumLayoutMode.Hero || bigHero && index == 0 ->
-                            AlbumHeroCard(album, if (bigHero) heroHeight else 200.dp, activeTransitionAlbumId,
-                                cardInteraction, deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
                         displayedLayout == AlbumLayoutMode.List ->
                             AlbumListRow(album, activeTransitionAlbumId, cardInteraction,
                                 deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
                         displayedLayout == AlbumLayoutMode.Basic || displayedLayout == AlbumLayoutMode.Compact ->
                             BasicAlbumCard(album, columns, activeTransitionAlbumId, cardInteraction,
                                 deferAlbumCoverLoads, onAlbumClick, ::recordAlbumBounds)
-                        else -> AlbumImageCard(album, Modifier.fillMaxWidth().layout { measurable, constraints ->
-                            val width = constraints.maxWidth
-                            val height = width.coerceAtMost(176.dp.roundToPx())
-                            val tile = measurable.measure(Constraints.fixed(width, height))
-                            layout(width, height) { tile.placeRelative(0, 0) }
-                        }, 22.dp, activeTransitionAlbumId, cardInteraction, deferAlbumCoverLoads,
-                            onAlbumClick, ::recordAlbumBounds)
+                        else -> {
+                            val isHero = displayedLayout == AlbumLayoutMode.Hero || bigHero && index == 0
+                            val heightLimit = if (bigHero && isHero) heroHeight else if (isHero) 200.dp else 176.dp
+                            // A full-width slot and a regular tile share one composition so the
+                            // cover and its display state survive a swap between those slots.
+                            AlbumImageCard(album, Modifier.fillMaxWidth().layout { measurable, constraints ->
+                                val width = constraints.maxWidth
+                                val height = if (isHero) heightLimit.roundToPx() else width.coerceAtMost(heightLimit.roundToPx())
+                                val tile = measurable.measure(Constraints.fixed(width, height))
+                                layout(width, height) { tile.placeRelative(0, 0) }
+                            }, if (isHero) 24.dp else 22.dp, activeTransitionAlbumId, cardInteraction, deferAlbumCoverLoads,
+                                onAlbumClick, ::recordAlbumBounds)
+                        }
                     }
                 }
             }
@@ -1306,35 +1309,6 @@ private fun albumColumns(layout: AlbumLayoutMode, bigColumns: Int, basicColumns:
     AlbumLayoutMode.Basic -> basicColumns.coerceAtLeast(1)
     AlbumLayoutMode.Compact -> 4
     else -> 1
-}
-
-@Composable
-private fun AlbumHeroCard(
-    album: Album,
-    height: androidx.compose.ui.unit.Dp,
-    activeTransitionAlbumId: State<String?>?,
-    cardInteraction: AlbumCardInteraction,
-    deferThumbnailLoads: State<Boolean>,
-    onAlbumClick: (Album, Rect) -> Unit,
-    onAlbumBoundsChanged: (Album, Rect) -> Unit
-) {
-    val animatedHeight by animateDpAsState(
-        targetValue = height,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-        label = "heroAlbumHeight"
-    )
-    AlbumImageCard(
-        album = album,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(animatedHeight),
-        cornerRadius = 24.dp,
-        activeTransitionAlbumId = activeTransitionAlbumId,
-        cardInteraction = cardInteraction,
-        deferThumbnailLoads = deferThumbnailLoads,
-        onAlbumClick = onAlbumClick,
-        onAlbumBoundsChanged = onAlbumBoundsChanged
-    )
 }
 
 @Composable
@@ -2393,61 +2367,56 @@ private fun AlbumImageCard(
             .bouncyClickable(pressedScale = 1f) { onAlbumClick(album, albumBounds.value) }
             .albumTransitionSource(album.id, activeTransitionAlbumId, album.coverMediaItem ?: album.coverUri, cornerRadiusDp = cornerRadius.value)
     ) {
-        Box(Modifier.fillMaxSize().clipGalleryTile(cornerRadius, album = true)
-            .background(MaterialTheme.colorScheme.surfaceVariant)) {
-        GalleryImage(
-            sharpenThumbnail = true,
-            imageRes = album.coverRes,
-            imageUri = album.coverUri,
-            contentDescription = album.name,
-            modifier = Modifier.fillMaxSize(),
-            cornerRadius = 0.dp,
-            thumbnailSize = 512,
-            animatedPlaceholder = false,
-            isVideo = album.hasVideoBadge,
-            preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
-            cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
-            deferUncachedLoad = deferThumbnailLoads,
-            animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
-            animateImageChanges = true
-        )
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
+            Modifier.fillMaxSize().clipGalleryTile(cornerRadius, album = true)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            GalleryImage(
+                sharpenThumbnail = true,
+                imageRes = album.coverRes,
+                imageUri = album.coverUri,
+                contentDescription = album.name,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 0.dp,
+                thumbnailSize = 512,
+                animatedPlaceholder = false,
+                isVideo = album.hasVideoBadge,
+                preferMedia3 = album.coverMediaItem?.let(::preferMedia3Poster) == true,
+                cacheRevision = album.coverMediaItem?.let { com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(it) },
+                deferUncachedLoad = deferThumbnailLoads,
+                animateImageOnLoad = album.coverMediaItem?.id in LocalArrivingMediaIds.current,
+                animateImageChanges = true
+            )
+            Box(
+                Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
                         colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.66f)),
                         startY = 120f
                     )
                 )
-        )
-        }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .albumShapeLabelBackground()
-                .padding(start = 12.dp, end = 12.dp, bottom = 11.dp),
-            horizontalAlignment = Alignment.Start
-        ) {
-            Text(
-                text = album.name,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                maxLines = 1
             )
-            Text(
-                text = "%1$,d".format(album.itemCount),
-                color = Color.White.copy(alpha = 0.92f),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    fontWeight = FontWeight.Medium
+            Column(Modifier.albumCoverCaptionInsets()) {
+                Text(
+                    text = album.name,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            )
+                Text(
+                    text = "%1$,d".format(album.itemCount),
+                    color = Color.White.copy(alpha = 0.92f),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            }
         }
         AlbumContextMenu(
             album = album,
