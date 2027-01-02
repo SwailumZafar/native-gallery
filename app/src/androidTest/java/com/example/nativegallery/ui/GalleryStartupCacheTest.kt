@@ -21,12 +21,19 @@ class GalleryStartupCacheTest {
         try {
             withTimeout(3000) { while (!model.uiState.value.initialSyncComplete) delay(10) }
             assertSame(source.saved, model.uiState.value.snapshot)
+            withContext(Dispatchers.Main) {
+                model.onAppResumed()
+                model.onMediaStoreChanged()
+            }
             assertFalse(source.started.await(220, TimeUnit.MILLISECONDS))
             assertEquals(0, source.pages.get())
+            assertFalse(model.uiState.value.hasTrashSnapshot)
             withContext(Dispatchers.Main) { repeat(2) { model.finishLaunchIntro() } }
             assertTrue(source.started.await(2, TimeUnit.SECONDS))
             source.release.countDown()
-            withTimeout(3000) { while (model.uiState.value.snapshot !== source.fresh) delay(10) }
+            withTimeout(3000) {
+                while (model.uiState.value.snapshot !== source.fresh || !model.uiState.value.hasTrashSnapshot) delay(10)
+            }
         } finally {
             source.release.countDown()
             withContext(Dispatchers.Main) { model.viewModelScope.cancel() }

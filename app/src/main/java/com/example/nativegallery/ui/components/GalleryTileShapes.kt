@@ -9,12 +9,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Color
@@ -28,41 +31,53 @@ import androidx.compose.ui.unit.dp
 import com.example.nativegallery.data.GalleryTileShape
 import kotlin.math.*
 
-private val LocalAlbumShape = compositionLocalOf<List<State<Float>>?> { null }
-private val LocalMediaShape = compositionLocalOf<List<State<Float>>?> { null }
+private class TileShapeAnimation(val weights: List<State<Float>>, val useOriginal: State<Boolean>)
+
+private val LocalAlbumShape = compositionLocalOf<TileShapeAnimation?> { null }
+private val LocalMediaShape = compositionLocalOf<TileShapeAnimation?> { null }
 
 @Composable
 internal fun GalleryTileShapes(album: GalleryTileShape, media: GalleryTileShape, content: @Composable () -> Unit) {
     CompositionLocalProvider(
-        LocalAlbumShape provides shapeWeights(album),
-        LocalMediaShape provides shapeWeights(media),
+        LocalAlbumShape provides rememberTileShapeAnimation(album),
+        LocalMediaShape provides rememberTileShapeAnimation(media),
         content = content
     )
 }
 
 @Composable
-private fun shapeWeights(shape: GalleryTileShape): List<State<Float>> {
+private fun rememberTileShapeAnimation(shape: GalleryTileShape): TileShapeAnimation {
     val transition = updateTransition(shape, label = "gallery tile shape")
-    return GalleryTileShape.entries.map { option ->
+    val weights = GalleryTileShape.entries.map { option ->
         transition.animateFloat(transitionSpec = { tween(300, easing = FastOutSlowInEasing) }, label = option.label) {
             if (it == option) 1f else 0f
         }
+    }
+    return remember(transition, weights) {
+        val original = weights[GalleryTileShape.Original.ordinal]
+        TileShapeAnimation(weights, derivedStateOf {
+            transition.targetState == GalleryTileShape.Original && original.value == 1f
+        })
     }
 }
 
 @Composable
 internal fun Modifier.clipGalleryTile(radius: Dp, album: Boolean = false): Modifier {
-    val weights = if (album) LocalAlbumShape.current else LocalMediaShape.current
-    if (weights == null) return if (radius > 0.dp) clip(RoundedCornerShape(radius)) else this
+    val animation = if (album) LocalAlbumShape.current else LocalMediaShape.current
+    // The default media grid is rectangular. A separate layer per tile
+    // adds work to the first layout and every fling on that path.
+    if (animation == null || animation.useOriginal.value) {
+        return if (radius > 0.dp) clip(RoundedCornerShape(radius)) else this
+    }
     return graphicsLayer {
-        shape = TileOutline(weights.map { it.value }, radius)
+        shape = TileOutline(animation.weights.map { it.value }, radius)
         clip = true
     }
 }
 
 @Composable
 internal fun Modifier.albumShapeLabelBackground(): Modifier {
-    val weights = LocalAlbumShape.current ?: return this
+    val weights = LocalAlbumShape.current?.weights ?: return this
     return drawBehind {
         val styled = 1f - weights[GalleryTileShape.Original.ordinal].value - weights[GalleryTileShape.Square.ordinal].value
         if (styled > 0f) {
@@ -77,7 +92,7 @@ internal fun galleryTilePreview(option: GalleryTileShape, radius: Dp): Shape =
 
 @Composable
 internal fun mediaTileOutline(): () -> Shape? {
-    val weights = LocalMediaShape.current
+    val weights = LocalMediaShape.current?.weights
     return {
         weights?.takeUnless { it[GalleryTileShape.Original.ordinal].value == 1f }
             ?.let { TileOutline(it.map { weight -> weight.value }, 0.dp) }
@@ -86,7 +101,7 @@ internal fun mediaTileOutline(): () -> Shape? {
 
 @Composable
 internal fun galleryTransitionTileShape(album: Boolean): (Rect, Dp, Float) -> Shape? {
-    val states = if (album) LocalAlbumShape.current else LocalMediaShape.current
+    val states = (if (album) LocalAlbumShape.current else LocalMediaShape.current)?.weights
     return { bounds, radius, fraction ->
         val amount = fraction.coerceIn(0f, 1f)
         if (states == null || amount <= 0f || states[GalleryTileShape.Original.ordinal].value == 1f) null else {
@@ -100,14 +115,39 @@ internal fun galleryTransitionTileShape(album: Boolean): (Rect, Dp, Float) -> Sh
 
 private data class TileOutline(val weights: List<Float>, val originalRadius: Dp, val bounds: Rect? = null) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        if (weights[GalleryTileShape.Original.ordinal] == 1f) {
-            return RoundedCornerShape(originalRadius).createOutline(size, layoutDirection, density)
-        }
         val frame = bounds ?: Rect(Offset.Zero, size)
         val half = Offset(frame.width / 2f, frame.height / 2f)
         val minHalf = min(half.x, half.y)
         if (minHalf <= 0f) return Outline.Rectangle(androidx.compose.ui.geometry.Rect(Offset.Zero, size))
         val original = with(density) { originalRadius.toPx() }.coerceIn(0f, minHalf)
+        // Use the renderer's simple clips at rest. Only morphing needs a
+        // sampled path, including the intermediate cover during navigation.
+        val settled = weights.indexOf(1f)
+        if (settled >= 0) {
+            return when (GalleryTileShape.entries[settled]) {
+                GalleryTileShape.Original -> roundedTileOutline(frame, original)
+                GalleryTileShape.Square -> Outline.Rectangle(frame)
+                GalleryTileShape.Rounded -> roundedTileOutline(frame, minHalf * .38f)
+                GalleryTileShape.Circle -> {
+                    val center = frame.center
+                    val circle = Rect(center.x - minHalf, center.y - minHalf, center.x + minHalf, center.y + minHalf)
+                    roundedTileOutline(circle, minHalf)
+                }
+                GalleryTileShape.Octagon -> Outline.Generic(Path().apply {
+                    val x = half.x * .44f
+                    val y = half.y * .44f
+                    moveTo(frame.center.x - x, frame.top)
+                    lineTo(frame.center.x + x, frame.top)
+                    lineTo(frame.right, frame.center.y - y)
+                    lineTo(frame.right, frame.center.y + y)
+                    lineTo(frame.center.x + x, frame.bottom)
+                    lineTo(frame.center.x - x, frame.bottom)
+                    lineTo(frame.left, frame.center.y + y)
+                    lineTo(frame.left, frame.center.y - y)
+                    close()
+                })
+            }
+        }
         val active = GalleryTileShape.entries.filter { weights[it.ordinal] > 0f }
         val path = Path()
         directions.forEachIndexed { index, direction ->
@@ -134,6 +174,9 @@ private data class TileOutline(val weights: List<Float>, val originalRadius: Dp,
         return Outline.Generic(path)
     }
 }
+
+private fun roundedTileOutline(frame: Rect, radius: Float): Outline =
+    if (radius == 0f) Outline.Rectangle(frame) else Outline.Rounded(RoundRect(frame, CornerRadius(radius)))
 
 private fun roundedDistance(x: Float, y: Float, half: Offset, square: Float, radius: Float): Float {
     val corner = Offset(half.x - radius, half.y - radius)

@@ -142,7 +142,7 @@ class GalleryCustomizationDeviceTest {
     }
 
     @Test fun photoShapeMorphKeepsTheOriginalContentVisibleAcrossRetargeting() {
-        val shape = mutableStateOf(GalleryTileShape.Square)
+        val shape = mutableStateOf(GalleryTileShape.Original)
         rule.setContent {
             GalleryTileShapes(GalleryTileShape.Original, shape.value) {
                 Box(Modifier.size(100.dp).testTag("shape-fixture").background(Color.Black)) {
@@ -164,6 +164,9 @@ class GalleryCustomizationDeviceTest {
         val circle = fixture.captureToImage().toPixelMap()
         assertTrue(circle[4, 4].red < .1f)
         assertTrue(circle[circle.width / 2, circle.height / 2].red > .9f)
+        rule.runOnUiThread { shape.value = GalleryTileShape.Original }
+        rule.mainClock.advanceTimeBy(350)
+        assertTrue(fixture.captureToImage().toPixelMap()[4, 4].red > .9f)
         rule.mainClock.autoAdvance = true
     }
 

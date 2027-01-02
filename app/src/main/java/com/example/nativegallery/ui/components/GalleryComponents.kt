@@ -1321,7 +1321,12 @@ private fun rememberContentUriBitmap(
             }
             // Disk posters must not queue behind native decoders, a drag, or a size upgrade.
             if (loadQuality == ImageLoadQuality.Thumbnail) {
-                val diskCached = loadPersistedThumbnail(context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision)
+                val diskCached = loadPersistedThumbnail(
+                    context, imageUri, thumbnailSize, loadQuality, isVideo, cacheRevision,
+                    // A sharp poster may remain after its 384 px preview has
+                    // aged out. Reuse it on deep rows before queuing a decoder.
+                    includeLargerPosters = isVideo && thumbnailSize == 384
+                )
                 if (diskCached != null) {
                     diskCached.prepareToDraw()
                     ThumbnailMemoryCache.put(cacheKey, diskCached)

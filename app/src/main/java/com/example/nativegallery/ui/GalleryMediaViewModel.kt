@@ -85,6 +85,15 @@ internal class GalleryMediaViewModel(
         introFinished?.complete(Unit)
     }
 
+    private suspend fun awaitIntroWithCachedLibrary(access: MediaAccessState) {
+        val current = _uiState.value
+        // A complete snapshot can reveal immediately. A cold or limited
+        // library can still need its first query to make the intro ready.
+        if (!access.isLimited && current.snapshot != null && current.initialSyncComplete) {
+            introFinished?.await()
+        }
+    }
+
     fun updateAccess(access: MediaAccessState) {
         if (access == _uiState.value.mediaAccess) return
         scheduledRefresh?.cancel()
@@ -153,11 +162,7 @@ internal class GalleryMediaViewModel(
                 val presentingFromCache = _uiState.value.snapshot != null
                 if (presentingFromCache) {
                     delay(80L)
-                    // Only a complete library can reveal without another query.
-                    // Cold, partial and permission-limited starts must progress independently.
-                    if (!access.isLimited && _uiState.value.initialSyncComplete) {
-                        introFinished?.await()
-                    }
+                    awaitIntroWithCachedLibrary(access)
                 }
                 refreshSafely {
                     val force = forceReconciliation
@@ -227,6 +232,7 @@ internal class GalleryMediaViewModel(
         if (observerRefresh?.isActive == true) return
         observerRefresh = viewModelScope.launch {
             val access = _uiState.value.mediaAccess
+            awaitIntroWithCachedLibrary(access)
             do {
                 arrivalRefreshPending = false
                 delay(if (suppressFullRefresh) 180L else 32L)
@@ -344,8 +350,7 @@ internal class GalleryMediaViewModel(
         return isCurrentAccess(access) && mutationGate.canPublish(queryRevision)
     }
 
-    // The active library can be cached, saving, or waiting for an animation. None of
-    // those operations reads Android's trash, so a trash request must run independently.
+    // Read Android's trash independently of the active library revision.
     fun requestTrashedRefresh() {
         val access = _uiState.value.mediaAccess
         if (!access.hasAccess) return
@@ -355,6 +360,8 @@ internal class GalleryMediaViewModel(
         trashedRefresh?.cancel()
         val revision = mutationGate.revision
         trashedRefresh = viewModelScope.launch {
+            awaitIntroWithCachedLibrary(access)
+            if (!isCurrentAccess(access) || !mutationGate.canPublish(revision)) return@launch
             var result: List<RecentlyDeletedMedia>? = null
             refreshSafely {
                 result = withContext(Dispatchers.IO) { repository.loadTrashedMedia(access.mediaKinds) }

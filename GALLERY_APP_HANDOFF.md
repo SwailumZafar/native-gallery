@@ -1,8 +1,14 @@
 # Aster App Handoff
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
 
 This file is the source-of-truth handoff for the native Android gallery app. Read it before continuing work in this repo.
+
+## 0.9.91 performance follow-up
+
+- 0.9.90 is on GitHub at `8227997`. The owner requested one Photo Lane icon, so the separate `.uitest` app was removed. Keep follow-up phone checks within Photo Lane.
+- The regular phone install is optimized 0.9.91. The default thumbnail grid skips extra clipping layers, cached startup defers the trash and observer queries, and visible video tiles can reuse a larger disk poster.
+- Matched phone runs covered 20 album cycles and 20 cold starts per build. The largest intro gap fell from 30.19 to 24.10 ms. Album results were mixed. Late closings increased from 1 to 10 while Android's internal closing-jank count fell from 31 to 23. [Phone checks](Testing/0.9.91/phone-checks.md)
 
 ## 0.9.90 follow-up and physical device verification
 

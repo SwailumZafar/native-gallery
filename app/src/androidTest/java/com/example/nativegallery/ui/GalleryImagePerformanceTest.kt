@@ -396,4 +396,41 @@ class GalleryImagePerformanceTest {
             ThumbnailDiskCache.remove(context, key)
         }
     }
+
+    @Test fun visibleVideoUsesSavedLargerPosterWhenItsSmallPreviewIsMissing() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uri = Uri.parse("content://gallery-performance/large-poster-${System.nanoTime()}")
+        val item = MediaItem("large-poster", "test", MediaType.Video, "Poster fixture", "Today",
+            contentUri = uri, isVideo = true)
+        val identity = requireNotNull(mediaThumbnailCacheUri(item))
+        val largeKey = ThumbnailMemoryCache.key(identity, 640)
+        val smallKey = ThumbnailMemoryCache.key(identity, 384)
+        val poster = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+        }
+        try {
+            ThumbnailDiskCache.put(context, largeKey, poster)
+            runBlocking { ThumbnailDiskCache.awaitPendingWrites() }
+            assertTrue(ThumbnailDiskCache.contains(context, largeKey))
+            assertTrue(!ThumbnailDiskCache.contains(context, smallKey))
+            composeRule.setContent {
+                GalleryImage(
+                    imageRes = null,
+                    imageUri = uri,
+                    contentDescription = "Poster fixture",
+                    modifier = Modifier.size(80.dp).testTag("large-video-poster"),
+                    thumbnailSize = 384,
+                    isVideo = true,
+                    cacheRevision = com.example.nativegallery.ui.components.mediaThumbnailCacheRevision(item)
+                )
+            }
+            composeRule.waitUntil(5_000) { ThumbnailMemoryCache.get(smallKey) != null }
+            val pixels = composeRule.onNodeWithTag("large-video-poster").captureToImage().toPixelMap()
+            assertTrue(pixels[pixels.width / 2, pixels.height / 2].blue > .8f)
+        } finally {
+            ThumbnailMemoryCache.remove(smallKey)
+            ThumbnailDiskCache.remove(context, largeKey)
+            poster.recycle()
+        }
+    }
 }
